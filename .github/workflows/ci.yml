@@ -1,0 +1,90 @@
+# Three jobs side by side (app, release, brain) plus Small tests, which passes only when all three do.
+# .github/required-checks.txt names each job: change a name there too.
+name: 'Codename: Kaiju Player CI'
+
+on:
+  pull_request:
+    branches: [main, 'release-[0-9]+.[0-9]+.[0-9]+']
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    name: 'Small tests: app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: App checks (Frontend and Tauri Rust when present)
+        run: |
+          if [ -f package.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm test --if-present
+            npm run build --if-present
+          fi
+          if [ -f src-tauri/Cargo.toml ]; then
+            cargo fmt --manifest-path src-tauri/Cargo.toml --check
+            cargo clippy --manifest-path src-tauri/Cargo.toml --tests --locked -- -D warnings
+            cargo test --manifest-path src-tauri/Cargo.toml --locked
+          elif [ -f Cargo.toml ]; then
+            cargo fmt --check
+            cargo clippy --workspace --tests --locked -- -D warnings
+            cargo test --workspace --locked
+          fi
+      - name: Working tree is clean after build and tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  release:
+    name: 'Small tests: release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Release checks
+        run: bash release/check.sh
+      - name: Working tree is clean after tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  brain:
+    name: 'Small tests: brain'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Clean-copy and guard checks
+        run: bash tools/brain/check.sh
+      - name: Working tree is clean after tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  small-tests:
+    name: Small tests
+    needs: [app, release, brain]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All three Small-tests jobs passed
+        run: |
+          echo "app=${{ needs.app.result }} release=${{ needs.release.result }} brain=${{ needs.brain.result }}"
+          test "${{ needs.app.result }}" = success
+          test "${{ needs.release.result }}" = success
+          test "${{ needs.brain.result }}" = success

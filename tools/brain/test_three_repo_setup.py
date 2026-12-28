@@ -1,0 +1,104 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+import agy_guard  # noqa: E402
+import apppush  # noqa: E402
+import cleancopy  # noqa: E402
+import cleansearch  # noqa: E402
+import guard  # noqa: E402
+import plainwords  # noqa: E402
+
+
+class ThreeRepoBoundaryTest(unittest.TestCase):
+    def test_door2_blocks_pushes_to_public_release_repos(self):
+        for cmd in (
+            'git push https://github.com/OffbeatOrphan/codename-kaiju-player.git main',
+            'git -C ~/code/codename-kaiju-player push origin main',
+            'git push https://github.com/OffbeatOrphan/Codename-Kaiju.git main',
+            'ck-owner python3 -I ~/code/Kaiju-Player_Linux/tools/brain/release.py open 0.1.0',
+            'python3 -I tools/brain/release.py open 0.1.0',
+            'git push --force origin feature-x',
+            'git push origin v0.1.0',
+            'gh release create v0.1.0',
+        ):
+            out = agy_guard.decide({
+                'toolCall': {'name': 'run_command', 'args': {'CommandLine': cmd}},
+                'cwd': REPO,
+                'conversationId': 'test-session',
+            })
+            self.assertEqual(out.get('decision'), 'deny', f'Expected guard to refuse: {cmd}')
+
+    def test_door2_allows_practice_and_normal_branch_work(self):
+        for cmd in (
+            'python3 -I tools/brain/release.py open 0.1.0 --practice',
+            'git status -s',
+            'git -C ~/code/Kaiju-Player_Linux push origin feat/mvp',
+        ):
+            out = agy_guard.decide({
+                'toolCall': {'name': 'run_command', 'args': {'CommandLine': cmd}},
+                'cwd': REPO,
+                'conversationId': 'test-session',
+            })
+            self.assertEqual(out, {}, f'Expected guard to allow: {cmd} (got {out})')
+
+    def test_door2_blocks_question_boxes(self):
+        out = agy_guard.decide({
+            'toolCall': {'name': 'ask_question', 'args': {'questions': []}},
+            'cwd': REPO,
+            'conversationId': 'test-session',
+        })
+        self.assertEqual(out.get('decision'), 'deny')
+
+    def test_clean_words_block_internal_repo_names(self):
+        with open(os.path.join(HERE, 'clean-words.txt'), encoding='utf-8') as f:
+            raw = f.read()
+        self.assertIn('kaiju~player~linux', raw)
+        self.assertIn('kaiju~player~linux~notes', raw)
+        # If local private-words exist on this workstation, run full cleansearch.Text check too
+        if os.path.isfile(os.path.expanduser(cleansearch.PRIVATE_WORDS)):
+            self.assertTrue(cleansearch.search(cleansearch.Text('readme', 'See Kaiju-Player_Linux for details')))
+            self.assertTrue(cleansearch.search(cleansearch.Text('readme', 'Saved in Kaiju-Player_Linux-Notes')))
+            self.assertEqual(cleansearch.search(cleansearch.Text('readme', 'Codename: Kaiju Player plays via Pulse Hunt.')), [])
+
+    def test_cleancopy_strips_lair_only_files_and_edits_ci(self):
+        files = cleancopy.app_files('HEAD', REPO)
+        for forbidden in ('CLAUDE.md', 'GLOSSARY.md', '.agents/hooks.json', '.claude/settings.json',
+                          '.githooks/pre-push', '.github/workflows/clean-copy-proof.yml', 'tools/brain/guard.py'):
+            self.assertNotIn(forbidden, files)
+        for expected in ('README.md', 'LICENSE', 'SECURITY.md', 'DEVELOPING.md',
+                         'release/versionfile.py', '.github/workflows/ci.yml'):
+            self.assertIn(expected, files)
+        ci_text = files['.github/workflows/ci.yml'][1].decode('utf-8')
+        self.assertNotIn('tools/brain/check.sh', ci_text)
+        self.assertIn('needs: [app, release]', ci_text)
+        readme_text = files['README.md'][1].decode('utf-8')
+        self.assertNotIn('docs/adr', readme_text)
+        with tempfile.TemporaryDirectory(prefix='kp-test-copy-') as top:
+            dest = os.path.join(top, 'copy')
+            sha = cleancopy.make('0.1.0', 'HEAD', dest, REPO)
+            self.assertEqual(len(sha), 40)
+            self.assertTrue(os.path.isfile(os.path.join(dest, '.git', 'hooks', 'pre-push')))
+            self.assertEqual(cleancopy.broken_links(dest), [])
+            self.assertEqual(plainwords.finds(dest, '0.1.0', words_from=REPO), [])
+
+    def test_workflow_names_with_a_colon_are_quoted(self):
+        # An unquoted `name: Codename: ...` is not valid YAML: GitHub then runs none of the workflow's jobs.
+        folder = os.path.join(REPO, '.github', 'workflows')
+        for file in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, file), encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    key, _, value = line.strip().removeprefix('- ').partition(': ')
+                    if key == 'name' and value[:1] not in ('"', "'"):
+                        self.assertNotIn(': ', value, f'{file}:{n} needs quotes')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,17 @@
+# Build artifacts
+target/
+dist/
+node_modules/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Local config, secrets, and scratch state
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.log
+.scratch/

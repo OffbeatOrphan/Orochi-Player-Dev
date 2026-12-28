@@ -1,0 +1,4 @@
+Small tests: app
+Small tests: release
+Small tests: brain
+Small tests

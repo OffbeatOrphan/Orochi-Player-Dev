@@ -1,0 +1,121 @@
+name: Clean copy proof
+# Makes the app's clean copy from this commit and runs on it what OffbeatOrphan/codename-kaiju-player runs on a pull request:
+# no copy goes to that repo before this passed on exactly its files (tools/brain/docs/rules.md, "A copy is proven in the Lair first").
+# `python3 -I tools/brain/copyproof.py ask` reads the answer from the names of the jobs `named` and `proof`.
+on:
+  push:
+    branches: ['release-[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-copy-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  copy:
+    name: Make the copy
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.make.outputs.tree }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The copy, and the Git tree that names its files
+        id: make
+        run: |
+          tree="$(python3 -I tools/brain/copyproof.py make "$RUNNER_TEMP/copy")"
+          echo "tree=$tree" | tee -a "$GITHUB_OUTPUT"
+
+  named:
+    name: The copy is ${{ needs.copy.outputs.tree }}
+    needs: copy
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: 'true'
+
+  app:
+    name: 'Copy: Small tests: app'
+    needs: copy
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          path: .lair
+      - name: The clean copy in the checkout's place
+        working-directory: ${{ github.workspace }}
+        env:
+          TREE: ${{ needs.copy.outputs.tree }}
+        run: |
+          mv .lair "$RUNNER_TEMP/lair"
+          python3 -I "$RUNNER_TEMP/lair/tools/brain/copyproof.py" make . --tree "$TREE"
+      - name: App checks (Frontend and Tauri Rust when present)
+        run: |
+          if [ -f package.json ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm test --if-present
+            npm run build --if-present
+          fi
+          if [ -f src-tauri/Cargo.toml ]; then
+            cargo fmt --manifest-path src-tauri/Cargo.toml --check
+            cargo clippy --manifest-path src-tauri/Cargo.toml --tests --locked -- -D warnings
+            cargo test --manifest-path src-tauri/Cargo.toml --locked
+          elif [ -f Cargo.toml ]; then
+            cargo fmt --check
+            cargo clippy --workspace --tests --locked -- -D warnings
+            cargo test --workspace --locked
+          fi
+      - name: Working tree is clean after build and tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  release:
+    name: 'Copy: Small tests: release'
+    needs: copy
+    if: github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          path: .lair
+      - name: The clean copy in the checkout's place
+        working-directory: ${{ github.workspace }}
+        env:
+          TREE: ${{ needs.copy.outputs.tree }}
+        run: |
+          mv .lair "$RUNNER_TEMP/lair"
+          python3 -I "$RUNNER_TEMP/lair/tools/brain/copyproof.py" make . --tree "$TREE"
+      - name: Release checks
+        run: bash release/check.sh
+      - name: Working tree is clean after tests
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  proof:
+    name: Proven copy ${{ needs.copy.outputs.tree }}
+    needs: [copy, named, app, release]
+    if: always() && github.repository_owner == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          test -n "$RESULTS"
+          for result in $RESULTS; do test "$result" = success; done

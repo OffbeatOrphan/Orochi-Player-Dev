@@ -1,0 +1,30 @@
+# Publish a Version. Only the owner publishes a Version: this runs on the owner's Version tag
+# and on the owner's publish of its draft Release in OffbeatOrphan/codename-kaiju-player, never by hand.
+name: Publish a Version
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-test.[0-9]+']
+  release:
+    types: [published]
+
+permissions: {}
+
+concurrency:
+  group: publish-a-version-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Verify owner tag and prepare draft Release
+    if: github.event_name == 'push' && github.repository == 'OffbeatOrphan/codename-kaiju-player' && github.actor == 'OffbeatOrphan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Run release format check
+        run: bash release/check.sh
