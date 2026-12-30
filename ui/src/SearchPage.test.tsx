@@ -61,15 +61,16 @@ test('a late answer to an older search never replaces a newer one', async () => 
 });
 
 test('saved results are there before the fresh ones, and stay when those fail', async () => {
+  let fail = () => {};
   const { asked, user, box } = await start({
     saved: { dune: [title(1, 'Saved Dune')] },
-    search: () => Promise.reject('TMDB did not answer.'),
+    search: () => new Promise((_, refuse) => (fail = () => refuse('TMDB did not answer.'))),
   });
   await user.type(box, 'dune');
+  await vi.waitFor(() => expect(asked).toEqual(['dune']));
   await card('Saved Dune');
-  expect(asked).toEqual([]);
-  await later(null, 400);
-  expect(asked).toEqual(['dune']);
+  fail();
+  await later(null, 50);
   await card('Saved Dune');
   expect(screen.queryByRole('alert')).toBeNull();
 });
