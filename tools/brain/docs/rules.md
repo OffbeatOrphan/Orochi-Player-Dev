@@ -91,3 +91,10 @@ Questions to the owner go in the chat in plain English (never `AskUserQuestion` 
 
 - **Why:** keeps communication immediately clear without developer jargon or UTC conversion (2026-12-28).
 - **Enforced by:** `tools/brain/guard.py` refuses `AskUserQuestion`; `tools/brain/plainwords.py` checks user-facing text; the rest by hand.
+
+### Three chimes when the owner is needed
+
+Whenever the owner is needed (a question, a choice, a click or a command only they can give, or work that stopped for them) the session they talk to plays three chimes on the Dell (`~/.local/bin/kf-chime`), once each time, as it tells them in the chat.
+
+- **Why:** the owner wants to hear it every time, so work does not wait unnoticed (owner, 2026-12-30).
+- **Enforced by:** no tool; by hand.
