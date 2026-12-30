@@ -51,6 +51,7 @@ async function open(name: string, answers: Answers) {
     saved_title_page: () => null,
     saved_season: () => null,
     place: () => null,
+    prepare: () => null,
     ...answers,
   };
   mockIPC((command, args) => {
@@ -164,4 +165,25 @@ test('an empty list and a failed one are said in the sheet, and closing it leave
   answer = () => Promise.reject('Codename: Kaiju did not answer.');
   await user.click(screen.getByRole('button', { name: 'Sources' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Codename: Kaiju did not answer.');
+});
+
+test('what the button would play is prepared as soon as it is known, and only that', async () => {
+  const prepared: unknown[] = [];
+  const user = await open('Severance', {
+    title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    season: ({ season }) => [episode(season, 1), episode(season, 2)],
+    prepare: ({ choice }) => void prepared.push((choice as { episode: unknown }).episode),
+  });
+  await screen.findByRole('button', { name: 'Play S1 E1' });
+  await user.click(screen.getByRole('button', { name: /Part 1-2/ }));
+  expect(prepared).toEqual([
+    { season: 1, number: 1 },
+    { season: 1, number: 2 },
+  ]);
+});
+
+test('a title that cannot be prepared says nothing until Play is pressed', async () => {
+  await open('Dune', { title_page: () => PAGE, prepare: () => Promise.reject('Codename: Kaiju did not answer.') });
+  await screen.findByText('Sand.');
+  expect(screen.queryByRole('alert')).toBeNull();
 });

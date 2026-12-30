@@ -15,7 +15,7 @@ pub(crate) struct Once(Mutex<HashMap<String, Weak<dyn Any + Send + Sync>>>);
 
 impl Once {
     /// The fetch of `name` under way, or a new one. It is forgotten when the last who waits for it is done.
-    fn fetch<T: Send + Sync + 'static>(&self, name: &str) -> Arc<Fetch<T>> {
+    pub fn fetch<T: Send + Sync + 'static>(&self, name: &str) -> Arc<Fetch<T>> {
         let mut under_way = self.0.lock().unwrap();
         under_way.retain(|_, fetch| fetch.strong_count() > 0);
         let running = under_way.get(name).and_then(Weak::upgrade);

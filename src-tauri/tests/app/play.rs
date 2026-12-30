@@ -229,5 +229,30 @@ fn a_source_chosen_from_the_list_plays_and_keeps_the_same_place() {
     let mut other = severance();
     other["source"] = json!(1);
     let problem = window.call("play", other).unwrap_err();
-    assert!(problem.as_str().unwrap().contains("found nothing to play"));
+    assert!(problem.as_str().unwrap().contains("Open Sources again"));
+}
+
+#[test]
+fn a_title_prepared_when_its_page_opened_plays_without_asking_for_the_list_again() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("prepare", dune()).unwrap();
+    assert_eq!(server.times_asked(LIST), 1);
+    window.call("play", dune()).unwrap();
+    assert_eq!(server.times_asked(LIST), 1);
+    assert_eq!(server.times_asked(ENTRY), 1);
+}
+
+#[test]
+fn a_play_that_failed_asks_for_a_new_list_next_time() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("prepare", dune()).unwrap();
+    server.answer(ENTRY, 200, "a video of three hours");
+    window.call("play", dune()).unwrap_err();
+    server.send_on(ENTRY, &server.url(VIDEO));
+    window.call("play", dune()).unwrap();
+    assert_eq!(server.times_asked(LIST), 2);
 }

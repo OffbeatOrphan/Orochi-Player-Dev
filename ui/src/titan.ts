@@ -80,6 +80,9 @@ export interface Place {
 /** Where the viewer stopped, or nothing when it starts at the beginning. */
 export const place = (choice: Choice) => invoke<Place | null>('place', { choice });
 
+/** Lets Codename: Kaiju start looking for a copy that plays before Play is pressed. */
+export const prepare = (choice: Choice) => invoke<void>('prepare', { choice });
+
 /** Answers when `mpv` has closed. Rejects with a message for the viewer. */
 export const play = (choice: Choice, source?: number) => invoke<void>('play', { choice, source });
 

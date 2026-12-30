@@ -30,7 +30,7 @@ struct Streams {
 }
 
 /// One entry of a title's list. Its address is secret: it holds the install link.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct Stream {
     pub url: String,
     #[serde(default)]

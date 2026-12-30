@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { SourcesSheet } from './SourcesSheet';
-import { place, play, type Choice, type Place } from './titan';
+import { place, play, prepare, type Choice, type Place } from './titan';
 
 /** The page's one main button, and Sources beside it. It knows where the viewer stopped, and asks again when `mpv` has closed. */
 export function PlayButton({ choice }: { choice: Choice }) {
@@ -18,6 +18,11 @@ export function PlayButton({ choice }: { choice: Choice }) {
       current = false;
     };
   }, [name, playing]);
+
+  useEffect(() => {
+    // A problem here is told when Play is pressed.
+    prepare(JSON.parse(name) as Choice).catch(() => {});
+  }, [name]);
 
   async function press(source?: number) {
     setChoosing(false);

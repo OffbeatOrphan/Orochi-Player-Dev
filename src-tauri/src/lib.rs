@@ -60,6 +60,11 @@ fn place(titan: State<'_, TitanTree>, choice: Choice) -> Option<Place> {
 }
 
 #[tauri::command]
+async fn prepare(titan: State<'_, TitanTree>, choice: Choice) -> Result<(), String> {
+    titan.prepare(&choice).await.map_err(|p| p.to_string())
+}
+
+#[tauri::command]
 async fn sources(titan: State<'_, TitanTree>, choice: Choice) -> Result<Vec<Source>, String> {
     titan.sources(&choice).await.map_err(|p| p.to_string())
 }
@@ -88,6 +93,7 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             saved_season,
             season,
             place,
+            prepare,
             sources,
             play,
         ])

@@ -11,6 +11,9 @@ use crate::{Kind, Problem, TitanTree, TitlePage};
 /// How often the place goes to the disk while a video plays.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
+/// How long a list is good for a press of Play.
+const LIST_KEPT: Duration = Duration::from_secs(10 * 60);
+
 /// What the viewer chose to play: a movie, or one episode of a series.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Choice {
@@ -54,10 +57,11 @@ pub struct Source {
     pub details: String,
 }
 
-/// The list the viewer last asked for. The addresses stay here: they are secret.
+/// The newest list. Its addresses stay here: they are secret.
 pub(crate) struct Listed {
     of: String,
-    addresses: Vec<String>,
+    streams: Vec<Stream>,
+    at: Instant,
 }
 
 /// What plays now, kept up to date in memory.
@@ -68,14 +72,18 @@ pub(crate) struct Playing {
 }
 
 impl TitanTree {
-    /// Everything Codename: Kaiju offers for it.
+    /// Asks for the list before Play is pressed: Codename: Kaiju starts to look for a copy that plays as soon as it is
+    /// asked, so the video is ready, or nearly, when the viewer has read the page.
+    pub async fn prepare(&self, choice: &Choice) -> Result<(), Problem> {
+        if self.listed(choice).is_none() {
+            self.streams(choice).await?;
+        }
+        Ok(())
+    }
+
+    /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
-        let addresses = streams.iter().map(|stream| stream.url.clone()).collect();
-        *self.listed.lock().unwrap() = Some(Listed {
-            of: choice.place_name(),
-            addresses,
-        });
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -98,6 +106,7 @@ impl TitanTree {
         let address = match address {
             Ok(address) => address,
             Err(problem) => {
+                self.listed.lock().unwrap().take();
                 mpv.close().await;
                 return Err(problem);
             }
@@ -112,6 +121,9 @@ impl TitanTree {
         });
         let end = self.follow(&mut mpv).await;
         self.playing.lock().unwrap().take();
+        if end.is_err() {
+            self.listed.lock().unwrap().take();
+        }
         mpv.close().await;
         end
     }
@@ -180,16 +192,30 @@ impl TitanTree {
         }
     }
 
+    /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
-        let id = self.stream_id(choice).await?;
-        self.install_link()?.streams(&self.http, &id).await
+        let of = choice.place_name();
+        let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
+        let streams = shared.get_or_init(|| async {
+            let id = self.stream_id(choice).await?;
+            let streams = self.install_link()?.streams(&self.http, &id).await?;
+            *self.listed.lock().unwrap() = Some(Listed {
+                of,
+                streams: streams.clone(),
+                at: Instant::now(),
+            });
+            Ok(streams)
+        });
+        streams.await.clone()
     }
 
-    fn listed(&self, choice: &Choice, source: usize) -> Option<String> {
+    fn listed(&self, choice: &Choice) -> Option<Vec<Stream>> {
         let listed = self.listed.lock().unwrap();
-        let listed = listed.as_ref()?;
-        let same = listed.of == choice.place_name();
-        same.then(|| listed.addresses.get(source).cloned())?
+        let good = |list: &&Listed| list.of == choice.place_name() && list.at.elapsed() < LIST_KEPT;
+        listed
+            .as_ref()
+            .filter(good)
+            .map(|list| list.streams.clone())
     }
 
     /// Where the entry's video is, once it has one. The first entry of a list is Pulse Hunt.
@@ -198,18 +224,17 @@ impl TitanTree {
         choice: &Choice,
         source: Option<usize>,
     ) -> Result<String, Problem> {
-        let entry = match source {
-            Some(source) => self.listed(choice, source),
-            None => self
-                .streams(choice)
-                .await?
-                .into_iter()
-                .next()
-                .map(|first| first.url),
+        let streams = match (self.listed(choice), source) {
+            (Some(streams), _) => streams,
+            (None, None) => self.streams(choice).await?,
+            // The number is of a list that is gone.
+            (None, Some(_)) => return Err(Problem::ListTooOld),
         };
-        let entry = entry.ok_or(Problem::NothingFound)?;
+        let entry = streams
+            .get(source.unwrap_or(0))
+            .ok_or(Problem::NothingFound)?;
         self.install_link()?
-            .wait_for_video(&self.http, &entry)
+            .wait_for_video(&self.http, &entry.url)
             .await
     }
 
