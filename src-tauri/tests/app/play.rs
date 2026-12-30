@@ -434,6 +434,39 @@ fn a_slow_answer_to_the_old_install_link_holds_up_and_replaces_nothing() {
 }
 
 #[test]
+fn a_slow_older_list_does_not_change_which_copy_the_viewer_picks() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let slow = server.hold(LIST);
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let preparing = scope.spawn(move || caller.call("prepare", dune()));
+        slow.wait_arrived();
+
+        // Saved again with the same install link, and Sources shows a newer list with another first copy.
+        let input = json!({ "installLink": "", "tmdbKey": "" });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        let newer = "/stremio/secret-link/play/v?path=newer";
+        let list = json!({ "streams": [{ "url": server.url(newer) }] });
+        let older = json!({ "streams": [{ "url": server.url(ENTRY) }] });
+        server.answer(LIST, 200, &list.to_string());
+        window.call("sources", dune()).unwrap();
+
+        server.answer(LIST, 200, &older.to_string());
+        slow.release();
+        preparing.join().unwrap().unwrap();
+        let mut first = dune();
+        first["source"] = json!(0);
+        window.call("play", first).unwrap();
+        let picked = json!(["loadfile", server.url(newer)]);
+        assert!(window.told().contains(&picked), "{:?}", window.told());
+    });
+}
+
+#[test]
 fn a_shorter_copy_that_ends_before_the_saved_place_counts_as_watched() {
     let window = Window::open_ready(&server());
     window.mpv(json!({ "length": 9300.0, "at": [8700.0], "then": "close" }));
