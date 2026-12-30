@@ -1,7 +1,3 @@
-//! Setup, through the commands the setup page calls.
-
-mod stand_in;
-
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -10,18 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use stand_in::{StandIn, Window};
 
-const KAIJU: &str = r#"{"id":"com.codenamekaiju.addon","name":"Codename: Kaiju"}"#;
-const LINK_PATH: &str = "/stremio/secret-link/manifest.json";
-const KEY: &str = "secretkey";
-
-fn working() -> StandIn {
-    let server = StandIn::start();
-    server.answer(LINK_PATH, 200, KAIJU);
-    server.answer("/3/configuration?api_key=secretkey", 200, "{}");
-    server
-}
+use crate::stand_in::{KAIJU, KEY, LINK_PATH, StandIn, Window, working};
 
 fn input(link: &str, key: &str) -> Value {
     json!({ "input": { "installLink": link, "tmdbKey": key } })
@@ -470,12 +456,12 @@ fn window_only_allows_the_apps_own_origins() {
 
 #[test]
 fn window_config_and_capabilities_are_locked_down() {
-    let caps: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    let caps: Value = serde_json::from_str(include_str!("../../capabilities/main.json")).unwrap();
     let permissions = caps["permissions"].as_array().unwrap();
     assert!(!permissions.iter().any(|p| p == "core:default"));
     assert!(permissions.iter().any(|p| p == "core:window:allow-close"));
 
-    let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let conf: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
     assert_eq!(conf["app"]["windows"][0]["create"], false);
     let security = &conf["app"]["security"];
     assert_eq!(security["freezePrototype"], true);
@@ -509,7 +495,13 @@ fn window_config_and_capabilities_are_locked_down() {
     // Opening the main window from the real config succeeds with create: false.
     let server = working();
     let dir = tempfile::tempdir().unwrap();
-    let titan = titan_tree::TitanTree::new(dir.path().join("settings"), server.url("/3"));
+    let titan = titan_tree::TitanTree::new(
+        dir.path().join("settings"),
+        titan_tree::Outside {
+            tmdb: server.url("/3"),
+            ..Default::default()
+        },
+    );
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     let window_cfg = serde_json::from_value(conf["app"]["windows"][0].clone()).unwrap();
     context.config_mut().app.windows.push(window_cfg);

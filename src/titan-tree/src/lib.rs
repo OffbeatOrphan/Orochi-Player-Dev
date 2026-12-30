@@ -1,19 +1,36 @@
 //! The part of Orochi Player with no screens in it. It knows nothing of the window that shows its answers.
 
 mod kaiju;
+mod mpv;
+mod once;
+mod places;
+mod play;
 mod problem;
+mod saved;
+mod search;
 mod settings;
 mod setup;
+mod title_page;
 mod tmdb;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub use places::Place;
+pub use play::{Choice, EpisodeNumber, Source};
 pub use problem::Problem;
+pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};
-pub use tmdb::TMDB;
+pub use title_page::{Episode, Season, TitlePage};
+use tmdb::TMDB;
 
+use kaiju::InstallLink;
+use once::Once;
+use places::Places;
+use play::{Listed, Playing};
+use saved::Saved;
 use settings::{Settings, SettingsFile};
 
 /// How long a check of a saved link or key may take before it counts as no answer.
@@ -24,25 +41,63 @@ pub struct TitanTree {
     tmdb: String,
     file: SettingsFile,
     settings: Mutex<Result<Option<Settings>, Problem>>,
+    saved: Saved,
+    once: Once,
+    mpv: PathBuf,
+    running_mpv: Arc<mpv::Running>,
+    places: Places,
+    one_at_a_time: tokio::sync::Mutex<()>,
+    playing: Mutex<Option<Playing>>,
+    /// The newest list of each title, by its place's name.
+    listed: Mutex<HashMap<String, Listed>>,
     /// Keeps overlapping saves in order so disk and memory stay in step.
     saving: tokio::sync::Mutex<()>,
 }
 
-impl TitanTree {
-    /// `folder` holds the settings; `tmdb` is the address TMDB answers at ([`TMDB`], or a stand-in in a test).
-    pub fn new(folder: PathBuf, tmdb: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .build()
-            .expect("HTTP client builds");
-        let file = SettingsFile::new(folder);
+/// What Titan Tree reaches outside itself, so a test can put a stand-in there.
+pub struct Outside {
+    pub tmdb: String,
+    pub mpv: PathBuf,
+}
+
+impl Default for Outside {
+    fn default() -> Self {
         Self {
-            http,
-            tmdb: tmdb.into(),
+            tmdb: TMDB.to_owned(),
+            mpv: "mpv".into(),
+        }
+    }
+}
+
+impl TitanTree {
+    /// `folder` holds the settings and what is saved.
+    pub fn new(folder: PathBuf, outside: Outside) -> Self {
+        let file = SettingsFile::new(folder.clone());
+        Self {
+            // Codename: Kaiju's redirects are read here, and nobody else has a reason to send one.
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .referer(false)
+                .user_agent(concat!("Orochi Player/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .expect("the web client starts"),
+            tmdb: outside.tmdb,
+            mpv: outside.mpv,
+            running_mpv: Arc::default(),
+            saved: Saved::open(&folder),
+            places: Places::open(&folder),
+            once: Once::default(),
+            one_at_a_time: tokio::sync::Mutex::default(),
+            playing: Mutex::default(),
+            listed: Mutex::default(),
+            saving: tokio::sync::Mutex::default(),
             settings: Mutex::new(file.read()),
             file,
-            saving: tokio::sync::Mutex::new(()),
         }
+    }
+
+    fn install_link(&self) -> Result<InstallLink, Problem> {
+        let settings = self.settings.lock().unwrap().clone()?;
+        InstallLink::read(&settings.ok_or(Problem::LinkMissing)?.install_link)
     }
 }

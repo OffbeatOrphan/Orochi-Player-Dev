@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SearchPage } from './SearchPage';
 import { SetupPage } from './SetupPage';
-import { setupState, type SetupState } from './titan';
+import { play, sameChoice, setupState, type Choice, type SetupState, type Title } from './titan';
+import { TitlePage } from './TitlePage';
 import { TopBar } from './TopBar';
 
 const READ_FAILED: SetupState = {
@@ -13,6 +14,14 @@ const READ_FAILED: SetupState = {
 export function App() {
   const [setup, setSetup] = useState<SetupState>();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The open title page, and the episode its button plays. */
+  const [opened, setOpened] = useState<{ title: Title; picked?: Choice['episode'] }>();
+  const title = opened?.title;
+  /** Kept here because `mpv` stays open whichever page the viewer goes to. */
+  const [playing, setPlaying] = useState<Choice>();
+  const [failed, setFailed] = useState<{ choice: Choice; problem: string }>();
+  /** Where the search page was left: how far down, and on which card. */
+  const left = useRef({ scroll: 0, focus: null as HTMLElement | null });
 
   useEffect(() => {
     let active = true;
@@ -28,16 +37,39 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (title) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    left.current.focus?.focus({ preventScroll: true });
+    window.scrollTo(0, left.current.scroll);
+  }, [title]);
+
+  async function start(choice: Choice, source?: number) {
+    setPlaying(choice);
+    setFailed(undefined);
+    try {
+      const last = (await play(choice, source)) ?? choice;
+      if (!sameChoice(last, choice)) {
+        setOpened((now) =>
+          now?.title.kind === last.kind && now.title.id === last.id ? { ...now, picked: last.episode } : now,
+        );
+      }
+    } catch (problem) {
+      setFailed({ choice, problem: String(problem) });
+    }
+    setPlaying(undefined);
+  }
+
   if (!setup) return <TopBar />;
 
   const settingUp = settingsOpen || !setup.ready;
+  const back = settingsOpen ? () => setSettingsOpen(false) : title && (() => setOpened(undefined));
   return (
-    <>
-      <TopBar
-        onBack={settingUp && setup.ready ? () => setSettingsOpen(false) : undefined}
-        onSettings={settingUp ? undefined : () => setSettingsOpen(true)}
-      />
-      {settingUp ? (
+    <div onKeyDown={(event) => event.key === 'Escape' && back?.()}>
+      <TopBar onBack={back} onSettings={settingUp ? undefined : () => setSettingsOpen(true)} />
+      {settingUp && (
         <SetupPage
           setup={setup}
           onSaved={(saved) => {
@@ -45,9 +77,31 @@ export function App() {
             setSettingsOpen(false);
           }}
         />
-      ) : (
-        <SearchPage />
       )}
-    </>
+      {setup.ready && (
+        <div hidden={settingUp || title !== undefined}>
+          <SearchPage
+            onPick={(picked) => {
+              left.current = { scroll: window.scrollY, focus: document.activeElement as HTMLElement };
+              setOpened({ title: picked });
+            }}
+          />
+        </div>
+      )}
+      {title && (
+        <div hidden={settingUp}>
+          <TitlePage
+            key={`${title.kind}-${title.id}`}
+            title={title}
+            picked={opened.picked}
+            onPick={({ season, number }) =>
+              // The first episode can come just as the viewer goes back: that must not open the page again.
+              setOpened((now) => (now?.title === title ? { title, picked: { season, number } } : now))
+            }
+            player={{ playing, failed, start }}
+          />
+        </div>
+      )}
+    </div>
   );
 }

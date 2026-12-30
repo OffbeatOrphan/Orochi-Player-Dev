@@ -1,11 +1,24 @@
 //! The one place that talks to TMDB.
 
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde::de::DeserializeOwned;
 
-use crate::{CHECK_TIME, Problem};
+use crate::{CHECK_TIME, Problem, TitanTree};
 
 /// Where TMDB answers.
-pub const TMDB: &str = "https://api.themoviedb.org/3";
+pub(crate) const TMDB: &str = "https://api.themoviedb.org/3";
+
+/// Where a picture is, at one of the widths TMDB keeps (`w342`, `w1280`). The one place that knows.
+pub(crate) fn picture(width: &str, path: Option<String>) -> Option<String> {
+    let file = path?.strip_prefix('/')?.to_owned();
+    let safe = !file.is_empty()
+        && file != "."
+        && file != ".."
+        && file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    safe.then(|| format!("https://image.tmdb.org/t/p/{width}/{file}"))
+}
 
 /// TMDB gives two kinds of key: a short one that goes in the address and a long one that goes in a header.
 fn signed(request: RequestBuilder, key: &str) -> Result<RequestBuilder, Problem> {
@@ -21,14 +34,36 @@ fn signed(request: RequestBuilder, key: &str) -> Result<RequestBuilder, Problem>
 }
 
 pub(crate) async fn check(http: &Client, tmdb: &str, key: &str) -> Result<(), Problem> {
-    let answer = signed(http.get(format!("{tmdb}/configuration")), key)?
+    let request = http.get(format!("{tmdb}/configuration"));
+    answer(signed(request, key)?).await.map(|_| ())
+}
+
+async fn answer(request: RequestBuilder) -> Result<Response, Problem> {
+    let answer = request
         .timeout(CHECK_TIME)
         .send()
         .await
         .map_err(|_| Problem::TmdbSilent)?;
     match answer.status() {
-        status if status.is_success() => Ok(()),
+        status if status.is_success() => Ok(answer),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Problem::KeyRefused),
         _ => Err(Problem::TmdbSilent),
+    }
+}
+
+impl TitanTree {
+    pub(crate) async fn ask_tmdb<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, Problem> {
+        let settings = self.settings.lock().unwrap().clone()?;
+        let key = settings.ok_or(Problem::KeyMissing)?.tmdb_key;
+        let request = self.http.get(format!("{}{path}", self.tmdb)).query(query);
+        answer(signed(request, &key)?)
+            .await?
+            .json()
+            .await
+            .map_err(|_| Problem::TmdbSilent)
     }
 }

@@ -1,20 +1,36 @@
 //! What stands in for the world in a test: a small web server, and the app with a settings folder of its own.
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, WebviewWindow, WebviewWindowBuilder};
-use titan_tree::TitanTree;
+use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
+use titan_tree::{Outside, TitanTree};
+
+/// What a working install link and key are in every test. Both hold "secret", so a leak is easy to look for.
+pub const LINK_PATH: &str = "/stremio/secret-link/manifest.json";
+pub const KEY: &str = "secretkey";
+pub const KAIJU: &str = r#"{"id":"com.codenamekaiju.addon","name":"Codename: Kaiju"}"#;
+
+/// A stand-in at which the link and the key work.
+pub fn working() -> StandIn {
+    let server = StandIn::start();
+    server.answer(LINK_PATH, 200, KAIJU);
+    server.answer("/3/configuration?api_key=secretkey", 200, "{}");
+    server
+}
 
 #[derive(Clone)]
 struct Reply {
@@ -46,6 +62,7 @@ pub struct StandIn {
     answers: Answers,
     holds: Holds,
     asked: Arc<Mutex<Vec<(String, String)>>>,
+    pause: Arc<Mutex<Duration>>,
 }
 
 impl StandIn {
@@ -55,10 +72,13 @@ impl StandIn {
         let answers = Answers::default();
         let holds = Holds::default();
         let asked = Arc::new(Mutex::new(Vec::new()));
+        let pause = Arc::new(Mutex::new(Duration::ZERO));
         let (known, held, seen) = (answers.clone(), holds.clone(), asked.clone());
+        let time = pause.clone();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let (known, held, seen) = (known.clone(), held.clone(), seen.clone());
+                let time = *time.lock().unwrap();
                 thread::spawn(move || {
                     let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
                     let first = lines.next().unwrap_or_default();
@@ -67,6 +87,7 @@ impl StandIn {
                     seen.lock()
                         .unwrap()
                         .push((path.clone(), headers.join("\n")));
+                    thread::sleep(time);
                     let gate = held.lock().unwrap().remove(&path);
                     if let Some((arrived, release)) = gate {
                         let _ = arrived.send(());
@@ -97,6 +118,7 @@ impl StandIn {
             answers,
             holds,
             asked,
+            pause,
         }
     }
 
@@ -137,6 +159,16 @@ impl StandIn {
         asked.iter().any(|(p, h)| p == path && h.contains(header))
     }
 
+    pub fn times_asked(&self, path: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|(p, _)| p == path).count()
+    }
+
+    /// Every answer from now on takes this long.
+    pub fn slow_down(&self, time: Duration) {
+        *self.pause.lock().unwrap() = time;
+    }
+
     pub fn request_count(&self) -> usize {
         self.asked.lock().unwrap().len()
     }
@@ -156,6 +188,11 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// What the app does when its last window closes.
+    pub fn close_app(&self) {
+        self.webview.state::<TitanTree>().close();
+    }
+
     pub fn call(&self, command: &str, arguments: Value) -> Result<Value, Value> {
         let request = InvokeRequest {
             cmd: command.into(),
@@ -184,6 +221,16 @@ impl Window {
         Self::open_in(Some(home), folder, server)
     }
 
+    /// The app with a working link and key saved.
+    pub fn open_ready(server: &StandIn) -> Self {
+        let window = Self::open(server);
+        let input = json!({ "installLink": server.url(LINK_PATH), "tmdbKey": KEY });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        window
+    }
+
     pub fn open_folder(folder: PathBuf, server: &StandIn) -> Self {
         Self::open_in(None, folder, server)
     }
@@ -194,7 +241,11 @@ impl Window {
     }
 
     fn open_in(home: Option<Arc<tempfile::TempDir>>, folder: PathBuf, server: &StandIn) -> Self {
-        let titan = TitanTree::new(folder.clone(), server.url("/3"));
+        let outside = Outside {
+            tmdb: server.url("/3"),
+            mpv: folder.with_file_name("mpv"),
+        };
+        let titan = TitanTree::new(folder.clone(), outside);
         let app = orochi_player::app(mock_builder(), titan)
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -207,6 +258,41 @@ impl Window {
             webview,
             _app: app,
         }
+    }
+
+    /// Puts the stand-in `mpv` in place, to do as `plan` says.
+    pub fn mpv(&self, plan: Value) {
+        fs::write(self.folder.with_file_name("mpv.json"), plan.to_string()).unwrap();
+        let program = self.folder.with_file_name("mpv");
+        if !program.exists() {
+            symlink(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app/stand_in_mpv.py"),
+                program,
+            )
+            .unwrap();
+        }
+    }
+
+    /// What `mpv` was started with and told, in order.
+    pub fn told(&self) -> Vec<Value> {
+        let told = fs::read_to_string(self.folder.with_file_name("mpv.told")).unwrap_or_default();
+        told.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    pub fn close_app(&self) {
+        self.caller().close_app();
+    }
+
+    /// The same call twice at the same time.
+    pub fn call_twice(&self, command: &str, arguments: Value) -> [Result<Value, Value>; 2] {
+        let caller = self.caller();
+        thread::scope(|scope| {
+            [arguments.clone(), arguments]
+                .map(|arguments| scope.spawn(|| caller.call(command, arguments)))
+                .map(|one| one.join().unwrap())
+        })
     }
 
     pub fn folder(&self) -> PathBuf {
