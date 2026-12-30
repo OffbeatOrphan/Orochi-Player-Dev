@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use places::Place;
-pub use play::{Choice, EpisodeNumber, Source};
+pub use play::{Choice, EpisodeNumber, PlayProblem, Source};
 pub use problem::Problem;
 pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};

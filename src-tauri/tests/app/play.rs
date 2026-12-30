@@ -109,9 +109,7 @@ fn only_one_mpv_opens_however_fast_play_is_pressed() {
     both.sort_by_key(|answer| answer.is_err());
     assert_eq!(both[0], Ok(dune()["choice"].clone()));
     assert!(
-        both[1]
-            .as_ref()
-            .unwrap_err()
+        both[1].as_ref().unwrap_err()["problem"]
             .as_str()
             .unwrap()
             .contains("already playing")
@@ -187,7 +185,7 @@ fn what_goes_wrong_is_said_without_the_link_and_mpv_closes() {
     let window = Window::open_ready(&server);
     let plan = json!({ "length": 9000.0, "at": [], "then": "error" });
     let says = |words: &str| {
-        let problem = window.call("play", dune()).unwrap_err();
+        let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
         assert!(problem.as_str().unwrap().contains(words), "{problem}");
         assert!(!problem.to_string().contains("secret"), "{problem}");
     };
@@ -255,7 +253,7 @@ fn a_source_chosen_from_the_list_plays_and_keeps_the_same_place() {
     // The list was another title's, so its numbers mean nothing here.
     let mut other = severance();
     other["source"] = json!(1);
-    let problem = window.call("play", other).unwrap_err();
+    let problem = window.call("play", other).unwrap_err()["problem"].clone();
     assert!(problem.as_str().unwrap().contains("Open Sources again"));
 }
 
@@ -298,7 +296,7 @@ fn a_copy_that_breaks_is_said_so_and_the_place_stays() {
     let window = Window::open_ready(&server);
     for (press, how) in [(1, "eof"), (2, "error")] {
         window.mpv(json!({ "length": 9000.0, "at": [10.0, 4000.0], "then": how }));
-        let problem = window.call("play", dune()).unwrap_err();
+        let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
         assert!(problem.as_str().unwrap().contains("stopped working"));
         // No other copy by itself. The next press asks for a new list.
         assert_eq!(loaded(&window), press);
@@ -315,13 +313,26 @@ fn a_broken_copy_never_passes_for_a_watched_one() {
     window.call("play", dune()).unwrap();
     for broken in [
         json!({ "length": 120.0, "at": [], "then": "error" }),
+        // `mpv` starts a piece that ends before the saved place at its own end.
+        json!({ "length": 2.0, "at": [2.0], "then": "error" }),
+        json!({ "length": 2.0, "at": [2.0], "then": "eof" }),
         json!({ "length": 0.0, "at": [0.0], "then": "error" }),
         json!({ "length": 0.0, "at": [0.0], "then": "eof" }),
     ] {
         window.mpv(broken);
-        let problem = window.call("play", dune()).unwrap_err();
+        let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
         assert!(problem.as_str().unwrap().contains("stopped working"));
         assert_eq!(window.call("place", dune()).unwrap()["at"], 2700.0);
+    }
+}
+
+#[test]
+fn stopping_the_video_saves_the_place_and_closes_mpv_and_loading_it_anew_does_not() {
+    let window = Window::open_ready(&server());
+    for (then, at) in [("stop", 700.0), ("reload", 800.0)] {
+        window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": then }));
+        window.call("play", dune()).unwrap();
+        assert_eq!(window.call("place", dune()).unwrap()["at"], at);
     }
 }
 
@@ -372,7 +383,7 @@ fn copies_ruled_out_by_the_viewers_own_answers_are_said_so() {
     server.answer(LIST, 200, &list.to_string());
     let window = Window::open_ready(&server);
     window.mpv(json!({ "length": 1.0, "at": [], "then": "eof" }));
-    let problem = window.call("play", dune()).unwrap_err();
+    let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
     assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
     assert_eq!(loaded(&window), 0);
 }
@@ -475,4 +486,26 @@ fn the_next_episode_is_prepared_near_the_end_and_not_before() {
         });
         assert_eq!(server.times_asked(&list_of("1:2")), asked);
     }
+}
+
+#[test]
+fn a_problem_is_of_the_episode_that_has_it_after_a_series_went_on() {
+    let server = seasons();
+    server.answer(&list_of("1:2"), 500, "");
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    window.mpv(json!({ "length": 3000.0, "at": [2999.0], "then": "eof" }));
+    let failed = window.call("play", first_episode()).unwrap_err();
+    assert_eq!(
+        failed["last"]["episode"],
+        json!({ "season": 1, "number": 2 })
+    );
+    assert!(
+        failed["problem"]
+            .as_str()
+            .unwrap()
+            .contains("did not answer")
+    );
 }

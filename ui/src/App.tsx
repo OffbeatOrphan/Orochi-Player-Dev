@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SearchPage } from './SearchPage';
 import { SetupPage } from './SetupPage';
-import { play, sameChoice, setupState, type Choice, type SetupState, type Title } from './titan';
+import { play, sameChoice, setupState, type Choice, type PlayProblem, type SetupState, type Title } from './titan';
 import { TitlePage } from './TitlePage';
 import { TopBar } from './TopBar';
 
@@ -19,7 +19,7 @@ export function App() {
   const title = opened?.title;
   /** Kept here because `mpv` stays open whichever page the viewer goes to. */
   const [playing, setPlaying] = useState<Choice>();
-  const [failed, setFailed] = useState<{ choice: Choice; problem: string }>();
+  const [failed, setFailed] = useState<PlayProblem>();
   /** Where the search page was left: how far down, and on which card. */
   const left = useRef({ scroll: 0, focus: null as HTMLElement | null });
 
@@ -49,15 +49,18 @@ export function App() {
   async function start(choice: Choice, source?: number) {
     setPlaying(choice);
     setFailed(undefined);
+    let last = choice;
     try {
-      const last = (await play(choice, source)) ?? choice;
-      if (!sameChoice(last, choice)) {
-        setOpened((now) =>
-          now?.title.kind === last.kind && now.title.id === last.id ? { ...now, picked: last.episode } : now,
-        );
-      }
-    } catch (problem) {
-      setFailed({ choice, problem: String(problem) });
+      last = (await play(choice, source)) ?? choice;
+    } catch (failure) {
+      const problem = failure as PlayProblem;
+      last = problem.last;
+      setFailed(problem);
+    }
+    if (!sameChoice(last, choice)) {
+      setOpened((now) =>
+        now?.title.kind === last.kind && now.title.id === last.id ? { ...now, picked: last.episode } : now,
+      );
     }
     setPlaying(undefined);
   }

@@ -242,7 +242,7 @@ fn kaiju_entries_and_redirects_stay_within_install_path_without_credentials() {
             200,
             &json!({ "streams": [{ "url": url }] }).to_string(),
         );
-        let problem = window.call("play", dune()).unwrap_err();
+        let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
         assert!(
             problem.as_str().unwrap().contains("no copy that plays"),
             "entry {url} gave {problem}"
@@ -266,7 +266,7 @@ fn kaiju_entries_and_redirects_stay_within_install_path_without_credentials() {
     );
     for location in bad_redirects {
         server.redirect(entry_path, 302, &location);
-        let problem = window.call("play", dune()).unwrap_err();
+        let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
         assert!(
             problem.as_str().unwrap().contains("no copy that plays"),
             "redirect {location} gave {problem}"

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use tauri::{Builder, Manager, RunEvent, Runtime, State, Url, WebviewWindowBuilder};
 use titan_tree::{
-    Choice, Episode, Kind, Outside, Place, SetupInput, SetupProblems, SetupState, Source,
-    TitanTree, Title, TitlePage,
+    Choice, Episode, Kind, Outside, Place, PlayProblem, SetupInput, SetupProblems, SetupState,
+    Source, TitanTree, Title, TitlePage,
 };
 
 /// Names another settings folder, for trying the app without touching the real one.
@@ -82,8 +82,8 @@ async fn play(
     titan: State<'_, TitanTree>,
     choice: Choice,
     source: Option<usize>,
-) -> Result<Choice, String> {
-    titan.play(&choice, source).await.map_err(|p| p.to_string())
+) -> Result<Choice, PlayProblem> {
+    titan.play(&choice, source).await
 }
 
 /// Chooses the settings folder from `OROCHI_PLAYER_CONFIG` when non-empty, or the user's config directory.

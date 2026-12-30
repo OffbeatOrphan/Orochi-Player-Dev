@@ -36,8 +36,10 @@ def obey(viewer):
         if plan.get('closed_while_waiting'):
             os._exit(0)
         if command[0] == 'observe_property':
-            see(command[2], None)
+            see(command[2], True if command[2] == 'idle-active' else None)
         if command[0] == 'loadfile':
+            say(event='start-file')
+            see('idle-active', False)
             see('duration', plan['length'])
             for at in plan['at']:
                 see('time-pos', at)
@@ -46,6 +48,15 @@ def obey(viewer):
                 os._exit(0)
             if plan['then'] == 'pause':
                 see('pause', True)
+            elif plan['then'] == 'stop':
+                say(event='end-file', reason='stop')
+                see('idle-active', True)
+            elif plan['then'] == 'reload':
+                # As a script does that loads the video anew: `mpv` is never idle.
+                say(event='end-file', reason='stop')
+                say(event='start-file')
+                see('time-pos', plan['at'][-1] + 100)
+                os._exit(0)
             elif plan['then'] not in ('stay', 'hold'):
                 say(event='end-file', reason=plan['then'])
     if plan.get('ignore_quit'):

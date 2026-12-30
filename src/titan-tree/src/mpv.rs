@@ -176,6 +176,8 @@ pub(crate) struct Mpv {
     events: Lines<BufReader<OwnedReadHalf>>,
     socket: OwnedWriteHalf,
     title: String,
+    /// The video was stopped. A script that loads it anew does that too, and then `mpv` is not idle after it.
+    stopped: bool,
 }
 
 impl Drop for Mpv {
@@ -197,7 +199,7 @@ pub(crate) enum Event {
     Ended,
     /// `mpv` could not go on with it.
     Failed,
-    /// The viewer closed the window.
+    /// The viewer closed the window, or stopped the video.
     Closed,
 }
 
@@ -280,6 +282,7 @@ impl Mpv {
             events: BufReader::new(events).lines(),
             socket,
             title: title.to_owned(),
+            stopped: false,
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -291,7 +294,10 @@ impl Mpv {
         ] {
             mpv.tell(json!(["keybind", key, action])).await;
         }
-        for (number, property) in ["time-pos", "duration", "pause"].iter().enumerate() {
+        for (number, property) in ["time-pos", "duration", "pause", "idle-active"]
+            .iter()
+            .enumerate()
+        {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
         }
@@ -339,9 +345,16 @@ impl Mpv {
                 (Some("property-change"), Some("pause"), _) if line.data == Some(true.into()) => {
                     return Event::Paused;
                 }
+                (Some("property-change"), Some("idle-active"), _)
+                    if self.stopped && line.data == Some(true.into()) =>
+                {
+                    return Event::Closed;
+                }
+                (Some("start-file"), ..) => self.stopped = false,
                 (Some("end-file"), ..) => match line.reason.as_deref() {
                     Some("eof") => return Event::Ended,
                     Some("error") => return Event::Failed,
+                    Some("stop") => self.stopped = true,
                     _ => {}
                 },
                 _ => {}
