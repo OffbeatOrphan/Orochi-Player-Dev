@@ -481,6 +481,35 @@ fn cut_short_or_space_parted_secrets_are_hidden_while_normal_names_stay() {
 }
 
 #[test]
+fn short_non_host_link_parts_do_not_hide_everyday_words() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    for link in [
+        "http://myuser:mypass@nas/a/in/the/k9x2p1/manifest.json",
+        "of/on/at",
+    ] {
+        let setup = json!({ "installLink": link, "tmdbKey": "" });
+        window
+            .call("save_setup", json!({ "input": setup }))
+            .unwrap_err();
+    }
+
+    let list = json!({ "streams": [{ "name": "a film in the box of on at nas k9x2p1", "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let showing = notes(&window)
+        .into_iter()
+        .find(|n| n["note"] == "showing")
+        .unwrap();
+    assert_eq!(
+        showing["entry_name"],
+        "a film in the box of on at (hidden) (hidden)"
+    );
+}
+
+#[test]
 fn two_copies_of_the_app_keep_to_the_size_limit_and_lose_no_line() {
     let server = server();
     let window = Window::open_ready(&server);

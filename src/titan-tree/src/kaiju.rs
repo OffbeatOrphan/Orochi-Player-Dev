@@ -93,25 +93,37 @@ impl InstallLink {
     }
 
     /// What the Field Notes must never hold: where it is, its login, its path, and each part of it.
-    /// Accepts unvalidated text too, so a refused link's parts are still hidden.
+    /// Accepts unvalidated text too, so a refused link's parts are still hidden; parts shorter than
+    /// 4 characters are left out unless they are the host, so everyday words are not hidden.
     pub fn secrets_of(raw: &str) -> Vec<String> {
+        let long_enough = |part: &&str| part.chars().count() >= 4;
         let raw = raw.trim();
         let Ok(url) = Url::parse(raw) else {
             let trimmed = raw.trim_end_matches(MANIFEST);
             return trimmed
                 .split('/')
+                .chain([trimmed])
+                .filter(long_enough)
                 .map(str::to_owned)
-                .chain([trimmed.to_owned()])
                 .collect();
         };
         let base = url.path().trim_end_matches(MANIFEST);
         let host = url.host_str().unwrap_or_default();
-        let mut secrets = vec![base.to_owned(), host.to_owned(), url.username().to_owned()];
+        let mut secrets: Vec<_> = (!host.is_empty())
+            .then(|| host.to_owned())
+            .into_iter()
+            .collect();
         if let Some(port) = url.port() {
             secrets.push(format!("{host}:{port}"));
         }
-        secrets.extend(url.password().map(str::to_owned));
-        secrets.extend(base.split('/').map(str::to_owned));
+        secrets.extend(
+            [base, url.username()]
+                .into_iter()
+                .chain(url.password())
+                .chain(base.split('/'))
+                .filter(long_enough)
+                .map(str::to_owned),
+        );
         secrets
     }
 
