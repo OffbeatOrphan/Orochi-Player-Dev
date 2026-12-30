@@ -202,12 +202,16 @@ impl Drop for Mpv {
     }
 }
 
+/// More than the time between two pictures, in seconds: a video that got this much further plays.
+const MOVED_ON: f64 = 0.1;
+
 /// How far a video is that was loaded or sent to another spot.
 #[derive(PartialEq)]
 enum Way {
     Jumping,
-    /// `mpv` tells one more spot now, also while paused and when nothing comes after it in a broken copy.
-    There,
+    /// `mpv` still tells a spot or two, also while paused and when nothing comes after them in a broken copy: where it was
+    /// sent, and the picture nearest to that. This is the earliest of them.
+    There(f64),
     Playing,
 }
 
@@ -365,17 +369,20 @@ impl Mpv {
             let number = line.data.as_ref().and_then(Value::as_f64);
             match (line.event.as_deref(), line.name.as_deref(), number) {
                 (Some("property-change"), Some("time-pos"), Some(at)) => {
-                    if self.way == Way::Playing {
-                        return Event::At(at);
+                    match self.way {
+                        Way::There(first) if at > first + MOVED_ON => self.way = Way::Playing,
+                        Way::There(first) => self.way = Way::There(first.min(at)),
+                        _ => {}
                     }
-                    if self.way == Way::There {
-                        self.way = Way::Playing;
-                    }
-                    return Event::Jump(at);
+                    return if self.way == Way::Playing {
+                        Event::At(at)
+                    } else {
+                        Event::Jump(at)
+                    };
                 }
                 (Some("seek"), ..) => self.way = Way::Jumping,
                 // It comes for a broken copy too.
-                (Some("playback-restart"), ..) => self.way = Way::There,
+                (Some("playback-restart"), ..) => self.way = Way::There(f64::INFINITY),
                 // A broken copy can say it is 0 seconds long.
                 (Some("property-change"), Some("duration"), Some(of)) if of > 0.0 => {
                     return Event::Length(of);
