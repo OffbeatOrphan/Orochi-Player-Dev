@@ -193,3 +193,39 @@ fn a_series_opens_where_the_viewer_left_off() {
     server.answer(season, 200, more);
     assert_eq!(left_off(), json!({ "season": 2, "number": 2 }));
 }
+
+#[test]
+fn where_a_series_opens_is_known_without_tmdb_and_a_season_that_failed_is_asked_for_once() {
+    let server = seasons();
+    let first_season = "/3/tv/1/season/1?api_key=secretkey";
+    let episodes = r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#;
+    server.answer(first_season, 500, "");
+    let window = Window::open_ready(&server);
+    let ask = |command: &str| window.call(command, json!({ "id": 1 })).unwrap();
+    assert_eq!(ask("saved_left_off"), Value::Null);
+    let mut last = first_episode();
+    last["choice"]["episode"]["number"] = json!(2);
+    window.mpv(json!({ "length": 3000.0, "at": [2999.0], "then": "close" }));
+    window.call("play", last).unwrap();
+    // A later season that is known says nothing of what is left of this one.
+    let second_season = json!({ "id": 1, "season": 2 });
+    window.call("season", second_season).unwrap();
+
+    let saved = |episode: Value| {
+        let before = server.request_count();
+        assert_eq!(ask("saved_left_off"), episode);
+        assert_eq!(server.request_count(), before);
+    };
+    let (this, next) = (
+        json!({ "season": 1, "number": 2 }),
+        json!({ "season": 2, "number": 1 }),
+    );
+    saved(this.clone());
+    let before = server.times_asked(first_season);
+    assert_eq!(ask("left_off"), this);
+    assert_eq!(server.times_asked(first_season), before + 1);
+
+    server.answer(first_season, 200, episodes);
+    assert_eq!(ask("left_off"), next);
+    saved(next);
+}

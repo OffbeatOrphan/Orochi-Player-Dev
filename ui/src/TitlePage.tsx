@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PlayButton, type Player } from './PlayButton';
-import { leftOff, savedSeason, savedTitlePage, season, titlePage, type Choice, type Episode, type Season, type Title } from './titan';
+import { leftOff, savedLeftOff, savedSeason, savedTitlePage, season, titlePage, type Choice, type Episode, type Season, type Title } from './titan';
 import { useSavedThenFresh } from './useSavedThenFresh';
 
 interface Props {
@@ -17,34 +17,26 @@ export function TitlePage({ title, picked, onPick, player }: Props) {
   });
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
-  /** Nothing of the series was ever started, so it opens on its first episode. */
-  const [neverStarted, setNeverStarted] = useState(false);
-  useEffect(() => {
-    if (title.kind === 'movie' || picked) return;
-    let current = true;
-    leftOff(title.id)
-      .catch(() => null)
-      .then((episode) => {
-        if (!current) return;
-        if (episode) onPick(episode);
-        else setNeverStarted(true);
-      });
-    return () => {
-      current = false;
-    };
-    // Only when the page opens: after that the viewer picks.
-  }, []);
+  const { value: leftOffAt } = useSavedThenFresh(title.kind === 'series' ? `left-off-${title.id}` : null, {
+    saved: () => savedLeftOff(title.id),
+    fresh: () => leftOff(title.id),
+  });
+  const episode = picked ?? leftOffAt;
+  /** Whatever the viewer does here is about the episode shown: from then on it is theirs, and no newer answer changes it. */
+  const keep = () => {
+    if (!picked && leftOffAt) onPick(leftOffAt);
+  };
 
-  const ready = title.kind === 'movie' || picked;
+  const ready = title.kind === 'movie' || episode;
   const choice = {
     kind: title.kind,
     id: title.id,
     name: title.name,
-    episode: picked ?? null,
+    episode: episode ?? null,
   };
 
   return (
-    <main className="title-page">
+    <main className="title-page" onClickCapture={keep} onChangeCapture={keep}>
       <div className="hero">
         {page?.backdrop && <img className="backdrop" src={page.backdrop} alt="" decoding="async" />}
         <div className="hero-words">
@@ -65,7 +57,7 @@ export function TitlePage({ title, picked, onPick, player }: Props) {
             {page?.summary}
           </button>
           {ready ? (
-            <PlayButton key={`${picked?.season}-${picked?.number}`} choice={choice} player={player} />
+            <PlayButton key={`${episode?.season}-${episode?.number}`} choice={choice} player={player} />
           ) : (
             // Keeps the button's space, so nothing moves when it comes.
             <button type="button" className="main-button" style={{ visibility: 'hidden' }} disabled>
@@ -79,8 +71,8 @@ export function TitlePage({ title, picked, onPick, player }: Props) {
           )}
         </div>
       </div>
-      {page && page.seasons.length > 0 && (picked || neverStarted) && (
-        <Episodes id={title.id} seasons={page.seasons} picked={picked} onPick={onPick} />
+      {page && page.seasons.length > 0 && leftOffAt !== undefined && (
+        <Episodes id={title.id} seasons={page.seasons} picked={episode} onPick={onPick} />
       )}
     </main>
   );
@@ -95,12 +87,13 @@ interface EpisodesProps {
 
 function Episodes({ id, seasons, picked, onPick }: EpisodesProps) {
   const [open, setOpen] = useState(picked?.season ?? seasons[0].number);
-  const [pickedBefore, setPickedBefore] = useState(picked);
-  if (picked !== pickedBefore) {
-    // A series that went on by itself also moves the list to its season. The first pick does not: the viewer may have
+  const pick = picked && `${picked.season}-${picked.number}`;
+  const [pickBefore, setPickBefore] = useState(pick);
+  if (pick !== pickBefore) {
+    // A series that went on by itself, or a newer answer, also moves the list to its season. The first pick does not: the viewer may have
     // chosen another season before it came.
-    setPickedBefore(picked);
-    if (picked && pickedBefore) setOpen(picked.season);
+    setPickBefore(pick);
+    if (picked && pickBefore) setOpen(picked.season);
   }
   const { value: episodes, problem } = useSavedThenFresh(`${id}-${open}`, {
     saved: () => savedSeason(id, open),

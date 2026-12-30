@@ -67,6 +67,11 @@ fn place(titan: State<'_, TitanTree>, choice: Choice) -> Option<Place> {
 }
 
 #[tauri::command]
+async fn saved_left_off(titan: State<'_, TitanTree>, id: u64) -> Result<Option<EpisodeNumber>, ()> {
+    Ok(titan.saved_left_off(id).await)
+}
+
+#[tauri::command]
 async fn left_off(titan: State<'_, TitanTree>, id: u64) -> Result<Option<EpisodeNumber>, ()> {
     Ok(titan.left_off(id).await)
 }
@@ -144,6 +149,7 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             saved_season,
             season,
             place,
+            saved_left_off,
             left_off,
             prepare,
             sources,

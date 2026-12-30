@@ -1,9 +1,9 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App';
-import type { Episode, Title, TitlePage } from './titan';
+import type { Choice, Episode, Title, TitlePage } from './titan';
 
 const MOVIE: Title = { kind: 'movie', id: 1, name: 'Dune', year: '2021', poster: null };
 const SERIES: Title = { kind: 'series', id: 1, name: 'Severance', year: '2022', poster: null };
@@ -59,6 +59,7 @@ async function open(name: string, answers: Answers) {
     saved_season: () => null,
     place: () => null,
     prepare: () => null,
+    saved_left_off: () => null,
     left_off: () => null,
     ...answers,
   };
@@ -354,4 +355,56 @@ test('a season chosen as the first episode comes stays chosen', async () => {
   await screen.findByRole('button', { name: 'Play S1 E1' });
   expect(await screen.findByRole('button', { name: /Part 2-1/ })).toBeTruthy();
   expect(seasons().value).toBe('2');
+});
+
+/** Opened on what is saved, with TMDB silent until `answer` is called. */
+async function openedOnWhatIsSaved() {
+  let answer = (_episode: Choice['episode']) => {};
+  const user = await open('Severance', {
+    ...SEVERANCE,
+    saved_title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    title_page: () => new Promise(() => {}),
+    saved_season: ({ season }) => [episode(season, 1), episode(season, 2)],
+    season: () => new Promise(() => {}),
+    saved_left_off: () => ({ season: 1, number: 2 }),
+    left_off: () => new Promise((done) => (answer = done)),
+    sources: () => [],
+    play: () => new Promise(() => {}),
+  });
+  await screen.findByRole('button', { name: 'Play S1 E2' });
+  expect(screen.getByRole('button', { name: 'Sources' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: /Part 1-2/ })).toBeTruthy();
+  const newer = async () => {
+    answer({ season: 2, number: 1 });
+    // Time for the page to take it.
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+  };
+  return { user, newer };
+}
+const seasonShown = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' }).value;
+
+test('a series opens on what is saved while TMDB is silent, and a newer answer corrects it', async () => {
+  const { newer } = await openedOnWhatIsSaved();
+  await newer();
+  expect(screen.getByRole('button', { name: 'Play S2 E1' })).toBeTruthy();
+  expect(seasonShown()).toBe('2');
+});
+
+test.each<[string, (user: UserEvent) => Promise<void>, string, string]>([
+  ['an episode', (user) => user.click(screen.getByRole('button', { name: /Part 1-1/ })), 'Play S1 E1', '1'],
+  ['a season', async () => void fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } }), 'Play S1 E2', '2'],
+  ['Play', (user) => user.click(screen.getByRole('button', { name: 'Play S1 E2' })), 'Playing…', '1'],
+])('a newer answer pulls nothing away from a viewer who chose %s', async (_, choose, button, season) => {
+  const { user, newer } = await openedOnWhatIsSaved();
+  await choose(user);
+  await newer();
+  expect(screen.getByRole('button', { name: button })).toBeTruthy();
+  expect(seasonShown()).toBe(season);
+});
+
+test('a newer answer does not close the Sources of the episode shown', async () => {
+  const { user, newer } = await openedOnWhatIsSaved();
+  await user.click(screen.getByRole('button', { name: 'Sources' }));
+  await newer();
+  expect(screen.getByRole('dialog')).toBeTruthy();
 });

@@ -15,6 +15,7 @@ export interface Commands {
   saved_season: { given: { id: number; season: number }; answers: Episode[] | null; fails: never };
   season: { given: { id: number; season: number }; answers: Episode[]; fails: string };
   place: { given: { choice: Choice }; answers: Place | null; fails: never };
+  saved_left_off: { given: { id: number }; answers: Choice['episode']; fails: never };
   left_off: { given: { id: number }; answers: Choice['episode']; fails: never };
   prepare: { given: { choice: Choice }; answers: null; fails: string };
   sources: { given: { choice: Choice }; answers: Source[]; fails: string };
@@ -117,6 +118,9 @@ export interface Place {
 export const place = (choice: Choice) => invoke('place', { choice });
 
 /** The episode a series opens on, or nothing when none was ever started. */
+export const savedLeftOff = (id: number) => invoke('saved_left_off', { id });
+
+/** The same, when TMDB may know of a newer episode. */
 export const leftOff = (id: number) => invoke('left_off', { id });
 
 /** Lets Codename: Kaiju start looking for a copy that plays before Play is pressed. */
