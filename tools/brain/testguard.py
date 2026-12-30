@@ -1,27 +1,24 @@
-"""The guard's part that keeps full test runs off the Dell while GitHub does them (#878): decided by the owner on 2026-12-11,
-since GitHub runs the same tests for every pull request and nothing merges before they pass (prwatch.py's GREEN on the list
-of required checks, and main's lock on GitHub). stopguard.py gives it each command as it reads it: wrappers
-(`timeout`), shells, `npx` and `ssh` around it gone, the line's variables in.
+"""The guard's part that keeps full test runs off the Dell while GitHub does them: GitHub runs the same tests for every pull
+request. stopguard.py gives it each command as it reads it: wrappers (`timeout`), shells, `npx` and `ssh` around it gone, the
+line's variables in.
 
 Refused while the repo is public:
-- `npm run check`, `npm run check:brain` and `npm run test:integration` with no suite named, however npm is told (`-s`, `--prefix`,
-  `run-script`, `node --run`, `pnpm`, ...), in this repo: another project's `npm run check` passes;
-- the scripts behind them: `tools/brain/check.sh`, `tests/integration/run-ci.sh` with no suite;
-- all of the brain tools' tests at once: `unittest discover` (or pytest) over tools/brain with no `-p` or `-k` that picks a few.
-Everything else passes the guard: one test file or a few, named suites, `test:a4`, `test:unit`, lint, type checks, and every
-live step (a check, a Drill-down, `brainrun.py`, `testbed.py`: a full check of 26 titles is no test run); by rule, builders
-run only single test files on the Dell and leave every suite run to GitHub. What our own tools
-start is not an agent's command, so the guard never sees it.
+- all of the brain tools' tests at once: `tools/brain/check.sh`, and `unittest discover` (or pytest) over tools/brain with no `-p`
+  or `-k` that picks a few;
+- the Hub's full runs, in the Hub's own folders: its `npm run check`, `npm run check:brain` and `npm run test:integration` with no
+  suite named, however npm is told, and `tests/integration/run-ci.sh` with no suite.
+Everything else passes: single test files, builds, lint and type checks (docs/agents/testing.md). What our own tools start is not
+an agent's command, so the guard never sees it.
 
 While the repo is private GitHub runs no tests, so nothing here is refused. Whether it is, GitHub is asked only when a full run
 comes, and the answer is remembered (FRESH; where GitHub does not answer, up to HELD). Not known: the run is let through, since
 a wrong block would leave a change with no tests at all.
 
 Known limits, with stopguard.py's: a full run from a file (`bash x.sh`, `make`) or a program's code, a script name only known
-when it runs (`for t in check; do npm run $t`), every suite or test file named one by one or by a loop, a folder
-gone to with `pushd`, and a `cd` to another project in a subshell, taken as lasting.
+when it runs, every test file named one by one or by a loop, a folder gone to with `pushd`, and a `cd` to another project in a
+subshell, taken as lasting.
 
-    python3 -I -m unittest discover -s tools/brain -p 'test_testguard.py'
+    python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
 import fnmatch
 import json
@@ -34,44 +31,38 @@ import appguard
 import mainguard
 
 REMEMBERED = '~/.local/share/kf-run/repo-private.json'
-REFUSE = ('Full suites run on GitHub, not on the Dell, while the repo is public (#878, #1019; tools/brain/docs/rules.md, "The test '
-          'commands"). On the Dell, run only single test files and `npm run check:fast` while building (`python3 -I -m unittest discover -s tools/brain -p '
-          "'test_<name>.py'`, `node --import tsx --test tests/unit/<name>.test.ts`). Every suite run is your draft pull request's on "
-          'GitHub (`gh pr create --draft --base main`). Live tests (checks, Drill-downs) run on the ThinkPad.')
+REFUSE = ("Full test runs are GitHub's, not the Dell's, while the repo is public (docs/agents/testing.md): your draft pull request runs them "
+          '(`gh pr create --draft --base main`), and `python3 -I tools/brain/prwatch.py <number> --watch` waits for them. Here, run '
+          "`python3 -I tools/brain/fast_guard.py` and single test files: `python3 -I -m unittest discover -s tools/brain -p 'test_<name>.py'`, "
+          '`cargo test -p orochi-player --test app <name>`, `npx vitest run --root ui <file>`.')
 AGE = ('GitHub said {} that the repo is public; it is asked again after {} minutes. If it has just gone private, delete {} and '
-       'run it again.')  # after REFUSE, with the answer's age (#943)
-FULL = {'check', 'check:brain'}  # npm scripts that are a full run whatever follows them
+       'run it again.')  # after REFUSE, with the answer's age
+FULL = {'check', 'check:brain'}  # the Hub's npm scripts that are a full run whatever follows them
 SUITES = 'test:integration'  # and this one with no suite named
 MANAGERS = {'npm', 'pnpm', 'yarn', 'bun'}
 RUN = {'run', 'run-script', 'rum', 'urn'}  # npm's own names for `run`
 FOLDER = {'--prefix', '-C', '--dir', '--cwd'}  # their options for another folder
 NPM_VALUES = FOLDER | {'--workspace', '-w', '--loglevel', '--cache', '--userconfig', '--script-shell', '--filter'}
-OURS = re.compile(r'(?:codename-kaiju|kaijuflow)\b')
-FRESH = 10 * 60  # an answer this new is not asked again (#943: the repo can go public or private any time)
+THE_HUB = re.compile(r'(?:codename-kaiju|kaijuflow)\b')  # its package.json's name
+FRESH = 10 * 60  # an answer this new is not asked again: the repo can go public or private any time
 HELD = 24 * 3600  # one this old still counts when GitHub does not answer
 
 
-def private(now=False):
-    """Whether the repo (the one this file is in) is private: True, False, or None when nobody can tell. An answer is kept in
-    REMEMBERED, so a full run does not ask GitHub each time. `now`: only what GitHub says now counts (kf_wait_agent.py).
-    KF_TEST_REPO, a GitHub address, names the repo in place of this checkout's origin: for tests run from a checkout
-    without one, as the test machine's slots are (#941)."""
-    return answer(now)[0]
-
-
-def answer(now=False):
-    """(`private`'s answer, how many seconds ago GitHub gave it: 0 when asked now, None when there is none)."""
+def answer():
+    """(whether the repo this file is in is private: True, False, or None when nobody can tell; how many seconds ago GitHub said
+    so). It is kept in REMEMBERED, so a full run does not ask GitHub each time. KF_TEST_REPO, a GitHub address, names the repo in
+    place of this checkout's origin, for tests."""
     repo = mainguard.slug(os.environ.get('KF_TEST_REPO')) or mainguard.remote(mainguard.HERE)
     if not repo:
         return None, None
     kept, age = remembered(repo)
-    if age is not None and age < FRESH and not now:
+    if age is not None and age < FRESH:
         return kept, age
     name, is_private = mainguard.Main().github(repo)
     if name:
         remember(repo, is_private)
         return is_private, 0
-    return (kept, age) if age is not None and age < HELD and not now else (None, None)
+    return (kept, age) if age is not None and age < HELD else (None, None)
 
 
 def ago(seconds):
@@ -121,7 +112,7 @@ def refusal(words, cwd):
 
 
 def full_run(words, cwd):
-    """Whether the command `words`, run from `cwd`, is a full test run of this repo's."""
+    """Whether the command `words`, run from `cwd`, is a full test run."""
     name = os.path.basename(words[0]) if words else ''
     if name in MANAGERS:
         return npm(words[1:], cwd)
@@ -147,7 +138,7 @@ def full_run(words, cwd):
 
 
 def npm(args, cwd):
-    """Whether `npm <args>` is a full run of this repo's."""
+    """Whether `npm <args>` is a full run of the Hub's."""
     words, folder, args = [], cwd, list(args)
     while args:
         word = args.pop(0)
@@ -165,7 +156,7 @@ def npm(args, cwd):
             folder = os.path.join(cwd, os.path.expanduser(value))
     if words[:1] and words[0] in RUN:
         words = words[1:]
-    return bool(words) and (words[0] in FULL or words[0] == SUITES and not named(words[1:])) and ours(folder)
+    return bool(words) and (words[0] in FULL or words[0] == SUITES and not named(words[1:])) and the_hubs(folder)
 
 
 def named(suites):
@@ -173,14 +164,13 @@ def named(suites):
     return [s for s in suites if s.strip() and not s.startswith(('$(', '`'))]
 
 
-def ours(folder):
-    """Whether npm, run in `folder`, finds this repo's package.json (a worktree's too). Another project's is not ours; a folder
-    not there yet, or with none, may be."""
+def the_hubs(folder):
+    """Whether npm, run in `folder`, finds the Hub's package.json (a worktree's too), or may: a folder not there yet, or with none."""
     folder = os.path.normpath(folder)
     while True:
         try:
             with open(os.path.join(folder, 'package.json'), encoding='utf-8') as f:
-                return bool(OURS.match(str(json.load(f).get('name', ''))))
+                return bool(THE_HUB.match(str(json.load(f).get('name', ''))))
         except TimeoutError:
             raise
         except (OSError, ValueError, AttributeError):
