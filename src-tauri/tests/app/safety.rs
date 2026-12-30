@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::limit::{LOG, STUCK};
+use crate::play;
 use crate::stand_in::{KEY, LINK_PATH, Window, working};
 
 const EXTRAS: &str =
@@ -897,8 +899,44 @@ fn install_links_with_login_are_refused_on_save_and_lead_to_setup_when_saved_bef
 }
 
 #[test]
+fn a_stuck_test_ends_by_itself_and_is_named_and_leaves_no_mpv() {
+    if let Some(pid_file) = std::env::var_os(STUCK) {
+        let window = Window::open_ready(&play::server());
+        window.mpv(json!({
+            "length": 9000.0,
+            "at": [10.0],
+            "then": "stay",
+            "pid_file": PathBuf::from(pid_file),
+            "ignore_quit": true,
+        }));
+        let _ = window.call("play", dune());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("mpv.pid");
+    let name = "safety::a_stuck_test_ends_by_itself_and_is_named_and_leaves_no_mpv";
+    let run = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env(STUCK, &pid_file)
+        // It cannot tidy up after itself, so its folders go with this one.
+        .env("TMPDIR", dir.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{said}");
+    let waits = format!("{name} waits for the answer to `play`");
+    assert!(said.contains(&waits), "{said}");
+    let pid = wait_for_pid(&pid_file);
+    let start = Instant::now();
+    while process_alive(pid) {
+        assert!(start.elapsed() < Duration::from_secs(10), "mpv stayed");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn mpv_works_when_standard_descriptors_are_closed() {
-    let log_path = std::env::var_os("OROCHI_TEST_CLOSED_STDIO_LOG");
+    let log_path = std::env::var_os(LOG);
     let Some(log_path) = log_path else {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("child.log");
@@ -912,7 +950,7 @@ fn mpv_works_when_standard_descriptors_are_closed() {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .env("OROCHI_TEST_CLOSED_STDIO_LOG", &log)
+            .env(LOG, &log)
             .status()
             .unwrap();
         let detail = fs::read_to_string(&log).unwrap_or_default();
