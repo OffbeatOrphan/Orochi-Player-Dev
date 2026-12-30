@@ -8,6 +8,9 @@ The native Linux desktop app that browses titles, tracks local watch progress, a
 **Orochi**
 The shared part of Codename: Kaiju Player, written in Rust with no screens in it: addons, search, library, choosing a source and watch progress. Every version of the app uses it: one body, many heads. An internal name: it never appears on a user's screen.
 
+**Brain Tools**
+The guards, checks and release tools in `tools/brain`, used to build the app and never shipped in it. Codename: Kaiju's own repo has a set of its own under the same name. Not part of **Orochi**.
+
 **Clean copy**
 The exact set of public app files extracted from a commit of `Kaiju-Player` by `tools/brain/cleancopy.py` into `~/code/codename-kaiju-player`, stripped of internal tools, ADRs, agent briefs and notes, verified by `cleansearch.py` and `plainwords.py`, and proven on GitHub by `.github/workflows/clean-copy-proof.yml` before the owner pushes it to `OffbeatOrphan/codename-kaiju-player`.
 
