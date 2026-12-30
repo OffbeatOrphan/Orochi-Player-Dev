@@ -262,7 +262,8 @@ impl Real {
     fn jump(&self, load: usize, to: f64) {
         self.wait_for(load, 0.1);
         self.tell(json!(["seek", to, "absolute"]));
-        self.wait_for(load, to);
+        // The first spot told after a jump is not played yet.
+        self.wait_for(load, to + 0.3);
     }
 
     /// Each `mpv` the app started.
@@ -384,4 +385,22 @@ fn a_connection_that_breaks_and_then_answers_an_error_ends_the_video_and_keeps_t
     );
     assert_eq!(place["of"], 60.0);
     assert!(real.none_left());
+}
+
+#[test]
+fn a_jump_while_paused_makes_nothing_watched() {
+    let Some(real) = Real::open(60, None) else {
+        return;
+    };
+    let playing = real.press_play(&dune());
+    real.wait_for(1, 1.0);
+    real.tell(json!(["set_property", "pause", true]));
+    // Between two pictures: mpv tells this spot, and then that of the picture it shows.
+    real.tell(json!(["seek", 58.03, "absolute+exact"]));
+    real.wait_for(1, 58.0);
+    thread::sleep(Duration::from_millis(300));
+    real.tell(json!(["stop"]));
+    real.answer(&playing).unwrap();
+    let at = real.place(&dune())["at"].as_f64().unwrap();
+    assert!((1.0..10.0).contains(&at), "{at}");
 }
