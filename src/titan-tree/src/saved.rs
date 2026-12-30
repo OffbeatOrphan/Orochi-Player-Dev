@@ -18,7 +18,7 @@ pub(crate) struct Saved(Mutex<Connection>);
 impl Saved {
     /// A disk that can't be written only means nothing is there at once next time.
     pub fn open(folder: &Path) -> Self {
-        Self(Mutex::new(database::open(folder, FILE, |db| {
+        let (db, _) = database::open(folder, FILE, |db| {
             db.execute_batch(
                 "PRAGMA journal_mode = WAL;
                  PRAGMA synchronous = NORMAL;
@@ -29,7 +29,8 @@ impl Saved {
                 [KEPT],
             )?;
             Ok(())
-        })))
+        });
+        Self(Mutex::new(db))
     }
 
     /// Nothing when it was never saved, or was saved by a Version that wrote it another way.

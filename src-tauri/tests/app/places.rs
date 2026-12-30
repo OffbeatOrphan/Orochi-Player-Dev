@@ -1,0 +1,195 @@
+//! What is kept of what the viewer watched, through the commands and in the file beside the settings.
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::play::{dune, first_episode, seasons, server, severance, wait_until};
+use crate::stand_in::Window;
+
+const CANNOT_SAVE: &str =
+    "Orochi Player can't save where you stop. Check that your disk is not full.";
+
+/// Runs SQL on the file from outside the app, and answers the rows of its last statement.
+fn sql(folder: &Path, text: &str) -> Value {
+    let script = "import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+rows = [db.execute(one).fetchall() for one in sys.argv[2].split(';') if one.strip()]
+print(json.dumps(rows[-1]))";
+    let output = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(folder.join("places.sqlite"))
+        .arg(text)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn problem(answer: Result<Value, Value>) -> String {
+    answer.unwrap_err()["problem"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_jump_near_the_end_counts_as_watched_only_when_the_video_got_there() {
+    let window = Window::open_ready(&server());
+    let play = |at: Value| {
+        window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "close" }));
+        window.call("play", dune()).unwrap();
+        window.mpv(json!({ "length": 9000.0, "at": at, "then": "eof" }));
+        let answer = window.call("play", dune());
+        (answer, window.call("place", dune()).unwrap())
+    };
+    let (answer, place) = play(json!([4100.0, { "jump": 8700.0 }]));
+    assert!(problem(answer).contains("stopped working"));
+    assert_eq!(place["at"], 4100.0);
+
+    for watched in [
+        json!([4100.0, { "jump": 8700.0 }, 8700.1]),
+        json!([4100.0, { "jump": 9000.0 }]),
+    ] {
+        let (answer, place) = play(watched);
+        answer.unwrap();
+        assert_eq!(place, Value::Null);
+    }
+}
+
+#[test]
+fn a_place_is_kept_in_a_form_of_its_own_and_when_it_was_watched_stays() {
+    let window = Window::open_ready(&seasons());
+    let row = |at: f64| {
+        window.mpv(json!({ "length": 3000.0, "at": [at], "then": "close" }));
+        window.call("play", first_episode()).unwrap();
+        let rows = sql(
+            &window.folder(),
+            "SELECT kind, tmdb, season, episode, place, length, changed, watched FROM places",
+        );
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        rows[0].clone()
+    };
+    let started = row(600.0);
+    let changed = &started[6];
+    assert!(changed.as_u64().unwrap() > 1_700_000_000_000);
+    assert_eq!(
+        started,
+        json!(["series", 1, 1, 1, 600.0, 3000.0, changed, null])
+    );
+    let watched = row(2999.0);
+    let when = &watched[7];
+    assert!(when.as_u64() > changed.as_u64());
+    assert_eq!(watched, json!(["series", 1, 1, 1, null, null, when, when]));
+    let again = row(700.0);
+    assert_eq!(
+        again,
+        json!(["series", 1, 1, 1, 700.0, 3000.0, again[6], when])
+    );
+    assert_eq!(sql(&window.folder(), "PRAGMA user_version"), json!([[1]]));
+}
+
+/// The file as Alpha 0.0.1 made it.
+const OLD: &str = "CREATE TABLE places (name TEXT PRIMARY KEY, at REAL NOT NULL, length REAL NOT NULL, saved INTEGER NOT NULL DEFAULT (unixepoch()));
+    INSERT INTO places VALUES('Movie:1',4000.5,9000.0,1798639071);
+    INSERT INTO places VALUES('Series:1:2:3',600.0,3000.0,1798639072)";
+
+#[test]
+fn places_saved_in_the_old_form_are_brought_over_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("settings");
+    fs::create_dir(&folder).unwrap();
+    sql(&folder, OLD);
+    let server = server();
+    let window = Window::open_folder(folder.clone(), &server);
+    assert_eq!(
+        window.call("place", dune()).unwrap(),
+        json!({ "at": 4000.5, "of": 9000.0 })
+    );
+    assert_eq!(
+        window.call("place", severance()).unwrap(),
+        json!({ "at": 600.0, "of": 3000.0 })
+    );
+    // The time each was saved comes along: the newest episode is known by it.
+    let rows = sql(&folder, "SELECT changed, watched FROM places ORDER BY kind");
+    assert_eq!(
+        rows,
+        json!([[1_798_639_071_000_u64, null], [1_798_639_072_000_u64, null]])
+    );
+
+    sql(
+        &folder,
+        "UPDATE places SET place = 5000 WHERE kind = 'movie'",
+    );
+    let window = window.reopen(&server);
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 5000.0);
+}
+
+#[test]
+fn a_place_that_cannot_be_saved_is_said_over_the_video_once_and_playing_goes_on() {
+    let server = server();
+    let spoiled_before_it_opens = || {
+        let window = Window::open_ready(&server);
+        let file = window.folder().join("places.sqlite");
+        // Links are refused.
+        fs::remove_file(&file).unwrap();
+        symlink("elsewhere", file).unwrap();
+        window.reopen(&server)
+    };
+    let spoiled_while_open = || {
+        let window = Window::open_ready(&server);
+        sql(&window.folder(), "ALTER TABLE places RENAME TO gone");
+        window
+    };
+    for window in [spoiled_before_it_opens(), spoiled_while_open()] {
+        window
+            .mpv(json!({ "length": 9000.0, "at": [10.0, "pause", 20.0, "pause"], "then": "stay" }));
+        let said = || {
+            window
+                .told()
+                .iter()
+                .filter(|told| told[1] == CANNOT_SAVE)
+                .count()
+        };
+        thread::scope(|scope| {
+            let caller = window.caller();
+            let playing = scope.spawn(move || caller.call("play", dune()));
+            wait_until(|| said() > 0);
+            // Time for the second pause to say it again.
+            thread::sleep(Duration::from_millis(200));
+            window.close_app();
+            playing.join().unwrap().unwrap();
+        });
+        assert_eq!(said(), 1);
+    }
+}
+
+#[test]
+fn a_series_opens_where_the_viewer_left_off() {
+    let server = seasons();
+    let season = "/3/tv/1/season/2?api_key=secretkey";
+    server.answer(season, 200, r#"{"episodes":[{"episode_number":1}]}"#);
+    let window = Window::open_ready(&server);
+    let left_off = || window.call("left_off", json!({ "id": 1 })).unwrap();
+    let watch = |season: u32, number: u32, at: f64| {
+        let mut choice = first_episode();
+        choice["choice"]["episode"] = json!({ "season": season, "number": number });
+        window.mpv(json!({ "length": 3000.0, "at": [at], "then": "close" }));
+        window.call("play", choice).unwrap();
+    };
+    assert_eq!(left_off(), Value::Null);
+    watch(2, 1, 600.0);
+    watch(1, 2, 700.0);
+    assert_eq!(left_off(), json!({ "season": 1, "number": 2 }));
+    // Its season ends with it.
+    watch(1, 2, 2999.0);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 1 }));
+    // Nothing comes after it, until there is a new episode.
+    watch(2, 1, 2999.0);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 1 }));
+    let more = r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#;
+    server.answer(season, 200, more);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 2 }));
+}

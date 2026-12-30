@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use tauri::{Builder, Manager, RunEvent, Runtime, State, Url, WebviewWindowBuilder};
 use titan_tree::{
-    Choice, Episode, Kind, Outside, Place, PlayProblem, SetupInput, SetupProblems, SetupState,
-    Source, TitanTree, Title, TitlePage,
+    Choice, Episode, EpisodeNumber, Kind, Outside, Place, PlayProblem, SetupInput, SetupProblems,
+    SetupState, Source, TitanTree, Title, TitlePage,
 };
 
 /// Names another settings folder, for trying the app without touching the real one.
@@ -64,6 +64,11 @@ async fn season(titan: State<'_, TitanTree>, id: u64, season: u32) -> Result<Vec
 #[tauri::command]
 fn place(titan: State<'_, TitanTree>, choice: Choice) -> Option<Place> {
     titan.place(&choice)
+}
+
+#[tauri::command]
+async fn left_off(titan: State<'_, TitanTree>, id: u64) -> Result<Option<EpisodeNumber>, ()> {
+    Ok(titan.left_off(id).await)
 }
 
 #[tauri::command]
@@ -139,6 +144,7 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             saved_season,
             season,
             place,
+            left_off,
             prepare,
             sources,
             play,

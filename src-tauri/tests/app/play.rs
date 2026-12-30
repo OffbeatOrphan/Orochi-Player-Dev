@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::stand_in::{KAIJU, KEY, StandIn, Window, working};
+use crate::stand_in::{KAIJU, KEY, LINK_PATH, StandIn, Window, working};
 
 const EXTRAS: &str =
     "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
@@ -13,7 +13,7 @@ const LATER: &str = "/stremio/secret-link/play/stream/play-entry?t=b";
 const VIDEO: &str = "/stremio/secret-link/play/v?path=x";
 
 /// Codename: Kaiju finds a copy after sending the asker round once.
-fn server() -> StandIn {
+pub fn server() -> StandIn {
     let server = working();
     server.answer(
         &format!("/3/movie/1?{EXTRAS}"),
@@ -38,11 +38,11 @@ fn server() -> StandIn {
     server
 }
 
-fn dune() -> Value {
+pub fn dune() -> Value {
     json!({ "choice": { "kind": "movie", "id": 1, "name": "Dune", "episode": null } })
 }
 
-fn severance() -> Value {
+pub fn severance() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 2, "number": 3 } } })
 }
 
@@ -70,6 +70,25 @@ fn play_waits_for_a_video_and_the_place_is_there_after_a_restart() {
             .told()
             .contains(&json!(["set_property", "start", "4000.500"]))
     );
+}
+
+#[test]
+fn only_the_address_of_the_link_is_asked_whatever_address_kaiju_names() {
+    let server = server();
+    let other = StandIn::start();
+    let list = json!({ "streams": [{ "url": other.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    server.redirect(ENTRY, 302, &other.url(LATER));
+    server.redirect(LATER, 302, &other.url(VIDEO));
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    assert!(
+        window
+            .told()
+            .contains(&json!(["loadfile", server.url(VIDEO)]))
+    );
+    assert_eq!(other.request_count(), 0);
 }
 
 #[test]
@@ -162,7 +181,7 @@ fn a_pause_saves_the_place_at_once_and_a_playing_video_every_few_seconds() {
     }
 }
 
-fn wait_until(done: impl Fn() -> bool) {
+pub fn wait_until(done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(15), "it never came");
@@ -385,6 +404,36 @@ fn a_new_install_link_leaves_no_list_of_the_old_one() {
 }
 
 #[test]
+fn a_slow_answer_to_the_old_install_link_holds_up_and_replaces_nothing() {
+    let old = server();
+    let window = Window::open_ready(&old);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let slow = old.hold(LIST);
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let preparing = scope.spawn(move || caller.call("prepare", dune()));
+        slow.wait_arrived();
+
+        let new = server();
+        let input = json!({ "installLink": new.url(LINK_PATH), "tmdbKey": KEY });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        window.call("play", dune()).unwrap();
+        assert_eq!(loaded(&window), 1);
+
+        slow.release();
+        preparing.join().unwrap().unwrap();
+        window.call("play", dune()).unwrap();
+        let from_new = json!(["loadfile", new.url(VIDEO)]);
+        let told = window.told();
+        assert_eq!(told.iter().filter(|line| **line == from_new).count(), 2);
+        // The list of the new link was kept, not asked for again.
+        assert_eq!(new.times_asked(LIST), 1);
+    });
+}
+
+#[test]
 fn a_shorter_copy_that_ends_before_the_saved_place_counts_as_watched() {
     let window = Window::open_ready(&server());
     window.mpv(json!({ "length": 9300.0, "at": [8700.0], "then": "close" }));
@@ -406,6 +455,39 @@ fn copies_ruled_out_by_the_viewers_own_answers_are_said_so() {
     let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
     assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
     assert_eq!(loaded(&window), 0);
+    let problem = window.call("sources", dune()).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
+}
+
+#[test]
+fn what_the_list_already_says_is_told_without_opening_a_window() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let says = |choice: Value, words: &str| {
+        let problem = window.call("play", choice).unwrap_err()["problem"].clone();
+        assert!(problem.as_str().unwrap().contains(words), "{problem}");
+        assert_eq!(window.told(), Vec::<Value>::new(), "{words}");
+    };
+    let mut second = dune();
+    second["source"] = json!(1);
+    says(second, "Open Sources again");
+
+    server.answer(LIST, 200, r#"{"streams":[]}"#);
+    window.call("prepare", dune()).unwrap();
+    says(dune(), "found nothing to play");
+
+    let entry = server.url("/stremio/secret-link/play/stream/never-plays");
+    let list = json!({ "streams": [{ "url": entry }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.call("prepare", dune()).unwrap();
+    says(dune(), "Biomes");
+
+    // The next press asks for a new list.
+    let list = json!({ "streams": [{ "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.call("play", dune()).unwrap();
+    assert_eq!(loaded(&window), 1);
 }
 
 #[test]
@@ -417,7 +499,7 @@ fn the_app_says_its_name() {
 }
 
 /// Severance with two episodes in its first season and one in its second. Each plays from an address of its own.
-fn seasons() -> StandIn {
+pub fn seasons() -> StandIn {
     let server = server();
     let page = r#"{"name":"Severance","seasons":[{"season_number":0,"name":"Specials"},{"season_number":1,"name":"1"},
         {"season_number":2,"name":"2"}],"external_ids":{"imdb_id":"tt11280740"}}"#;
@@ -446,7 +528,7 @@ fn list_of(episode: &str) -> String {
     format!("/stremio/secret-link/stream/series/tt11280740:{episode}.json")
 }
 
-fn first_episode() -> Value {
+pub fn first_episode() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 1, "number": 1 } } })
 }
 

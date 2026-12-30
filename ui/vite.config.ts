@@ -6,5 +6,11 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 5173, strictPort: true },
   build: { outDir: 'dist', emptyOutDir: true },
-  test: { environment: 'jsdom' },
+  test: {
+    environment: 'jsdom',
+    setupFiles: 'src/patience.ts',
+    testTimeout: 30_000,
+    // `calls.test-d.ts` holds types only: the compiler tests it.
+    typecheck: { enabled: true, tsconfig: '../tsconfig.json' },
+  },
 });

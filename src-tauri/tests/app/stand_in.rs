@@ -19,6 +19,8 @@ use tauri::webview::InvokeRequest;
 use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
 use titan_tree::{Outside, TitanTree};
 
+use crate::limit::{self, Waiting};
+
 /// What a working install link and key are in every test. Both hold "secret", so a leak is easy to look for.
 pub const LINK_PATH: &str = "/stremio/secret-link/manifest.json";
 pub const KEY: &str = "secretkey";
@@ -44,12 +46,15 @@ type Answers = Arc<Mutex<HashMap<String, Reply>>>;
 type Holds = Arc<Mutex<HashMap<String, (Sender<()>, Receiver<()>)>>>;
 
 pub struct Hold {
+    test: String,
+    path: String,
     arrived: Receiver<()>,
     release: Sender<()>,
 }
 
 impl Hold {
     pub fn wait_arrived(&self) {
+        let _waiting = Waiting::new(&self.test, format!("a request for {}", self.path));
         self.arrived.recv().unwrap();
     }
 
@@ -183,6 +188,8 @@ impl StandIn {
             .unwrap()
             .insert(path.to_owned(), (arrived_tx, release_rx));
         Hold {
+            test: limit::test(),
+            path: path.to_owned(),
             arrived: arrived_rx,
             release: release_tx,
         }
@@ -218,12 +225,14 @@ impl StandIn {
 
 #[derive(Clone)]
 pub struct Caller {
+    test: String,
     webview: WebviewWindow<MockRuntime>,
 }
 
 impl Caller {
     /// What the app does when its last window closes.
     pub fn close_app(&self) {
+        let _waiting = Waiting::new(&self.test, "the app to close".to_owned());
         self.webview.state::<TitanTree>().close();
     }
 
@@ -237,11 +246,13 @@ impl Caller {
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
         };
+        let _waiting = Waiting::new(&self.test, format!("the answer to `{command}`"));
         get_ipc_response(&self.webview, request).map(|body| body.deserialize().unwrap())
     }
 }
 
 pub struct Window {
+    test: String,
     home: Option<Arc<tempfile::TempDir>>,
     folder: PathBuf,
     webview: WebviewWindow<MockRuntime>,
@@ -287,6 +298,7 @@ impl Window {
             .build()
             .unwrap();
         Self {
+            test: limit::test(),
             home,
             folder,
             webview,
@@ -335,6 +347,7 @@ impl Window {
 
     pub fn caller(&self) -> Caller {
         Caller {
+            test: self.test.clone(),
             webview: self.webview.clone(),
         }
     }

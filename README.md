@@ -7,6 +7,7 @@ Browse films and shows and play them through [Codename: Kaiju](https://github.co
 - A Linux computer (64-bit Intel or AMD)
 - `mpv` installed
 - A running [Codename: Kaiju](https://github.com/OffbeatOrphan/Codename-Kaiju) setup
+- A free API key from [TMDB](https://www.themoviedb.org), which the titles and pictures come from
 
 ## Install
 

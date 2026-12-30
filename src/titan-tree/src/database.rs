@@ -9,24 +9,24 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::private::{ensure_private_folder, harden_existing_file};
 
-/// `ready` makes its tables. A folder that is not safe or can't be written gives a database in memory: then nothing is
-/// there next time.
+/// `ready` makes its tables. A folder that is not safe or can't be written gives a database in memory: then the answer
+/// beside it is no, and nothing is there next time.
 pub(crate) fn open(
     folder: &Path,
     name: &str,
-    ready: fn(&Connection) -> rusqlite::Result<()>,
-) -> Connection {
+    ready: fn(&mut Connection) -> rusqlite::Result<()>,
+) -> (Connection, bool) {
     let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let on_disk = prepare_private_db(folder, name).ok().and_then(|dir| {
-        let db = Connection::open_with_flags(dir.join(name), flags).ok()?;
-        ready(&db).ok()?;
+        let mut db = Connection::open_with_flags(dir.join(name), flags).ok()?;
+        ready(&mut db).ok()?;
         tighten_private_db(&dir, name);
-        Some(db)
+        Some((db, true))
     });
     on_disk.unwrap_or_else(|| {
-        let db = Connection::open_in_memory().expect("a database in memory always opens");
-        ready(&db).expect("a database in memory takes its tables");
-        db
+        let mut db = Connection::open_in_memory().expect("a database in memory always opens");
+        ready(&mut db).expect("a database in memory takes its tables");
+        (db, false)
     })
 }
 

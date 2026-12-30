@@ -59,6 +59,7 @@ async function open(name: string, answers: Answers) {
     saved_season: () => null,
     place: () => null,
     prepare: () => null,
+    left_off: () => null,
     ...answers,
   };
   mockIPC((command, args) => {
@@ -120,7 +121,7 @@ test('Play becomes Resume with the time left when mpv closes', async () => {
     place: () => stopped,
     play: ({ choice }) => {
       played.push(choice);
-      return new Promise<void>((done) => (close = done));
+      return new Promise((done) => (close = () => done(choice)));
     },
   });
   await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
@@ -142,6 +143,13 @@ test.each([
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
 });
 
+test('Play works again even after a failure that says nothing', async () => {
+  const user = await open('Dune', { title_page: () => PAGE, play: () => Promise.reject(null) });
+  await user.click(await screen.findByRole('button', { name: 'Play' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The video did not play. Try again.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
+});
+
 test('Sources lists what there is over the page, and picking one plays it', async () => {
   const played: unknown[] = [];
   const user = await open('Dune', {
@@ -150,7 +158,10 @@ test('Sources lists what there is over the page, and picking one plays it', asyn
       { name: 'Pulse Hunt', details: 'The first that plays' },
       { name: '4K', details: 'Remux' },
     ],
-    play: ({ source }) => void played.push(source),
+    play: ({ choice, source }) => {
+      played.push(source);
+      return choice;
+    },
   });
   await user.click(await screen.findByRole('button', { name: 'Sources' }));
   await user.click(await screen.findByRole('button', { name: /4K.*Remux/ }));
@@ -199,6 +210,40 @@ test('what the button would play is prepared as soon as it is known, and only th
   ]);
 });
 
+test('a series opens where the viewer left off, and nothing of its first episode is asked for', async () => {
+  const asked: unknown[] = [];
+  await open('Severance', {
+    title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    left_off: () => ({ season: 2, number: 2 }),
+    season: ({ season }) => {
+      asked.push(season);
+      return [episode(season, 1), episode(season, 2)];
+    },
+    place: () => ({ at: 600, of: 4800 }),
+    prepare: ({ choice }) => void asked.push((choice as { episode: unknown }).episode),
+  });
+  expect(await screen.findByRole('button', { name: 'Resume S2 E2 · 1 h 10 min left' })).toBeTruthy();
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' }).value).toBe('2');
+  const row = await screen.findByRole('button', { name: /Part 2-2/ });
+  expect(row.getAttribute('aria-pressed')).toBe('true');
+  expect(asked).toHaveLength(2);
+  expect(asked).toEqual(expect.arrayContaining([2, { season: 2, number: 2 }]));
+});
+
+test('a series page seen before is there while it is still looked up where the viewer left off', async () => {
+  let answer = (_episode: unknown) => {};
+  await open('Severance', {
+    ...SEVERANCE,
+    saved_title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    left_off: () => new Promise((done) => (answer = done)),
+  });
+  expect(await screen.findByText('Sand.')).toBeTruthy();
+  expect(getComputedStyle(screen.getByText('Play')).visibility).toBe('hidden');
+  expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
+  answer(null);
+  expect(await screen.findByRole('button', { name: 'Play S1 E1' })).toBeTruthy();
+});
+
 test('a title that cannot be prepared says nothing until Play is pressed', async () => {
   await open('Dune', { title_page: () => PAGE, prepare: () => Promise.reject('Codename: Kaiju did not answer.') });
   await screen.findByText('Sand.');
@@ -217,7 +262,7 @@ test('every page and episode opened while mpv runs shows it, and is right when m
   const user = await open('Severance', {
     ...SEVERANCE,
     place: ({ choice }) => ((choice as { kind: string }).kind === 'series' ? stopped : null),
-    play: () => new Promise<void>((done) => (close = done)),
+    play: ({ choice }) => new Promise((done) => (close = () => done(choice))),
   });
   await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
   await user.click(screen.getByRole('button', { name: /Part 1-2/ }));

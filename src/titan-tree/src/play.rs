@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::kaiju::{Stream, TitleId, Wanted};
 use crate::mpv::{Event, Mpv};
-use crate::places::Place;
+use crate::verdict::{Course, Now, Verdict};
 use crate::{Kind, Problem, TitanTree};
 
 /// How often the place goes to the disk while a video plays.
@@ -12,9 +12,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// With this many seconds left, the next episode is prepared.
 const NEAR_THE_END: f64 = 4.0 * 60.0;
-
-/// A copy with less than this much of the length known before is only a piece of the title.
-const WHOLE: f64 = 0.75;
 
 /// How long a list is good for a press of Play.
 const LIST_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -35,8 +32,8 @@ pub struct EpisodeNumber {
 }
 
 impl Choice {
-    /// What its place is saved under. TMDB's numbers, so it means the same on another screen.
-    pub(crate) fn place_name(&self) -> String {
+    /// What its list is kept under.
+    fn list_name(&self) -> String {
         match self.episode {
             Some(EpisodeNumber { season, number }) => {
                 format!("{:?}:{}:{season}:{number}", self.kind, self.id)
@@ -68,22 +65,10 @@ pub(crate) struct Listed {
     at: Instant,
 }
 
-/// What plays now, kept up to date in memory. Both times are in seconds.
+/// What plays now, kept up to date in memory.
 pub(crate) struct Playing {
-    name: String,
-    at: Option<f64>,
-    length: Option<f64>,
-    /// The place it started from.
-    before: Option<Place>,
-}
-
-impl Playing {
-    /// Nothing for a piece of the title: `mpv` starts it at its end, which would pass for watched.
-    fn place(&self) -> Option<Place> {
-        let (at, of) = (self.at?, self.length?);
-        let piece = |before: Place| of < before.of * WHOLE;
-        (!self.before.is_some_and(piece)).then_some(Place { at, of })
-    }
+    choice: Choice,
+    course: Course,
 }
 
 /// What went wrong, and with which title or episode: a series may have gone on since Play was pressed.
@@ -104,8 +89,19 @@ impl PlayProblem {
 enum End {
     /// The viewer closed the window.
     Closed,
-    /// It was watched to its end.
-    Finished,
+    /// It was Watched to its end.
+    Watched,
+}
+
+/// The entry the viewer chose, or the first one, which is Pulse Hunt.
+fn entry_to_play(streams: &[Stream], source: Option<usize>) -> Result<&Stream, Problem> {
+    let entry = streams
+        .get(source.unwrap_or(0))
+        .ok_or(Problem::NothingFound)?;
+    if entry.never_plays() {
+        return Err(Problem::NeverPlays);
+    }
+    Ok(entry)
 }
 
 impl TitanTree {
@@ -121,9 +117,7 @@ impl TitanTree {
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
-        if streams.is_empty() {
-            return Err(Problem::NothingFound);
-        }
+        entry_to_play(&streams, None)?;
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -144,11 +138,17 @@ impl TitanTree {
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
             return Err(failed(Problem::AlreadyPlaying));
         };
+        // What is known already is said before the window covers the screen.
+        let known = self.known_entry(choice, source);
+        known.map_err(|problem| {
+            self.forget_list(choice);
+            failed(problem)
+        })?;
         let opened = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await;
         let mut mpv = opened.map_err(failed)?;
         let mut now = choice.clone();
         let mut end = self.play_one(&mut mpv, &now, source).await;
-        while let Ok(End::Finished) = end {
+        while let Ok(End::Watched) = end {
             let next = tokio::select! {
                 next = self.next_episode(&now) => next,
                 () = mpv.closed() => None,
@@ -158,7 +158,7 @@ impl TitanTree {
             end = self.play_one(&mut mpv, &next, None).await;
             // An episode nobody has yet is no problem: the series ends with the one before.
             if let Err(Problem::NothingFound | Problem::NothingPlays | Problem::NeverPlays) = end {
-                end = Ok(End::Finished);
+                end = Ok(End::Watched);
                 break;
             }
             now = next;
@@ -185,10 +185,8 @@ impl TitanTree {
         let address = address.inspect_err(|_| self.forget_list(choice))?;
         let before = self.place(choice);
         *self.playing.lock().unwrap() = Some(Playing {
-            name: choice.place_name(),
-            at: None,
-            length: None,
-            before,
+            choice: choice.clone(),
+            course: Course::from(before),
         });
         mpv.play(&address, before.map(|place| place.at)).await;
         let end = self.follow(mpv, choice).await;
@@ -211,44 +209,42 @@ impl TitanTree {
                 }
             };
             match event {
-                Event::Length(length) => {
-                    self.now_playing(|playing| playing.length = Some(length));
-                }
+                Event::Length(length) => self.learn(|course| course.length = Some(length)),
+                Event::Jump(to) => self.learn(|course| course.jump = Some(to)),
                 Event::At(at) => {
-                    self.now_playing(|playing| playing.at = Some(at));
-                    let place = self.now_playing(|playing| playing.place()).flatten();
-                    near_the_end |= place.is_some_and(|place| place.of - place.at < NEAR_THE_END);
+                    self.learn(|course| (course.shown, course.jump) = (Some(at), None));
+                    near_the_end |= match self.verdict(Now::Open) {
+                        Verdict::Place(place) => place.of - place.at < NEAR_THE_END,
+                        verdict => verdict == Verdict::Watched,
+                    };
                     if saved.elapsed() >= SAVE_EVERY {
-                        self.save_place();
+                        self.keep_or_warn(mpv).await;
                         saved = Instant::now();
                     }
                 }
-                Event::Paused => self.save_place(),
-                Event::Ended => {
-                    // A shorter copy can end before the saved place, with no picture shown.
-                    self.now_playing(|playing| {
-                        playing.at = playing.at.or(playing.before.map(|place| place.at));
-                    });
-                    self.save_place();
-                    // Before its end the copy broke.
-                    return if self.watched() {
-                        Ok(End::Finished)
-                    } else {
-                        Err(Problem::VideoFailed)
-                    };
-                }
-                Event::Failed => {
-                    // `mpv` can stand at the end of what there is of it. That is not watched.
-                    if !self.watched() {
-                        self.save_place();
-                    }
-                    return Err(Problem::VideoFailed);
-                }
+                Event::Paused => self.keep_or_warn(mpv).await,
+                Event::Ended => return self.ended(Now::Ended),
+                Event::Failed => return self.ended(Now::Failed),
                 Event::Closed => {
-                    self.save_place();
+                    self.keep(Now::Open);
                     return Ok(End::Closed);
                 }
             }
+        }
+    }
+
+    fn ended(&self, how: Now) -> Result<End, Problem> {
+        self.keep(how);
+        match self.verdict(how) {
+            Verdict::Watched => Ok(End::Watched),
+            _ => Err(Problem::VideoFailed),
+        }
+    }
+
+    /// The viewer learns it while the video plays on, and not only when Resume is missing.
+    async fn keep_or_warn(&self, mpv: &mut Mpv) {
+        if !self.keep(Now::Open) {
+            mpv.warn(Problem::PlaceNotSaved).await;
         }
     }
 
@@ -257,6 +253,31 @@ impl TitanTree {
             // A problem here shows when the episode's turn comes.
             let _ = self.prepare(&next).await;
         }
+    }
+
+    /// The episode a series opens on: the one with the newest Place, or the one after it when that was Watched. Nothing
+    /// when none was ever started.
+    pub async fn left_off(&self, id: u64) -> Option<EpisodeNumber> {
+        let (last, watched) = self.places.newest_episode(id)?;
+        if !watched {
+            return Some(last);
+        }
+        let last_choice = Choice {
+            kind: Kind::Series,
+            id,
+            name: String::new(),
+            episode: Some(last),
+        };
+        let mut next = self.next_episode(&last_choice).await;
+        if next.is_none() {
+            // What is saved can be older than the newest episode.
+            let _ = tokio::join!(
+                self.title_page(Kind::Series, id),
+                self.season(id, last.season)
+            );
+            next = self.next_episode(&last_choice).await;
+        }
+        next.map_or(Some(last), |next| next.episode)
     }
 
     /// The episode after this one, in the next season when this was the last of its own. Specials lead nowhere.
@@ -287,37 +308,47 @@ impl TitanTree {
         Some(EpisodeNumber { season, number })
     }
 
-    fn now_playing<T>(&self, with: impl FnOnce(&mut Playing) -> T) -> Option<T> {
-        self.playing.lock().unwrap().as_mut().map(with)
-    }
-
-    fn watched(&self) -> bool {
-        let place = self.now_playing(|playing| playing.place()).flatten();
-        place.is_some_and(|place| place.watched())
-    }
-
-    fn save_place(&self) {
-        let now = self.now_playing(|playing| Some((playing.name.clone(), playing.place()?)));
-        if let Some((name, place)) = now.flatten() {
-            self.places.put(&name, place);
+    fn learn(&self, change: impl FnOnce(&mut Course)) {
+        if let Some(playing) = self.playing.lock().unwrap().as_mut() {
+            change(&mut playing.course);
         }
+    }
+
+    fn verdict(&self, now: Now) -> Verdict {
+        let playing = self.playing.lock().unwrap();
+        playing
+            .as_ref()
+            .map_or(Verdict::Nothing, |playing| playing.course.verdict(now))
+    }
+
+    /// Whether what there is to keep of what plays is there next time.
+    fn keep(&self, now: Now) -> bool {
+        let playing = self.playing.lock().unwrap();
+        playing.as_ref().is_none_or(|playing| {
+            let verdict = playing.course.verdict(now);
+            self.places.keep(&playing.choice, verdict)
+        })
     }
 
     /// The app is closing: the place is saved and `mpv` closes with it.
     pub fn close(&self) {
-        self.save_place();
+        self.keep(Now::Open);
         self.running_mpv.close_all();
     }
 
     /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
-        let of = choice.place_name();
+        let of = choice.list_name();
         let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
             let link = self.install_link()?;
             let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
+            if self.install_link()?.as_str() != link.as_str() {
+                // A new link was saved meanwhile. This list is for whoever still waits for it, and no other.
+                return Ok(streams);
+            }
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
             let list = Listed {
                 streams: streams.clone(),
@@ -332,30 +363,39 @@ impl TitanTree {
 
     fn listed(&self, choice: &Choice) -> Option<Vec<Stream>> {
         let listed = self.listed.lock().unwrap();
-        let list = listed.get(&choice.place_name())?;
+        let list = listed.get(&choice.list_name())?;
         (list.at.elapsed() < LIST_KEPT).then(|| list.streams.clone())
     }
 
     /// The next press asks for a new one.
     fn forget_list(&self, choice: &Choice) {
-        self.listed.lock().unwrap().remove(&choice.place_name());
+        self.listed.lock().unwrap().remove(&choice.list_name());
     }
 
-    /// Where the entry's video is, once it has one. The first entry of a list is Pulse Hunt.
+    /// The entry to play, or nothing when the list must be asked for first.
+    fn known_entry(
+        &self,
+        choice: &Choice,
+        source: Option<usize>,
+    ) -> Result<Option<Stream>, Problem> {
+        match (self.listed(choice), source) {
+            (Some(streams), _) => entry_to_play(&streams, source).cloned().map(Some),
+            (None, None) => Ok(None),
+            // The number is of a list that is gone.
+            (None, Some(_)) => Err(Problem::ListTooOld),
+        }
+    }
+
+    /// Where the entry's video is, once it has one.
     async fn address_to_play(
         &self,
         choice: &Choice,
         source: Option<usize>,
     ) -> Result<String, Problem> {
-        let streams = match (self.listed(choice), source) {
-            (Some(streams), _) => streams,
-            (None, None) => self.streams(choice).await?,
-            // The number is of a list that is gone.
-            (None, Some(_)) => return Err(Problem::ListTooOld),
+        let entry = match self.known_entry(choice, source)? {
+            Some(entry) => entry,
+            None => entry_to_play(&self.streams(choice).await?, source)?.clone(),
         };
-        let entry = streams
-            .get(source.unwrap_or(0))
-            .ok_or(Problem::NothingFound)?;
         self.install_link()?
             .wait_for_video(&self.http, &entry.url)
             .await

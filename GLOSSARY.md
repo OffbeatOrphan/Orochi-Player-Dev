@@ -14,5 +14,17 @@ The guards, checks and release tools in `tools/brain`, used to build the app and
 **Clean copy**
 The exact set of public app files extracted from a commit of `Orochi-Player-Dev` by `tools/brain/cleancopy.py` into `~/code/Orochi-Player`, stripped of internal tools, ADRs, agent briefs and notes, verified by `cleansearch.py` and `plainwords.py`, and proven on GitHub by `.github/workflows/clean-copy-proof.yml` before the owner pushes it to `OffbeatOrphan/Orochi-Player`.
 
+**Place**
+Where the viewer stopped in a title. In the player: what is saved while a video plays, and where Resume starts. At the Hub: the same Place, once the player passes it on.
+
+**Watched**
+The last 5% of a title was reached: what is left is the credits. In the player: the title has no Place any more, and a series goes on to its next episode. At the Hub: the same, once the player passes it on.
+
+**Flatline**
+A video that was playing stops before the last 5%, whatever the reason; the viewer closing it is none. It says what happened, not why. In the player: the Place is kept, and the viewer reads that the video stopped working. At the Hub: a stream that ended in the middle of a title. It never counts as Watched and never erases a Place.
+
+**Fail**
+No video, or one far too short to be the title. The Hub's word, where fails are counted in its checks. In the player: too short is under three quarters of the length known before, and the viewer reads why nothing plays. It never counts as Watched and never changes a Place.
+
 **Pulse Hunt**
 Codename: Kaiju's default first stream entry, which health-checks candidates and plays the first source with a pulse.

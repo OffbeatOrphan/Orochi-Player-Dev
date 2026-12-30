@@ -4,8 +4,18 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 
+
+def go_with_the_tests(tests):
+    """Whatever the plan says: when the program that runs the tests is gone, so is this."""
+    while os.getppid() == tests:
+        time.sleep(0.5)
+    os._exit(0)
+
+
+threading.Thread(target=go_with_the_tests, args=(os.getppid(),), daemon=True).start()
 here = os.path.dirname(sys.argv[0])
 with open(os.path.join(here, 'mpv.json')) as f:
     plan = json.load(f)
@@ -42,7 +52,15 @@ def obey(viewer):
             see('idle-active', False)
             see('duration', plan['length'])
             for at in plan['at']:
-                see('time-pos', at)
+                if at == 'pause':
+                    see('pause', True)
+                elif isinstance(at, dict):
+                    # `mpv` tells all of this for a broken copy too. Only a picture tells another spot after it.
+                    say(event='seek')
+                    see('time-pos', at['jump'])
+                    say(event='playback-restart')
+                else:
+                    see('time-pos', at)
                 time.sleep(plan.get('seconds_between', 0))
             if plan['then'] == 'close':
                 os._exit(0)
