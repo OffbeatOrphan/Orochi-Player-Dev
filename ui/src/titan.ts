@@ -102,10 +102,10 @@ export interface PlayProblem {
 }
 
 /**
- * Answers when `mpv` has closed, with what was playing last: a series goes on by itself. No answer means `choice`.
+ * Answers when `mpv` has closed, with what was playing last: a series goes on by itself.
  * Rejects with a `PlayProblem`.
  */
-export const play = (choice: Choice, source?: number) => invoke<Choice | null>('play', { choice, source });
+export const play = (choice: Choice, source?: number) => invoke<Choice>('play', { choice, source });
 
 export interface Source {
   name: string;

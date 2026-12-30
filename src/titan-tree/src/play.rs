@@ -345,6 +345,10 @@ impl TitanTree {
             let link = self.install_link()?;
             let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
+            if self.install_link()?.as_str() != link.as_str() {
+                // A new link was saved meanwhile. This list is for whoever still waits for it, and no other.
+                return Ok(streams);
+            }
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
             let list = Listed {
                 streams: streams.clone(),

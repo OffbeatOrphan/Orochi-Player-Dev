@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::stand_in::{KAIJU, KEY, StandIn, Window, working};
+use crate::stand_in::{KAIJU, KEY, LINK_PATH, StandIn, Window, working};
 
 const EXTRAS: &str =
     "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
@@ -401,6 +401,36 @@ fn a_new_install_link_leaves_no_list_of_the_old_one() {
         .unwrap();
     window.call("play", dune()).unwrap();
     assert!(window.told().contains(&json!(["loadfile", video])));
+}
+
+#[test]
+fn a_slow_answer_to_the_old_install_link_holds_up_and_replaces_nothing() {
+    let old = server();
+    let window = Window::open_ready(&old);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let slow = old.hold(LIST);
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let preparing = scope.spawn(move || caller.call("prepare", dune()));
+        slow.wait_arrived();
+
+        let new = server();
+        let input = json!({ "installLink": new.url(LINK_PATH), "tmdbKey": KEY });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        window.call("play", dune()).unwrap();
+        assert_eq!(loaded(&window), 1);
+
+        slow.release();
+        preparing.join().unwrap().unwrap();
+        window.call("play", dune()).unwrap();
+        let from_new = json!(["loadfile", new.url(VIDEO)]);
+        let told = window.told();
+        assert_eq!(told.iter().filter(|line| **line == from_new).count(), 2);
+        // The list of the new link was kept, not asked for again.
+        assert_eq!(new.times_asked(LIST), 1);
+    });
 }
 
 #[test]

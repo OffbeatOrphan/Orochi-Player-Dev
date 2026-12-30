@@ -1,5 +1,6 @@
 //! The app through the commands its screens call.
 
+mod limit;
 mod places;
 mod play;
 mod safety;

@@ -97,9 +97,10 @@ function Episodes({ id, seasons, picked, onPick }: EpisodesProps) {
   const [open, setOpen] = useState(picked?.season ?? seasons[0].number);
   const [pickedBefore, setPickedBefore] = useState(picked);
   if (picked !== pickedBefore) {
-    // A series that went on by itself also moves the list to its season.
+    // A series that went on by itself also moves the list to its season. The first pick does not: the viewer may have
+    // chosen another season before it came.
     setPickedBefore(picked);
-    if (picked) setOpen(picked.season);
+    if (picked && pickedBefore) setOpen(picked.season);
   }
   const { value: episodes, problem } = useSavedThenFresh(`${id}-${open}`, {
     saved: () => savedSeason(id, open),

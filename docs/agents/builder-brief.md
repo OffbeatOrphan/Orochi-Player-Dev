@@ -1,6 +1,6 @@
 # Builder brief
 
-Read `CLAUDE.md`, `tools/brain/docs/rules.md`, `GLOSSARY.md`, and `docs/agents/testing.md` first.
+Read `CLAUDE.md`, `tools/brain/docs/rules.md`, `GLOSSARY.md`, `docs/adr/README.md` (what is settled), and `docs/agents/testing.md` first.
 
 1. Work in your assigned branch/worktree on **one ticket only**. Keep `<name>-progress.md` beside your report in `~/code/Orochi-Player-Private-Notes/`, updated after each slice.
 2. Drive changes test-first (`/tdd`): one failing test reaching the real caller, minimal green implementation, clean refactor.
