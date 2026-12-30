@@ -334,10 +334,11 @@ impl Mpv {
                 (Some("property-change"), Some("pause"), _) if line.data == Some(true.into()) => {
                     return Event::Paused;
                 }
-                (Some("end-file"), ..) => match line.reason.as_deref() {
-                    Some("eof" | "error") => return Event::Ended,
-                    _ => {}
-                },
+                (Some("end-file"), ..) => {
+                    if let Some("eof" | "error") = line.reason.as_deref() {
+                        return Event::Ended;
+                    }
+                }
                 _ => {}
             }
         }
