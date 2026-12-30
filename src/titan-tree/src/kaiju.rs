@@ -47,6 +47,12 @@ pub(crate) struct Stream {
     pub title: String,
 }
 
+impl Stream {
+    pub fn never_plays(&self) -> bool {
+        self.url.ends_with(NEVER_PLAYS)
+    }
+}
+
 impl InstallLink {
     pub fn read(text: &str) -> Result<Self, Problem> {
         let text = text.trim();
@@ -127,9 +133,6 @@ impl InstallLink {
     /// address of its own (`/play/v`). Anything served by the entry itself is a video that says why nothing plays.
     pub async fn wait_for_video(&self, http: &Client, entry: &str) -> Result<String, Problem> {
         let mut url = self.own(self.0.join(entry).ok())?;
-        if url.path().ends_with(NEVER_PLAYS) {
-            return Err(Problem::NeverPlays);
-        }
         for _ in 0..MOST_STEPS {
             if url.path().ends_with("/play/v") {
                 return Ok(url.into());

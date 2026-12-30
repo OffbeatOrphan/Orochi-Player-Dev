@@ -425,6 +425,8 @@ fn copies_ruled_out_by_the_viewers_own_answers_are_said_so() {
     let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
     assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
     assert_eq!(loaded(&window), 0);
+    let problem = window.call("sources", dune()).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
 }
 
 #[test]

@@ -108,6 +108,17 @@ enum End {
     Finished,
 }
 
+/// The entry the viewer chose, or the first one, which is Pulse Hunt.
+fn entry_to_play(streams: &[Stream], source: Option<usize>) -> Result<&Stream, Problem> {
+    let entry = streams
+        .get(source.unwrap_or(0))
+        .ok_or(Problem::NothingFound)?;
+    if entry.never_plays() {
+        return Err(Problem::NeverPlays);
+    }
+    Ok(entry)
+}
+
 impl TitanTree {
     /// Asks for the list before Play is pressed: Codename: Kaiju starts to look for a copy that plays as soon as it is
     /// asked, so the video is ready, or nearly, when the viewer has read the page.
@@ -121,9 +132,7 @@ impl TitanTree {
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
-        if streams.is_empty() {
-            return Err(Problem::NothingFound);
-        }
+        entry_to_play(&streams, None)?;
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -341,7 +350,7 @@ impl TitanTree {
         self.listed.lock().unwrap().remove(&choice.place_name());
     }
 
-    /// Where the entry's video is, once it has one. The first entry of a list is Pulse Hunt.
+    /// Where the entry's video is, once it has one.
     async fn address_to_play(
         &self,
         choice: &Choice,
@@ -353,9 +362,7 @@ impl TitanTree {
             // The number is of a list that is gone.
             (None, Some(_)) => return Err(Problem::ListTooOld),
         };
-        let entry = streams
-            .get(source.unwrap_or(0))
-            .ok_or(Problem::NothingFound)?;
+        let entry = entry_to_play(&streams, source)?;
         self.install_link()?
             .wait_for_video(&self.http, &entry.url)
             .await
