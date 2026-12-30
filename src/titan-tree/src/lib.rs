@@ -13,6 +13,7 @@ mod setup;
 mod title_page;
 mod tmdb;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -47,7 +48,8 @@ pub struct TitanTree {
     places: Places,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
-    listed: Mutex<Option<Listed>>,
+    /// The newest list of each title, by its place's name.
+    listed: Mutex<HashMap<String, Listed>>,
     /// Keeps overlapping saves in order so disk and memory stay in step.
     saving: tokio::sync::Mutex<()>,
 }
@@ -76,6 +78,7 @@ impl TitanTree {
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .referer(false)
+                .user_agent(concat!("Orochi Player/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .expect("the web client starts"),
             tmdb: outside.tmdb,

@@ -5,10 +5,13 @@ import os
 import socket
 import sys
 import threading
+import time
 
 here = os.path.dirname(sys.argv[0])
 with open(os.path.join(here, 'mpv.json')) as f:
     plan = json.load(f)
+# `plays` holds a plan for each video in turn; the last one stays.
+plays = plan.get('plays', [plan])
 told = open(os.path.join(here, 'mpv.told'), 'a', buffering=1)
 print(json.dumps({'started': sys.argv[1:]}), file=told)
 
@@ -23,20 +26,24 @@ def obey(viewer):
     for line in viewer.makefile():
         command = json.loads(line)['command']
         print(json.dumps(command), file=told)
+        if command[0] == 'quit':
+            time.sleep(plan.get('seconds_to_quit', 0))
         if command[0] == 'quit' or plan.get('closed_while_waiting'):
             os._exit(0)
         if command[0] == 'observe_property':
             see(command[2], None)
         if command[0] == 'loadfile':
-            see('duration', plan['length'])
-            for at in plan['at']:
+            now = plays.pop(0) if len(plays) > 1 else plays[0]
+            see('duration', now['length'])
+            for at in now['at']:
                 see('time-pos', at)
-            if plan['then'] == 'close':
+                time.sleep(now.get('seconds_between', 0))
+            if now['then'] == 'close':
                 os._exit(0)
-            if plan['then'] == 'pause':
+            if now['then'] == 'pause':
                 see('pause', True)
-            else:
-                say(event='end-file', reason=plan['then'])
+            elif now['then'] != 'stay':
+                say(event='end-file', reason=now['then'])
 
 
 server = socket.socket(socket.AF_UNIX)

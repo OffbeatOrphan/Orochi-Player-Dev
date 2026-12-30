@@ -87,7 +87,7 @@ fn an_episode_is_asked_for_by_season_and_number_and_has_its_own_place() {
 fn a_title_watched_to_the_end_or_into_its_credits_starts_over() {
     let window = Window::open_ready(&server());
     for end in [
-        json!({ "at": [60.0], "then": "eof" }),
+        json!({ "at": [8999.0], "then": "eof" }),
         json!({ "at": [8700.0], "then": "close" }),
     ] {
         window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "close" }));
@@ -107,7 +107,7 @@ fn only_one_mpv_opens_however_fast_play_is_pressed() {
     server.slow_down(Duration::from_millis(100));
     let mut both = window.call_twice("play", dune());
     both.sort_by_key(|answer| answer.is_err());
-    assert_eq!(both[0], Ok(Value::Null));
+    assert_eq!(both[0], Ok(dune()["choice"].clone()));
     assert!(
         both[1]
             .as_ref()
@@ -127,26 +127,46 @@ fn only_one_mpv_opens_however_fast_play_is_pressed() {
 }
 
 #[test]
-fn closing_the_app_saves_the_place_and_closes_mpv() {
-    let server = server();
-    let window = Window::open_ready(&server);
-    window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "pause" }));
+fn closing_the_app_saves_the_place_at_once_and_closes_mpv() {
+    let window = Window::open_ready(&server());
+    window.mpv(
+        json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "stay", "seconds_to_quit": 1 }),
+    );
     thread::scope(|scope| {
         let caller = window.caller();
         let playing = scope.spawn(move || caller.call("play", dune()));
-        let start = Instant::now();
-        while window.call("place", dune()).unwrap() == Value::Null {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "a pause saves the place"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        wait_until(|| window.told().iter().any(|told| told[0] == "loadfile"));
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(window.call("place", dune()).unwrap(), Value::Null);
         window.close_app();
+        // `mpv` has not closed yet, and the app would be gone by now.
+        assert_eq!(window.call("place", dune()).unwrap()["at"], 700.0);
         playing.join().unwrap().unwrap();
     });
     assert!(window.told().contains(&json!(["quit"])));
-    assert_eq!(window.call("place", dune()).unwrap()["at"], 700.0);
+}
+
+#[test]
+fn a_pause_saves_the_place_at_once_and_a_playing_video_every_few_seconds() {
+    for (then, seconds) in [("pause", 0.0), ("stay", 5.2)] {
+        let window = Window::open_ready(&server());
+        window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": then, "seconds_between": seconds }));
+        thread::scope(|scope| {
+            let caller = window.caller();
+            let playing = scope.spawn(move || caller.call("play", dune()));
+            wait_until(|| window.call("place", dune()).unwrap()["at"] == 700.0);
+            window.close_app();
+            playing.join().unwrap().unwrap();
+        });
+    }
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(15), "it never came");
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -155,7 +175,7 @@ fn closing_mpv_while_it_still_looks_is_no_problem() {
     let window = Window::open_ready(&server);
     window.mpv(json!({ "closed_while_waiting": true }));
     server.slow_down(Duration::from_millis(500));
-    assert_eq!(window.call("play", dune()), Ok(Value::Null));
+    assert_eq!(window.call("play", dune()), Ok(dune()["choice"].clone()));
 }
 
 #[test]
@@ -255,4 +275,166 @@ fn a_play_that_failed_asks_for_a_new_list_next_time() {
     server.redirect(ENTRY, 302, &server.url(VIDEO));
     window.call("play", dune()).unwrap();
     assert_eq!(server.times_asked(LIST), 2);
+}
+
+fn loaded(window: &Window) -> usize {
+    window
+        .told()
+        .iter()
+        .filter(|told| told[0] == "loadfile")
+        .count()
+}
+
+#[test]
+fn when_a_copy_breaks_another_goes_on_from_the_same_place() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "plays": [
+        { "length": 9000.0, "at": [10.0, 4000.0], "then": "eof" },
+        { "length": 9000.0, "at": [4000.0, 4010.0], "then": "close" }
+    ] }));
+    window.call("play", dune()).unwrap();
+    assert_eq!(loaded(&window), 2);
+    assert!(
+        window
+            .told()
+            .contains(&json!(["set_property", "start", "4000.000"]))
+    );
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 4010.0);
+}
+
+#[test]
+fn copies_that_keep_breaking_are_given_up_and_the_place_stays() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "length": 9000.0, "at": [700.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    let before = loaded(&window);
+    window.mpv(json!({ "length": 9000.0, "at": [701.0], "then": "error" }));
+    let problem = window.call("play", dune()).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("stopped working"));
+    assert_eq!(loaded(&window) - before, 3);
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 701.0);
+}
+
+#[test]
+fn a_shorter_copy_that_ends_before_the_saved_place_counts_as_watched() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "length": 9300.0, "at": [8700.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 8700.0);
+    window.mpv(json!({ "length": 8650.0, "at": [], "then": "eof" }));
+    window.call("play", dune()).unwrap();
+    assert_eq!(window.call("place", dune()).unwrap(), Value::Null);
+}
+
+#[test]
+fn copies_ruled_out_by_the_viewers_own_answers_are_said_so() {
+    let server = server();
+    let entry = server.url("/stremio/secret-link/play/stream/never-plays");
+    let list = json!({ "streams": [{ "name": "Nothing to play", "url": entry }] });
+    server.answer(LIST, 200, &list.to_string());
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 1.0, "at": [], "then": "eof" }));
+    let problem = window.call("play", dune()).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("Biomes"), "{problem}");
+    assert_eq!(loaded(&window), 0);
+}
+
+#[test]
+fn the_app_says_its_name() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.call("sources", dune()).unwrap();
+    assert!(server.asked(LIST, "user-agent: Orochi Player/"));
+}
+
+/// Severance with two episodes in its first season and one in its second. Each plays from an address of its own.
+fn seasons() -> StandIn {
+    let server = server();
+    let page = r#"{"name":"Severance","seasons":[{"season_number":0,"name":"Specials"},{"season_number":1,"name":"1"},
+        {"season_number":2,"name":"2"}],"external_ids":{"imdb_id":"tt11280740"}}"#;
+    server.answer(&format!("/3/tv/1?{EXTRAS}"), 200, page);
+    server.answer(
+        "/3/tv/1/season/1?api_key=secretkey",
+        200,
+        r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#,
+    );
+    server.answer(
+        "/3/tv/1/season/2?api_key=secretkey",
+        200,
+        r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#,
+    );
+    for episode in ["1:1", "1:2", "2:1"] {
+        let entry = format!("/stremio/secret-link/play/stream/play-entry?t={episode}");
+        let list = json!({ "streams": [{ "url": server.url(&entry) }] });
+        server.answer(&list_of(episode), 200, &list.to_string());
+        server.redirect(&entry, 302, &server.url(&format!("{VIDEO}{episode}")));
+    }
+    server.answer(&list_of("2:2"), 200, r#"{"streams":[]}"#);
+    server
+}
+
+fn list_of(episode: &str) -> String {
+    format!("/stremio/secret-link/stream/series/tt11280740:{episode}.json")
+}
+
+fn first_episode() -> Value {
+    json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 1, "number": 1 } } })
+}
+
+#[test]
+fn a_series_plays_on_into_its_next_season_in_the_same_window_until_nothing_is_left() {
+    let server = seasons();
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    window.mpv(json!({ "length": 3000.0, "at": [10.0, 2999.0], "then": "eof" }));
+    let last = window.call("play", first_episode()).unwrap();
+    // The last one there is a list for, though TMDB names one more.
+    assert_eq!(last["episode"], json!({ "season": 2, "number": 1 }));
+
+    let told = window.told();
+    let played: Vec<_> = told
+        .iter()
+        .filter(|told| told[0] == "loadfile")
+        .map(|told| &told[1])
+        .collect();
+    let addresses =
+        ["1:1", "1:2", "2:1"].map(|episode| json!(server.url(&format!("{VIDEO}{episode}"))));
+    assert_eq!(played, addresses.iter().collect::<Vec<_>>());
+    assert_eq!(
+        told.iter()
+            .filter(|line| line.get("started").is_some())
+            .count(),
+        1
+    );
+    assert!(told.contains(&json!([
+        "set_property",
+        "force-media-title",
+        "Severance · S1 E2"
+    ])));
+}
+
+#[test]
+fn the_next_episode_is_prepared_near_the_end_and_not_before() {
+    let server = seasons();
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    for (at, asked) in [(1000.0, 0), (2900.0, 1)] {
+        window.mpv(json!({ "length": 3000.0, "at": [at], "then": "stay" }));
+        thread::scope(|scope| {
+            let caller = window.caller();
+            let playing = scope.spawn(move || caller.call("play", first_episode()));
+            if asked == 1 {
+                wait_until(|| server.times_asked(&list_of("1:2")) == 1);
+            } else {
+                thread::sleep(Duration::from_millis(500));
+            }
+            window.close_app();
+            playing.join().unwrap().unwrap();
+        });
+        assert_eq!(server.times_asked(&list_of("1:2")), asked);
+    }
 }

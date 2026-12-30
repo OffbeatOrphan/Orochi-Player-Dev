@@ -30,10 +30,8 @@ pub(crate) enum Event {
     /// How long the video is, in seconds.
     Length(f64),
     Paused,
-    /// The video played to its end.
-    Finished,
-    /// The video could not be played.
-    Failed,
+    /// The video came to its end, or broke off.
+    Ended,
     /// The viewer closed the window.
     Closed,
 }
@@ -99,17 +97,23 @@ impl Mpv {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
         }
-        mpv.tell(json!(["show-text", "Finding something to play…", 600_000]))
-            .await;
         Ok(mpv)
+    }
+
+    /// Shown over the window until a video plays.
+    pub async fn say(&mut self, text: &str) {
+        self.tell(json!(["show-text", text, 600_000])).await;
+    }
+
+    pub async fn rename(&mut self, title: &str) {
+        self.tell(json!(["set_property", "force-media-title", title]))
+            .await;
     }
 
     pub async fn play(&mut self, address: &str, from: Option<f64>) {
         self.tell(json!(["show-text", ""])).await;
-        if let Some(from) = from {
-            self.tell(json!(["set_property", "start", format!("{from:.3}")]))
-                .await;
-        }
+        let start = from.map_or("none".to_owned(), |from| format!("{from:.3}"));
+        self.tell(json!(["set_property", "start", start])).await;
         self.tell(json!(["loadfile", address])).await;
     }
 
@@ -132,8 +136,7 @@ impl Mpv {
                     return Event::Paused;
                 }
                 (Some("end-file"), ..) => match line.reason.as_deref() {
-                    Some("eof") => return Event::Finished,
-                    Some("error") => return Event::Failed,
+                    Some("eof" | "error") => return Event::Ended,
                     _ => {}
                 },
                 _ => {}

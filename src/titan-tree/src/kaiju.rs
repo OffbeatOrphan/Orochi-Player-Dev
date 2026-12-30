@@ -10,6 +10,9 @@ use crate::{CHECK_TIME, Problem};
 const ADDON_ID: &str = "com.codenamekaiju.addon";
 const MANIFEST: &str = "/manifest.json";
 
+/// The one entry of a list whose every copy is ruled out by the viewer's own answers.
+const NEVER_PLAYS: &str = "/never-plays";
+
 /// A list can wait on slow searches, and one step of the wait for a video is answered within a minute.
 const LIST_TIME: Duration = Duration::from_secs(120);
 const STEP_TIME: Duration = Duration::from_secs(90);
@@ -113,6 +116,9 @@ impl InstallLink {
     /// address of its own (`/play/v`). Anything served by the entry itself is a video that says why nothing plays.
     pub async fn wait_for_video(&self, http: &Client, entry: &str) -> Result<String, Problem> {
         let mut url = self.own(self.0.join(entry).ok())?;
+        if url.path().ends_with(NEVER_PLAYS) {
+            return Err(Problem::NeverPlays);
+        }
         for _ in 0..MOST_STEPS {
             if url.path().ends_with("/play/v") {
                 return Ok(url.into());

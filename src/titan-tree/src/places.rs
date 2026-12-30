@@ -18,6 +18,12 @@ pub struct Place {
     pub of: f64,
 }
 
+impl Place {
+    pub(crate) fn watched(&self) -> bool {
+        self.at >= self.of * WATCHED
+    }
+}
+
 pub(crate) struct Places(Mutex<Connection>);
 
 impl Places {
@@ -38,7 +44,7 @@ impl Places {
 
     pub fn put(&self, name: &str, place: Place) {
         let db = self.0.lock().unwrap();
-        let _ = if place.at >= place.of * WATCHED {
+        let _ = if place.watched() {
             db.execute("DELETE FROM places WHERE name = ?1", [name])
         } else {
             db.execute(

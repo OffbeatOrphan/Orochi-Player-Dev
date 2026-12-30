@@ -70,13 +70,13 @@ async fn sources(titan: State<'_, TitanTree>, choice: Choice) -> Result<Vec<Sour
     titan.sources(&choice).await.map_err(|p| p.to_string())
 }
 
-/// Answers when `mpv` has closed.
+/// Answers what played last when `mpv` has closed.
 #[tauri::command]
 async fn play(
     titan: State<'_, TitanTree>,
     choice: Choice,
     source: Option<usize>,
-) -> Result<(), String> {
+) -> Result<Choice, String> {
     titan.play(&choice, source).await.map_err(|p| p.to_string())
 }
 
