@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Orochi Player",
         "width": 1440,
         "height": 900,
@@ -24,7 +25,9 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://image.tmdb.org; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://image.tmdb.org; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://image.tmdb.org; connect-src ipc: http://ipc.localhost ws://localhost:5173 http://localhost:5173; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
+      "freezePrototype": true
     }
   },
   "bundle": {

@@ -2,6 +2,7 @@
 
 mod stand_in;
 
+use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -416,4 +417,105 @@ fn overlapping_saves_run_one_at_a_time() {
     let reopened = window.reopen(&server);
     assert!(reopened.call("save_setup", input("", "")).is_ok());
     assert!(server.asked("/3/configuration", "authorization: Bearer eyJsecond"));
+}
+
+#[test]
+fn settings_folder_ignores_empty_override_and_uses_non_empty_one() {
+    let default_dir = Some(PathBuf::from("/example/config"));
+    let id = "io.github.offbeatorphan.orochiplayer";
+
+    assert_eq!(
+        orochi_player::settings_folder(Some(OsString::from("")), default_dir.clone(), id),
+        PathBuf::from("/example/config/io.github.offbeatorphan.orochiplayer")
+    );
+    assert_eq!(
+        orochi_player::settings_folder(None, default_dir.clone(), id),
+        PathBuf::from("/example/config/io.github.offbeatorphan.orochiplayer")
+    );
+    assert_eq!(
+        orochi_player::settings_folder(Some(OsString::from("/example/custom")), default_dir, id),
+        PathBuf::from("/example/custom")
+    );
+}
+
+#[test]
+fn window_only_allows_the_apps_own_origins() {
+    for allowed in [
+        "tauri://localhost/",
+        "tauri://localhost/index.html",
+        "http://tauri.localhost/",
+        "http://tauri.localhost/index.html",
+        "http://localhost:5173/",
+    ] {
+        let url: tauri::Url = allowed.parse().unwrap();
+        assert!(
+            orochi_player::allows_navigation(&url),
+            "should allow {allowed}"
+        );
+    }
+    for blocked in [
+        "https://example.com/",
+        "http://localhost:1337/stremio/x/manifest.json",
+        "http://tauri.localhost.example.com/",
+        "file:///etc/hosts",
+        "data:text/html,hi",
+    ] {
+        let url: tauri::Url = blocked.parse().unwrap();
+        assert!(
+            !orochi_player::allows_navigation(&url),
+            "should block {blocked}"
+        );
+    }
+}
+
+#[test]
+fn window_config_and_capabilities_are_locked_down() {
+    let caps: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+    let permissions = caps["permissions"].as_array().unwrap();
+    assert!(!permissions.iter().any(|p| p == "core:default"));
+    assert!(permissions.iter().any(|p| p == "core:window:allow-close"));
+
+    let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(conf["app"]["windows"][0]["create"], false);
+    let security = &conf["app"]["security"];
+    assert_eq!(security["freezePrototype"], true);
+    let csp = security["csp"].as_str().unwrap();
+    assert!(!csp.contains("unsafe-inline"));
+    for directive in [
+        "default-src 'none'",
+        "style-src 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+    ] {
+        assert!(csp.contains(directive), "csp missing {directive}: {csp}");
+    }
+    let dev_csp = security["devCsp"].as_str().unwrap();
+    for directive in [
+        "ws://localhost:5173",
+        "http://localhost:5173",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+    ] {
+        assert!(
+            dev_csp.contains(directive),
+            "devCsp missing {directive}: {dev_csp}"
+        );
+    }
+
+    // Opening the main window from the real config succeeds with create: false.
+    let server = working();
+    let dir = tempfile::tempdir().unwrap();
+    let titan = titan_tree::TitanTree::new(dir.path().join("settings"), server.url("/3"));
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    let window_cfg = serde_json::from_value(conf["app"]["windows"][0].clone()).unwrap();
+    context.config_mut().app.windows.push(window_cfg);
+    let built = orochi_player::app(tauri::test::mock_builder(), titan)
+        .build(context)
+        .unwrap();
+    orochi_player::open_main_window(&built).unwrap();
+    assert!(tauri::Manager::get_webview_window(&built, "main").is_some());
 }
