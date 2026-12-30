@@ -116,7 +116,7 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
             proof = f.read()
         # Both workflows run the exact same app check commands and Linux package list.
         for block in (
-            'TAURI_APT_PACKAGES: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev',
+            'TAURI_APT_PACKAGES: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev mpv',
             '      - name: The screens\n        run: |\n          npm ci --ignore-scripts --no-audit --no-fund\n          npm test\n          npm run build\n',
             '      - name: Titan Tree and the window\n        run: |\n          cargo fmt --all --check\n          cargo clippy --workspace --tests --locked -- -D warnings\n          cargo test --workspace --locked\n',
         ):
