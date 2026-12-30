@@ -20,26 +20,68 @@ jobs:
     name: 'Small tests: app'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      TAURI_APT_PACKAGES: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: App checks (Frontend and Tauri Rust when present)
+      - name: Cache keys
+        id: cache-keys
         run: |
-          if [ -f package.json ]; then
-            npm ci --ignore-scripts --no-audit --no-fund
-            npm test --if-present
-            npm run build --if-present
-          fi
-          if [ -f src-tauri/Cargo.toml ]; then
-            cargo fmt --manifest-path src-tauri/Cargo.toml --check
-            cargo clippy --manifest-path src-tauri/Cargo.toml --tests --locked -- -D warnings
-            cargo test --manifest-path src-tauri/Cargo.toml --locked
-          elif [ -f Cargo.toml ]; then
-            cargo fmt --check
-            cargo clippy --workspace --tests --locked -- -D warnings
-            cargo test --workspace --locked
-          fi
+          pkg_hash="$(printf '%s\n' "$TAURI_APT_PACKAGES" | sha256sum | cut -d' ' -f1)"
+          rust_ver="$(rustc -V | sha256sum | cut -d' ' -f1)"
+          os_ver="$(. /etc/os-release && printf '%s' "$VERSION_ID")"
+          echo "apt=apt-${os_ver}-${pkg_hash}" >> "$GITHUB_OUTPUT"
+          echo "rust=${rust_ver}" >> "$GITHUB_OUTPUT"
+      - name: Cache Linux packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-archives
+          key: ${{ runner.os }}-${{ steps.cache-keys.outputs.apt }}
+      - name: Cache Cargo registry and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ steps.cache-keys.outputs.rust }}-
+      - name: Linux packages Tauri builds with
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$HOME/.cache/apt-archives/partial"
+          apt_opts=(
+            -o "Dir::Cache::archives=$HOME/.cache/apt-archives"
+            -o "Acquire::http::Timeout=30"
+            -o "Acquire::https::Timeout=30"
+            -o "Acquire::Retries=1"
+          )
+          read -r -a pkgs <<< "$TAURI_APT_PACKAGES"
+          for attempt in 1 2; do
+            if sudo apt-get "${apt_opts[@]}" update \
+              && sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${pkgs[@]}"; then
+              sudo rm -f "$HOME/.cache/apt-archives/lock"
+              sudo rm -rf "$HOME/.cache/apt-archives/partial"
+              sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/apt-archives"
+              exit 0
+            fi
+            [ "$attempt" -eq 2 ] && exit 1
+            sleep 5
+          done
+      - name: The screens
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Titan Tree and the window
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --tests --locked -- -D warnings
+          cargo test --workspace --locked
       - name: Working tree is clean after build and tests
         run: |
           git status --porcelain

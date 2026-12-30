@@ -6,7 +6,7 @@ Shared terms for **Orochi Player**. Look up terms as you meet them (`docs/agents
 The native Linux desktop app (with Android TV and phone apps planned on the same core) that browses titles, tracks local watch progress, and plays streams from Codename: Kaiju in external `mpv`.
 
 **Titan Tree**
-The shared part of Orochi Player, written in Rust with no screens in it: addons, search, library, choosing a source and watch progress. Every version of the app branches from it. An internal name: it never appears on a user's screen.
+The shared part of Orochi Player, written in Rust with no screens in it: the connection to Codename: Kaiju, search, library, choosing a source and watch progress. Every version of the app branches from it. An internal name: it never appears on a user's screen.
 
 **Brain Tools**
 The guards, checks and release tools in `tools/brain`, used to build the app and never shipped in it. Codename: Kaiju's own repo has a set of its own under the same name. Not part of **Titan Tree**.
