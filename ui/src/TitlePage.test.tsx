@@ -46,6 +46,7 @@ type Answers = Record<string, (args: Record<string, never>) => unknown>;
 async function open(name: string, answers: Answers) {
   const known: Answers = {
     setup_state: () => ({ ready: true, kaijuHost: 'house', problem: null }),
+    warm_up: () => null,
     saved_search: () => [MOVIE, SERIES],
     search: () => [MOVIE, SERIES],
     saved_title_page: () => null,

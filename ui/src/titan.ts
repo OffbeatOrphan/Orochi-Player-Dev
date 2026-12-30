@@ -30,6 +30,9 @@ export interface Title {
   poster: string | null;
 }
 
+/** Connects to where titles come from, so the first search is quicker. */
+export const warmUp = () => invoke<void>('warm_up');
+
 /** What this search found last time, there at once. */
 export const savedSearch = (words: string) => invoke<Title[] | null>('saved_search', { words });
 

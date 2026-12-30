@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::stand_in::{Window, working};
 
 const DUNE: &str = "/3/search/multi?query=dune&include_adult=false&api_key=secretkey";
+const CHECK: &str = "/3/configuration?api_key=secretkey";
 const ANSWER: &str = r#"{"results":[
     {"id":1,"media_type":"movie","title":"Dune","release_date":"2021-09-15","poster_path":"/dune.jpg"},
     {"id":2,"media_type":"person","name":"June Dune"},
@@ -52,6 +53,19 @@ fn the_same_search_twice_at_once_is_fetched_once() {
     let both = window.call_twice("search", json!({ "words": "dune" }));
     assert_eq!(both, [Ok(found()), Ok(found())]);
     assert_eq!(server.times_asked(DUNE), 1);
+}
+
+#[test]
+fn a_set_up_app_connects_to_tmdb_before_the_first_search() {
+    let server = working();
+    let window = Window::open_ready(&server);
+    let before = server.times_asked(CHECK);
+    window.call("warm_up", json!({})).unwrap();
+    assert_eq!(server.times_asked(CHECK), before + 1);
+
+    let new = Window::open(&server);
+    new.call("warm_up", json!({})).unwrap();
+    assert_eq!(server.times_asked(CHECK), before + 1);
 }
 
 #[test]

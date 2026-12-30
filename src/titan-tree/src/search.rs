@@ -85,6 +85,15 @@ fn tidy(words: &str) -> String {
 }
 
 impl TitanTree {
+    /// Connects to TMDB when the app opens, so the first search does not wait for that.
+    pub async fn warm_up(&self) {
+        let settings = self.settings.lock().unwrap().clone();
+        if let Ok(Some(settings)) = settings {
+            // A problem here is told by the search.
+            let _ = tmdb::check(&self.http, &self.tmdb, &settings.tmdb_key).await;
+        }
+    }
+
     /// What this search found last time.
     pub fn saved_search(&self, words: &str) -> Option<Vec<Title>> {
         self.saved.get(&saved_as(&tidy(words)))

@@ -1,20 +1,30 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Poster } from './Poster';
-import { savedSearch, search, type Title } from './titan';
+import { savedSearch, search, warmUp, type Title } from './titan';
 import { useSavedThenFresh } from './useSavedThenFresh';
 
 /** How long typing must rest before a search goes out. */
-const REST = 250;
+const REST = 100;
 
 export function SearchPage({ onPick }: { onPick: (title: Title) => void }) {
   const [typed, setTyped] = useState('');
   const words = typed.trim();
-  const { value: titles, problem } = useSavedThenFresh(
+  const { value, problem } = useSavedThenFresh(
     words || null,
     { saved: () => savedSearch(words), fresh: () => search(words) },
     REST,
   );
   const page = useRef<HTMLElement>(null);
+
+  // What was found stays until the answer to the next words is there.
+  const [last, setLast] = useState<Title[]>();
+  if (value && value !== last) setLast(value);
+  if ((!words || problem) && last) setLast(undefined);
+  const titles = value ?? last;
+
+  useEffect(() => {
+    warmUp().catch(() => {});
+  }, []);
 
   /** Arrow keys walk the box and the results as they stand on the screen. */
   function walk(event: KeyboardEvent) {
@@ -46,7 +56,7 @@ export function SearchPage({ onPick }: { onPick: (title: Title) => void }) {
           {problem}
         </p>
       )}
-      {titles?.length === 0 && (
+      {value?.length === 0 && (
         <p className="notice" role="status">
           Nothing found for “{words}”.
         </p>

@@ -26,6 +26,12 @@ async fn save_setup(
 }
 
 #[tauri::command]
+async fn warm_up(titan: State<'_, TitanTree>) -> Result<(), ()> {
+    titan.warm_up().await;
+    Ok(())
+}
+
+#[tauri::command]
 fn saved_search(titan: State<'_, TitanTree>, words: &str) -> Option<Vec<Title>> {
     titan.saved_search(words)
 }
@@ -125,6 +131,7 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
         .invoke_handler(tauri::generate_handler![
             setup_state,
             save_setup,
+            warm_up,
             saved_search,
             search,
             saved_title_page,

@@ -23,6 +23,7 @@ async function start({ saved = {}, search }: World) {
   mockIPC((command, args) => {
     const { words } = (args ?? {}) as { words: string };
     if (command === 'setup_state') return { ready: true, kaijuHost: 'house', problem: null };
+    if (command === 'warm_up') return null;
     if (command === 'saved_search') return saved[words] ?? null;
     if (command === 'search') {
       asked.push(words);
@@ -93,4 +94,19 @@ test('the arrow keys walk from the box through the results and back', async () =
   expect(document.activeElement).toBe(await card('Two'));
   await user.keyboard('{ArrowLeft}{ArrowLeft}');
   expect(document.activeElement).toBe(box);
+});
+
+test('what was found stays until the next answer is there, and goes when the box is emptied', async () => {
+  const { user, box } = await start({
+    search: (words) => later([title(words.length, words === 'du' ? 'First' : 'Second')], words === 'du' ? 0 : 300),
+  });
+  await user.type(box, 'du');
+  await card('First');
+  await user.type(box, 'n');
+  await later(null, 200);
+  expect(screen.queryByRole('button', { name: /First/ })).toBeTruthy();
+  await card('Second');
+  expect(screen.queryByRole('button', { name: /First/ })).toBeNull();
+  await user.clear(box);
+  expect(screen.queryByRole('button', { name: /Second/ })).toBeNull();
 });
