@@ -26,6 +26,8 @@ bash release/check.sh      # release format checks
 bash tools/brain/check.sh  # clean-copy and guard checks
 ```
 
+After a change to a command, to what it is given or to what it answers, run `npm run calls`. It writes the core's real answers into `ui/src/calls.test-d.ts` and checks the list of commands in `ui/src/titan.ts` against them. A new command also needs its calls in `src-tauri/tests/app/calls.rs`.
+
 Keep passwords, API keys, logs and your own settings out of Git.
 
 ## How a Version is made

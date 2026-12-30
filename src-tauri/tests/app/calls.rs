@@ -11,6 +11,7 @@ use crate::stand_in::{KEY, LINK_PATH, StandIn, Window};
 use crate::title_page;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ui/src/calls.test-d.ts");
+const STEP: &str = "If the command changed, change its calls in src-tauri/tests/app/calls.rs, then run `npm run calls`.";
 const TOP: &str = "// Written by `npm run calls` from the core's own answers. Change src-tauri/tests/app/calls.rs, not this.
 import { assertType, describe, test } from 'vitest';
 import type { Call, Commands } from './titan';
@@ -99,14 +100,16 @@ impl Calls {
     fn answers(&mut self, window: &Window, command: &'static str, given: Value) {
         let answer = window
             .call(command, given.clone())
-            .unwrap_or_else(|problem| panic!("`{command}` failed when given {given}: {problem}"));
+            .unwrap_or_else(|problem| {
+                panic!("`{command}` failed when given {given}: {problem}. {STEP}")
+            });
         let call = json!({ "given": given, "answers": answer });
         self.0.entry(command).or_default().push(call);
     }
 
     fn fails(&mut self, window: &Window, command: &'static str, given: Value) {
         let Err(problem) = window.call(command, given.clone()) else {
-            panic!("`{command}` did not fail when given {given}");
+            panic!("`{command}` did not fail when given {given}. {STEP}");
         };
         let call = json!({ "given": given, "fails": problem });
         self.0.entry(command).or_default().push(call);
