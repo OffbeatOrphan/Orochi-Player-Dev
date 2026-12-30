@@ -250,7 +250,8 @@ impl Real {
         let mut door = UnixStream::connect(self.folder.join("door")).unwrap();
         door.set_read_timeout(Some(PATIENCE)).unwrap();
         writeln!(door, "{}", json!({ "command": command })).unwrap();
-        let mut lines = BufReader::new(door).lines().map(Result::unwrap);
+        let lines = BufReader::new(door).lines();
+        let mut lines = lines.map(|line| line.expect("mpv never answered"));
         match lines.find(|line| line.contains("request_id")) {
             Some(answer) => assert!(answer.contains("success"), "{command} {answer}"),
             // The app may close `mpv` before the answer is out.
