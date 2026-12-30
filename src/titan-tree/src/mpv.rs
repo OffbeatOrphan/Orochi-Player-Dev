@@ -63,6 +63,8 @@ impl Mpv {
             .arg(option)
             .arg(format!("--force-media-title={title}"))
             .args([
+                "--load-unsafe-playlists=no",
+                "--demuxer-lavf-o-add=protocol_whitelist=\"http,https,tcp,tls,crypto\"",
                 "--idle=yes",
                 "--force-window=immediate",
                 "--fullscreen=yes",

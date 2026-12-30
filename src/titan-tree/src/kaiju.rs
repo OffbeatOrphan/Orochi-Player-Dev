@@ -135,10 +135,17 @@ impl InstallLink {
         Err(Problem::NothingPlays)
     }
 
-    /// An address goes to `mpv` or is asked only when it is Codename: Kaiju's own.
+    /// An address goes to `mpv` or is asked only when it stays under Codename: Kaiju's own link.
     fn own(&self, url: Option<Url>) -> Result<Url, Problem> {
-        url.filter(|url| url.origin() == self.0.origin())
-            .ok_or(Problem::NothingPlays)
+        let base = self.0.path().trim_end_matches(MANIFEST);
+        let prefix = format!("{base}/");
+        url.filter(|url| {
+            url.origin() == self.0.origin()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path().starts_with(&prefix)
+        })
+        .ok_or(Problem::NothingPlays)
     }
 }
 

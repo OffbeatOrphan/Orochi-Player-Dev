@@ -206,3 +206,119 @@ fn crafted_tmdb_image_paths_are_rejected_across_search_title_page_and_season() {
         "https://image.tmdb.org/t/p/w300/still-2.jpg"
     );
 }
+
+fn dune() -> Value {
+    json!({ "choice": { "kind": "movie", "id": 1, "name": "Dune", "episode": null } })
+}
+
+#[test]
+fn kaiju_entries_and_redirects_stay_within_install_path_without_credentials() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    let list_path = "/stremio/secret-link/stream/movie/tt1160419.json";
+    let entry_path = "/stremio/secret-link/play/stream/entry";
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+
+    let bad_entries = [
+        server.url("/other-app/play/v"),
+        server.url("/stremio/secret-link-extra/play/v"),
+        server.url("/stremio/secret-link/../other/play/v"),
+        format!(
+            "http://user:pass@{}/stremio/secret-link/play/v",
+            server.host()
+        ),
+        format!("http://user@{}/stremio/secret-link/play/v", server.host()),
+        format!("http://:pass@{}/stremio/secret-link/play/v", server.host()),
+    ];
+    for url in bad_entries {
+        server.answer(
+            list_path,
+            200,
+            &json!({ "streams": [{ "url": url }] }).to_string(),
+        );
+        let problem = window.call("play", dune()).unwrap_err();
+        assert!(
+            problem.as_str().unwrap().contains("no copy that plays"),
+            "entry {url} gave {problem}"
+        );
+    }
+
+    let bad_redirects = [
+        server.url("/other-app/play/v"),
+        "/other-app/play/v".to_owned(),
+        "../../../other-app/play/v".to_owned(),
+        server.url("/stremio/secret-link-extra/play/v"),
+        format!(
+            "http://user:pass@{}/stremio/secret-link/play/v",
+            server.host()
+        ),
+    ];
+    server.answer(
+        list_path,
+        200,
+        &json!({ "streams": [{ "url": server.url(entry_path) }] }).to_string(),
+    );
+    for location in bad_redirects {
+        server.redirect(entry_path, 302, &location);
+        let problem = window.call("play", dune()).unwrap_err();
+        assert!(
+            problem.as_str().unwrap().contains("no copy that plays"),
+            "redirect {location} gave {problem}"
+        );
+    }
+
+    assert_eq!(server.times_asked("/other-app/play/v"), 0);
+    assert_eq!(server.times_asked("/stremio/secret-link-extra/play/v"), 0);
+    assert_eq!(server.times_asked("/stremio/other/play/v"), 0);
+    assert!(
+        !window
+            .told()
+            .iter()
+            .any(|line| line.as_array().and_then(|a| a.first()) == Some(&json!("loadfile"))),
+        "mpv should never have loaded a rejected URL"
+    );
+
+    // Valid relative redirect inside the install link base path still works.
+    server.redirect(entry_path, 302, "../v?path=ok");
+    window.call("play", dune()).unwrap();
+    assert!(window.told().contains(&json!([
+        "loadfile",
+        server.url("/stremio/secret-link/play/v?path=ok")
+    ])));
+}
+
+#[test]
+fn mpv_starts_with_safe_playlist_and_protocol_options() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let started = window.told()[0]["started"].as_array().unwrap().clone();
+    assert!(
+        started.contains(&json!("--load-unsafe-playlists=no")),
+        "missing --load-unsafe-playlists=no in {started:?}"
+    );
+    assert!(
+        started.contains(&json!(
+            "--demuxer-lavf-o-add=protocol_whitelist=\"http,https,tcp,tls,crypto\""
+        )),
+        "missing protocol_whitelist in {started:?}"
+    );
+}
