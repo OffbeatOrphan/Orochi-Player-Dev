@@ -42,7 +42,7 @@ def said(code):
 
 # What is no message comes first, so that a quote inside it opens none: comments, attributes, single letters, and the
 # texts of a crash or a file error, which no viewer sees.
-RUST = re.compile(r'''//[^\n]*|/\*.*?\*/|\#!?\[[^\]]*\]|'(?:[^'\\]|\\[^\n]*?)'
+RUST = re.compile(r'''//[^\n]*|/\*.*?\*/|\#!?\[(?:"(?:[^"\\]|\\.)*"|[^\]"])*\]|'(?:[^'\\]|\\[^\n]*?)'
     |(?:\.expect\(|Error::new\(\s*[\w:]+,)\s*"(?:[^"\\]|\\.)*"
     |\br(?P<marks>\#*)"(?P<raw>.*?)"(?P=marks)
     |"(?P<text>(?:[^"\\]|\\.)*)"''', re.S | re.X)

@@ -30,6 +30,7 @@ class CoreMessagesTest(unittest.TestCase):
             ('let quote = \'"\';\nlet said = "Titan Tree \\"stopped\\".";', 2),
             ('let address = "http://localhost";\nlet said = r#"The "Titan Tree" stopped."#;', 2),
             ('let said = "It is Titan \\\n    Tree that stopped.";', 1),
+            ('#[doc = "[x]"]\nlet said = "Titan Tree";', 2),
         ):
             with self.subTest(code):
                 self.assertEqual(self.finds(code), [f'src/titan-tree/src/problem.rs:{line}: our own word "Titan Tree"'])
