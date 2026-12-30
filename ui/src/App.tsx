@@ -53,19 +53,21 @@ export function App() {
     setFailed(undefined);
     let last = choice;
     try {
-      last = (await play(choice, source)) ?? choice;
+      last = await play(choice, source);
     } catch (failure) {
-      // The window itself can fail too, and then says only words.
-      const { last: at = choice, problem = String(failure) } = failure as Partial<PlayProblem>;
+      // The window itself can fail too, and then says only words, or nothing.
+      const said = failure ?? 'The video did not play. Try again.';
+      const { last: at = choice, problem = String(said) } = said as Partial<PlayProblem>;
       last = at;
       setFailed({ last, problem });
+    } finally {
+      setPlaying(undefined);
     }
     if (!sameChoice(last, choice)) {
       setOpened((now) =>
         now?.title.kind === last.kind && now.title.id === last.id ? { ...now, picked: last.episode } : now,
       );
     }
-    setPlaying(undefined);
   }
 
   if (!setup) return <TopBar />;
