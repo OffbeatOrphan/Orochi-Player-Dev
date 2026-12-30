@@ -57,7 +57,7 @@ def obey(viewer):
             jump(start, plan['length'])
         see('duration', plan['length'])
         say(event='playback-restart')
-        paused = False
+        paused = arrived = False
         for at in plan['at']:
             if at == 'pause':
                 paused = True
@@ -65,10 +65,18 @@ def obey(viewer):
             elif isinstance(at, dict):
                 jump(at['jump'], plan['length'])
                 say(event='playback-restart')
+                # The one picture shown while paused, or the last one there is of a copy that stops before the spot.
+                arrived = 'picture' in at
+                if arrived:
+                    see('time-pos', at['picture'])
             else:
                 if paused:
                     paused = False
                     see('pause', False)
+                if not arrived:
+                    # Where it got, before it plays on.
+                    arrived = True
+                    see('time-pos', max(at - 0.04, 0.0))
                 see('time-pos', at)
             time.sleep(plan.get('seconds_between', 0))
         if plan['then'] == 'close':

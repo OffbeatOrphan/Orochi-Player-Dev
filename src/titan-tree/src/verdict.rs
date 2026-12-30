@@ -25,9 +25,9 @@ pub(crate) struct Course {
     /// The Place it started from.
     pub before: Option<Place>,
     pub length: Option<f64>,
-    /// The last picture shown.
+    /// The last picture shown while it played.
     pub shown: Option<f64>,
-    /// Where it was sent since then, with no picture from there yet.
+    /// Where it was sent since then, and does not play on from yet.
     pub jump: Option<f64>,
 }
 
@@ -75,7 +75,7 @@ impl Course {
             return Verdict::Fail;
         }
         let late = |at: f64| at >= of * WATCHED;
-        // A jump counts for nothing until there is a picture from there, unless it went to where no picture is left.
+        // A jump counts for nothing until the video plays on from there, unless it went to where nothing is left.
         if now == Now::Ended && self.jump.is_some_and(|to| to >= of - NOTHING_LEFT) {
             return Verdict::Watched;
         }
@@ -125,7 +125,7 @@ mod tests {
             (None, Some(9000.0), Some(4000.0), None,         Ended,  flatline(4000.0, 9000.0)),
             (None, Some(9000.0), Some(4000.0), None,         Failed, flatline(4000.0, 9000.0)),
             (None, Some(9000.0), Some(8700.0), None,         Failed, Flatline(None)),
-            // A jump counts only when a picture came.
+            // A jump counts only once it plays on from there.
             (None, Some(9000.0), Some(10.0),   Some(4000.0), Open,   place(10.0, 9000.0)),
             (None, Some(9000.0), Some(10.0),   Some(4000.0), Ended,  flatline(10.0, 9000.0)),
             (None, Some(9000.0), Some(10.0),   Some(8700.0), Open,   place(10.0, 9000.0)),

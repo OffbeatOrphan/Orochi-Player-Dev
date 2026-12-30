@@ -60,6 +60,36 @@ fn a_jump_near_the_end_counts_as_watched_only_when_the_video_got_there() {
 }
 
 #[test]
+fn a_jump_counts_once_the_video_plays_on_from_there() {
+    let window = Window::open_ready(&server());
+    let play = |at: Value, then: &str| {
+        window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "close" }));
+        window.call("play", dune()).unwrap();
+        window.mpv(json!({ "length": 9000.0, "at": at, "then": then }));
+        let answer = window.call("play", dune());
+        (answer, window.call("place", dune()).unwrap()["at"].clone())
+    };
+    let late = json!({ "jump": 8700.0, "picture": 8700.01 });
+    let (answer, at) = play(json!([4100.0, "pause", late]), "close");
+    answer.unwrap();
+    assert_eq!(at, 4100.0);
+    let (_, at) = play(json!([4100.0, "pause", late, 8700.05]), "close");
+    assert_eq!(at, Value::Null);
+
+    // The copy stops at 4500 seconds, which is the last picture there is.
+    let past_what_there_is = json!({ "jump": 8000.0, "picture": 4500.0 });
+    for (at, then) in [
+        (json!([4100.0, "pause", past_what_there_is]), "close"),
+        (json!([4100.0, "pause", past_what_there_is]), "eof"),
+        (json!([4100.0, past_what_there_is]), "eof"),
+    ] {
+        let (answer, at) = play(at, then);
+        assert_eq!(answer.is_err(), then == "eof");
+        assert_eq!(at, 4100.0);
+    }
+}
+
+#[test]
 fn a_video_that_breaks_before_its_first_picture_changes_no_place() {
     let window = Window::open_ready(&server());
     let broken = json!({ "length": 9000.0, "at": [], "then": "error" });
