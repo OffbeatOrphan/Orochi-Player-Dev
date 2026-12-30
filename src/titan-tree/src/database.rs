@@ -1,11 +1,11 @@
 //! Opens the databases beside the settings, for this user only.
 
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::private::{ensure_private_folder, harden_existing_file};
 
@@ -16,10 +16,11 @@ pub(crate) fn open(
     name: &str,
     ready: fn(&Connection) -> rusqlite::Result<()>,
 ) -> Connection {
-    let on_disk = prepare_private_db(folder, name).ok().and_then(|path| {
-        let db = Connection::open(path).ok()?;
+    let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let on_disk = prepare_private_db(folder, name).ok().and_then(|dir| {
+        let db = Connection::open_with_flags(dir.join(name), flags).ok()?;
         ready(&db).ok()?;
-        tighten_private_db(folder, name);
+        tighten_private_db(&dir, name);
         Some(db)
     });
     on_disk.unwrap_or_else(|| {
@@ -32,10 +33,13 @@ pub(crate) fn open(
 /// Prepares a private SQLite file inside a hardened `0o700` folder, creating it `0o600` before open.
 fn prepare_private_db(folder: &Path, name: &str) -> io::Result<PathBuf> {
     ensure_private_folder(folder)?;
-    let path = folder.join(name);
+    // Resolve links in parent folders so `SQLITE_OPEN_NOFOLLOW` checks only the database files.
+    let dir = fs::canonicalize(folder)?;
+    let path = dir.join(name);
     let exists = harden_existing_file(&path)?;
-    harden_existing_file(&folder.join(format!("{name}-wal")))?;
-    harden_existing_file(&folder.join(format!("{name}-shm")))?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        harden_existing_file(&dir.join(format!("{name}{suffix}")))?;
+    }
     if !exists {
         match OpenOptions::new()
             .write(true)
@@ -50,12 +54,12 @@ fn prepare_private_db(folder: &Path, name: &str) -> io::Result<PathBuf> {
             Err(e) => return Err(e),
         }
     }
-    Ok(path)
+    Ok(dir)
 }
 
-/// Tightens the database file and any WAL/SHM files created when SQLite opens it.
+/// Tightens the database file and any journal/WAL/SHM files created when SQLite opens it.
 fn tighten_private_db(folder: &Path, name: &str) {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
         let _ = harden_existing_file(&folder.join(format!("{name}{suffix}")));
     }
 }

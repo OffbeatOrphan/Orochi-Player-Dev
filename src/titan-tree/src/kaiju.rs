@@ -7,7 +7,7 @@ use reqwest::{Client, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
 
 use crate::imdb::ImdbId;
-use crate::{CHECK_TIME, EpisodeNumber, Problem};
+use crate::{CHECK_TIME, EpisodeNumber, Problem, read_json};
 
 const ADDON_ID: &str = "com.codenamekaiju.addon";
 const MANIFEST: &str = "/manifest.json";
@@ -20,6 +20,9 @@ const LIST_TIME: Duration = Duration::from_secs(120);
 const STEP_TIME: Duration = Duration::from_secs(90);
 /// Codename: Kaiju ends a wait itself long before this many steps.
 const MOST_STEPS: usize = 600;
+/// Size caps on JSON answers so a runaway reply cannot fill memory.
+const MANIFEST_LIMIT: usize = 64 * 1024;
+const LIST_LIMIT: usize = 16 * 1024 * 1024;
 
 /// An install link, checked for its form only. Its path is secret; its host is not.
 pub(crate) struct InstallLink(Url);
@@ -51,7 +54,11 @@ impl InstallLink {
             return Err(Problem::LinkMissing);
         }
         let mut url = Url::parse(text).map_err(|_| Problem::LinkUnreadable)?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
             return Err(Problem::LinkUnreadable);
         }
         url.set_query(None);
@@ -93,8 +100,8 @@ impl InstallLink {
             status if !status.is_success() => return Err(Problem::LinkNotKaiju),
             _ => {}
         }
-        match answer.json::<Manifest>().await {
-            Ok(manifest) if manifest.id == ADDON_ID => Ok(()),
+        match read_json::<Manifest>(answer, MANIFEST_LIMIT).await {
+            Some(manifest) if manifest.id == ADDON_ID => Ok(()),
             _ => Err(Problem::LinkNotKaiju),
         }
     }
@@ -108,7 +115,9 @@ impl InstallLink {
         if !answer.status().is_success() {
             return Err(refusal(answer.status()));
         }
-        let list: Streams = answer.json().await.map_err(|_| Problem::KaijuSilent)?;
+        let list: Streams = read_json(answer, LIST_LIMIT)
+            .await
+            .ok_or(Problem::KaijuSilent)?;
         Ok(list.streams)
     }
 

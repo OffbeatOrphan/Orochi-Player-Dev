@@ -1,12 +1,14 @@
 use std::fs::{self, Permissions};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::stand_in::{Window, working};
+use crate::stand_in::{KEY, LINK_PATH, Window, working};
 
 const EXTRAS: &str =
     "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
@@ -714,4 +716,348 @@ fn empty_or_unsafe_folder_uses_in_memory_databases_and_writes_no_files() {
     assert_eq!(fs::read(&not_a_dir).unwrap(), b"keep");
     assert!(!tmp.path().join("saved.sqlite").exists());
     assert!(!tmp.path().join("places.sqlite").exists());
+}
+
+fn padded_json(prefix: &str, suffix: &str, total: usize) -> String {
+    let fill = total - prefix.len() - suffix.len();
+    let mut out = String::with_capacity(total);
+    out.push_str(prefix);
+    out.extend(std::iter::repeat_n('a', fill));
+    out.push_str(suffix);
+    assert_eq!(out.len(), total);
+    out
+}
+
+#[test]
+fn oversized_json_answers_are_refused_while_large_lists_still_work() {
+    const MANIFEST_LIMIT: usize = 64 * 1024;
+    const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
+    let server = working();
+    let window = Window::open(&server);
+
+    // Manifest at the exact limit succeeds.
+    let exact_manifest = padded_json(
+        r#"{"id":"com.codenamekaiju.addon","pad":""#,
+        r#""}"#,
+        MANIFEST_LIMIT,
+    );
+    server.answer("/stremio/exact/manifest.json", 200, &exact_manifest);
+    assert!(
+        window
+            .call(
+                "save_setup",
+                json!({ "input": { "installLink": server.url("/stremio/exact/manifest.json"), "tmdbKey": KEY } })
+            )
+            .is_ok()
+    );
+
+    // Manifest one byte over the limit is refused, both with Content-Length and chunked.
+    let big_manifest = padded_json(
+        r#"{"id":"com.codenamekaiju.addon","pad":""#,
+        r#""}"#,
+        MANIFEST_LIMIT + 1,
+    );
+    server.answer("/stremio/big/manifest.json", 200, &big_manifest);
+    server.chunked("/stremio/big-chunked/manifest.json", 200, &big_manifest);
+    for path in [
+        "/stremio/big/manifest.json",
+        "/stremio/big-chunked/manifest.json",
+    ] {
+        let err = window
+            .call(
+                "save_setup",
+                json!({ "input": { "installLink": server.url(path), "tmdbKey": KEY } }),
+            )
+            .unwrap_err();
+        assert!(
+            err["installLink"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not Codename: Kaiju"),
+            "{path}: {err}"
+        );
+    }
+
+    // Large realistic stream lists (350 entries with long descriptions) are accepted with no entry cap.
+    let ready = Window::open_ready(&server);
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    let long_title = "x".repeat(400);
+    let entries: Vec<_> = (0..350)
+        .map(|i| {
+            json!({
+                "url": server.url(&format!("/stremio/secret-link/play/v?n={i}")),
+                "name": format!("Copy {i}"),
+                "title": long_title,
+            })
+        })
+        .collect();
+    let list_path = "/stremio/secret-link/stream/movie/tt1160419.json";
+    server.answer(list_path, 200, &json!({ "streams": entries }).to_string());
+    let listed = ready.call("sources", dune()).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 350);
+
+    // Stream list one byte over 16 MiB is refused, both with Content-Length and chunked.
+    let big_list = padded_json(
+        r#"{"streams":[{"url":"/stremio/secret-link/play/v","title":""#,
+        r#""}]}"#,
+        BODY_LIMIT + 1,
+    );
+    server.answer(list_path, 200, &big_list);
+    let err = ready.call("sources", dune()).unwrap_err();
+    assert!(err.as_str().unwrap().contains("did not answer"), "{err}");
+
+    server.chunked(list_path, 200, &big_list);
+    let err = ready.call("sources", dune()).unwrap_err();
+    assert!(err.as_str().unwrap().contains("did not answer"), "{err}");
+    drop(big_list);
+
+    // TMDB answer one byte over 16 MiB is refused, both with Content-Length and chunked.
+    let big_tmdb = padded_json(r#"{"results":[],"pad":""#, r#""}"#, BODY_LIMIT + 1);
+    let search_path = "/3/search/multi?query=huge&include_adult=false&api_key=secretkey";
+    server.answer(search_path, 200, &big_tmdb);
+    let err = ready
+        .call("search", json!({ "words": "huge" }))
+        .unwrap_err();
+    assert!(err.as_str().unwrap().contains("did not answer"), "{err}");
+
+    server.chunked(search_path, 200, &big_tmdb);
+    let err = ready
+        .call("search", json!({ "words": "huge" }))
+        .unwrap_err();
+    assert!(err.as_str().unwrap().contains("did not answer"), "{err}");
+}
+
+#[test]
+fn install_links_with_login_are_refused_on_save_and_lead_to_setup_when_saved_before() {
+    let server = working();
+    let window = Window::open(&server);
+
+    let with_login = [
+        format!("http://user:pass@{}{LINK_PATH}", server.host()),
+        format!("http://user@{}{LINK_PATH}", server.host()),
+        format!("http://:pass@{}{LINK_PATH}", server.host()),
+        "http://192.0.2.1@other.example/stremio/secret-link/manifest.json".to_owned(),
+    ];
+    for link in with_login {
+        let err = window
+            .call(
+                "save_setup",
+                json!({ "input": { "installLink": link, "tmdbKey": KEY } }),
+            )
+            .unwrap_err();
+        assert!(
+            err["installLink"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("not a full link"),
+            "{link}: {err}"
+        );
+        assert_eq!(err["tmdbKey"], Value::Null);
+        assert!(!err.to_string().contains("secret"), "{err}");
+        assert!(!err.to_string().contains("pass"), "{err}");
+    }
+    assert_eq!(server.times_asked(LINK_PATH), 0);
+    assert!(!window.folder().join("settings.json").exists());
+
+    // A settings file saved earlier with a login leads to the setup page with a message, not a crash.
+    fs::create_dir_all(window.folder()).unwrap();
+    let saved_with_login = json!({
+        "install_link": format!("http://user:pass@{}{LINK_PATH}", server.host()),
+        "tmdb_key": KEY,
+    });
+    fs::write(
+        window.folder().join("settings.json"),
+        saved_with_login.to_string(),
+    )
+    .unwrap();
+
+    let reopened = window.reopen(&server);
+    let state = reopened.call("setup_state", json!({})).unwrap();
+    assert_eq!(state["ready"], false);
+    assert_eq!(state["kaijuHost"], Value::Null);
+    assert!(state["problem"].as_str().unwrap().contains("can't be read"));
+    assert!(!state.to_string().contains("secret"), "{state}");
+    assert!(!state.to_string().contains("pass"), "{state}");
+
+    // Saving fresh valid settings recovers cleanly.
+    let recovered = reopened
+        .call(
+            "save_setup",
+            json!({ "input": { "installLink": server.url(LINK_PATH), "tmdbKey": KEY } }),
+        )
+        .unwrap();
+    assert_eq!(recovered["ready"], true);
+    assert_eq!(recovered["kaijuHost"], server.host());
+    assert_eq!(recovered["problem"], Value::Null);
+}
+
+#[test]
+fn mpv_works_when_standard_descriptors_are_closed() {
+    let log_path = std::env::var_os("OROCHI_TEST_CLOSED_STDIO_LOG");
+    let Some(log_path) = log_path else {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("child.log");
+        let exe = std::env::current_exe().unwrap();
+        let status = Command::new(&exe)
+            .args([
+                "--exact",
+                "safety::mpv_works_when_standard_descriptors_are_closed",
+                "--test-threads=1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env("OROCHI_TEST_CLOSED_STDIO_LOG", &log)
+            .status()
+            .unwrap();
+        let detail = fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            status.success(),
+            "child with closed stdio failed ({status}): {detail}"
+        );
+        return;
+    };
+
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = fs::write(&log_path, info.to_string());
+    }));
+
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0, 300.0], "then": "close" }));
+
+    // Close descriptors 0..=2 inside this isolated test child right before `play` opens `mpv`.
+    for fd in 0..=2 {
+        // Safety: this isolated child opened `/dev/null` on 0..=2 and has no other user of them.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    let played = window.call("play", dune());
+    let _restore: Vec<_> = (0..3)
+        .map(|_| fs::File::open("/dev/null").unwrap())
+        .collect();
+    played.unwrap();
+
+    let told = window.told();
+    let started = told[0]["started"].as_array().unwrap();
+    let fd: i32 = started
+        .iter()
+        .filter_map(Value::as_str)
+        .find_map(|arg| arg.strip_prefix("--input-ipc-client=fd://"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(fd >= 3, "child IPC descriptor was {fd}, expected >= 3");
+    assert!(told.contains(&json!([
+        "loadfile",
+        server.url("/stremio/secret-link/play/v?path=ok")
+    ])));
+    assert_eq!(
+        window.call("place", dune()).unwrap(),
+        json!({ "at": 300.0, "of": 9000.0 })
+    );
+}
+
+#[test]
+fn journal_symlinks_are_refused_and_symlinked_parent_folder_still_works() {
+    let server = working();
+    server.answer(
+        "/3/search/multi?query=dune&include_adult=false&api_key=secretkey",
+        200,
+        r#"{"results":[{"id":1,"media_type":"movie","title":"Dune","release_date":"2021-09-15","poster_path":"/dune.jpg"}]}"#,
+    );
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    // Symlink -journal files are refused without creating databases or touching the targets.
+    let tmp = tempfile::tempdir().unwrap();
+    let outside_saved = tmp.path().join("outside-saved-journal");
+    let outside_places = tmp.path().join("outside-places-journal");
+    fs::write(&outside_saved, b"keep-saved").unwrap();
+    fs::write(&outside_places, b"keep-places").unwrap();
+    fs::set_permissions(&outside_saved, Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&outside_places, Permissions::from_mode(0o644)).unwrap();
+
+    let dir = tmp.path().join("with-journal-symlinks");
+    fs::create_dir(&dir).unwrap();
+    symlink(&outside_saved, dir.join("saved.sqlite-journal")).unwrap();
+    symlink(&outside_places, dir.join("places.sqlite-journal")).unwrap();
+
+    let blocked = Window::open_folder(dir.clone(), &server);
+    blocked
+        .call(
+            "save_setup",
+            json!({ "input": { "installLink": server.url(LINK_PATH), "tmdbKey": KEY } }),
+        )
+        .unwrap();
+    blocked.mpv(json!({ "length": 9000.0, "at": [400.0], "then": "close" }));
+    blocked.call("search", json!({ "words": "dune" })).unwrap();
+    blocked.call("play", dune()).unwrap();
+    assert!(!dir.join("saved.sqlite").exists());
+    assert!(!dir.join("places.sqlite").exists());
+    assert_eq!(fs::read(&outside_saved).unwrap(), b"keep-saved");
+    assert_eq!(fs::read(&outside_places).unwrap(), b"keep-places");
+    assert_eq!(mode(&outside_saved), 0o644);
+    assert_eq!(mode(&outside_places), 0o644);
+
+    // A settings folder reached through a symlinked home or config directory still persists on disk.
+    let real_home = tmp.path().join("real-home");
+    fs::create_dir(&real_home).unwrap();
+    let link_home = tmp.path().join("link-home");
+    symlink(&real_home, &link_home).unwrap();
+    let folder = link_home.join("settings");
+
+    let linked = Window::open_folder(folder.clone(), &server);
+    linked
+        .call(
+            "save_setup",
+            json!({ "input": { "installLink": server.url(LINK_PATH), "tmdbKey": KEY } }),
+        )
+        .unwrap();
+    linked.mpv(json!({ "length": 9000.0, "at": [400.0], "then": "close" }));
+    linked.call("search", json!({ "words": "dune" })).unwrap();
+    linked.call("play", dune()).unwrap();
+
+    let real_settings = real_home.join("settings");
+    assert_eq!(mode(&real_settings), 0o700);
+    assert_eq!(mode(&real_settings.join("saved.sqlite")), 0o600);
+    assert_eq!(mode(&real_settings.join("places.sqlite")), 0o600);
+
+    let reopened = Window::open_folder(folder, &server);
+    assert!(
+        reopened
+            .call("saved_search", json!({ "words": "dune" }))
+            .unwrap()
+            .is_array()
+    );
+    assert_eq!(
+        reopened.call("place", dune()).unwrap(),
+        json!({ "at": 400.0, "of": 9000.0 })
+    );
 }

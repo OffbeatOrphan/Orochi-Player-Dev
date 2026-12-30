@@ -21,6 +21,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
+
 pub use places::Place;
 pub use play::{Choice, EpisodeNumber, PlayProblem, Source};
 pub use problem::Problem;
@@ -38,6 +40,27 @@ use settings::{Settings, SettingsFile};
 
 /// How long a check of a saved link or key may take before it counts as no answer.
 const CHECK_TIME: Duration = Duration::from_secs(15);
+
+/// Reads a JSON answer up to `limit` bytes so an oversized reply cannot fill memory.
+pub(crate) async fn read_json<T: DeserializeOwned>(
+    mut answer: reqwest::Response,
+    limit: usize,
+) -> Option<T> {
+    if answer
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = answer.chunk().await.ok()? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).ok()
+}
 
 pub struct TitanTree {
     http: reqwest::Client,

@@ -3,10 +3,12 @@
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::{CHECK_TIME, Problem, TitanTree};
+use crate::{CHECK_TIME, Problem, TitanTree, read_json};
 
 /// Where TMDB answers.
 pub(crate) const TMDB: &str = "https://api.themoviedb.org/3";
+/// Size cap on a TMDB JSON answer so a runaway reply cannot fill memory.
+const ANSWER_LIMIT: usize = 16 * 1024 * 1024;
 
 /// Where a picture is, at one of the widths TMDB keeps (`w342`, `w1280`). The one place that knows.
 pub(crate) fn picture(width: &str, path: Option<String>) -> Option<String> {
@@ -60,10 +62,9 @@ impl TitanTree {
         let settings = self.settings.lock().unwrap().clone()?;
         let key = settings.ok_or(Problem::KeyMissing)?.tmdb_key;
         let request = self.http.get(format!("{}{path}", self.tmdb)).query(query);
-        answer(signed(request, &key)?)
-            .await?
-            .json()
+        let answer = answer(signed(request, &key)?).await?;
+        read_json(answer, ANSWER_LIMIT)
             .await
-            .map_err(|_| Problem::TmdbSilent)
+            .ok_or(Problem::TmdbSilent)
     }
 }

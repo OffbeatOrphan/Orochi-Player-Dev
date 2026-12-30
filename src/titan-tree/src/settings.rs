@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::Problem;
+use crate::kaiju::InstallLink;
 use crate::private::{ensure_private_folder, harden_existing_file, harden_existing_folder};
 
 /// No `Debug` on purpose: both are secret and must not reach a log.
@@ -33,9 +34,13 @@ impl SettingsFile {
             return Ok(None);
         }
         match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|_| Problem::SettingsUnreadable),
+            Ok(bytes) => {
+                let settings: Settings =
+                    serde_json::from_slice(&bytes).map_err(|_| Problem::SettingsUnreadable)?;
+                InstallLink::read(&settings.install_link)
+                    .map_err(|_| Problem::SettingsUnreadable)?;
+                Ok(Some(settings))
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(_) => Err(Problem::SettingsUnreadable),
         }
