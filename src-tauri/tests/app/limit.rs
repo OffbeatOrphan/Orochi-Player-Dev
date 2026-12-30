@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 use std::{env, fs, io, process, thread};
 
-/// The slowest test takes 6 seconds on a fast computer. GitHub's are slower.
+/// The slowest test takes 8 seconds on a fast computer. GitHub's are slower.
 const LIMIT: Duration = Duration::from_secs(45);
 
 /// Set only by the test of this limit, which gets stuck on purpose. Long enough for `mpv` to have opened.

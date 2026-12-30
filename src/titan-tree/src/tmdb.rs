@@ -27,7 +27,7 @@ fn signed(request: RequestBuilder, key: &str) -> Result<RequestBuilder, Problem>
     if key.starts_with("eyJ") {
         // Header values reject control and non-ASCII bytes before a request is sent.
         if !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(Problem::KeyRefused);
+            return Err(Problem::KeyRefused(None));
         }
         Ok(request.bearer_auth(key))
     } else {
@@ -45,11 +45,12 @@ async fn answer(request: RequestBuilder) -> Result<Response, Problem> {
         .timeout(CHECK_TIME)
         .send()
         .await
-        .map_err(|_| Problem::TmdbSilent)?;
+        .map_err(|_| Problem::TmdbSilent(None))?;
+    let code = Some(answer.status().as_u16());
     match answer.status() {
         status if status.is_success() => Ok(answer),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Problem::KeyRefused),
-        _ => Err(Problem::TmdbSilent),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Problem::KeyRefused(code)),
+        _ => Err(Problem::TmdbSilent(code)),
     }
 }
 
@@ -63,8 +64,9 @@ impl TitanTree {
         let key = settings.ok_or(Problem::KeyMissing)?.tmdb_key;
         let request = self.http.get(format!("{}{path}", self.tmdb)).query(query);
         let answer = answer(signed(request, &key)?).await?;
+        let code = Some(answer.status().as_u16());
         read_json(answer, ANSWER_LIMIT)
             .await
-            .ok_or(Problem::TmdbSilent)
+            .ok_or(Problem::TmdbSilent(code))
     }
 }

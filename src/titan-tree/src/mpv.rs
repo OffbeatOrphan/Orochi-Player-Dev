@@ -18,6 +18,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::sleep;
 
 use crate::Problem;
+use crate::field_notes::FieldNotes;
 
 /// How long `mpv` may take to close when asked before it is stopped forcefully.
 const CLOSE_TIME: Duration = Duration::from_secs(2);
@@ -191,6 +192,7 @@ pub(crate) struct Mpv {
     stopped: bool,
     way: Way,
     warned: bool,
+    notes: Arc<FieldNotes>,
 }
 
 impl Drop for Mpv {
@@ -231,12 +233,14 @@ pub(crate) enum Event {
     Closed,
 }
 
+/// What `mpv` tells.
 #[derive(Deserialize)]
-struct Line {
-    event: Option<String>,
-    name: Option<String>,
-    data: Option<Value>,
-    reason: Option<String>,
+pub(crate) struct Line {
+    pub event: Option<String>,
+    pub name: Option<String>,
+    pub data: Option<Value>,
+    pub reason: Option<String>,
+    pub file_error: Option<String>,
 }
 
 impl Mpv {
@@ -245,6 +249,7 @@ impl Mpv {
         program: &Path,
         running: &Arc<Running>,
         title: &str,
+        notes: &Arc<FieldNotes>,
     ) -> Result<Self, Problem> {
         if running.is_closing() {
             return Err(Problem::MpvFailed);
@@ -305,6 +310,7 @@ impl Mpv {
             stopped: false,
             way: Way::Playing,
             warned: false,
+            notes: notes.clone(),
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -316,10 +322,16 @@ impl Mpv {
         ] {
             mpv.tell(json!(["keybind", key, action])).await;
         }
-        for (number, property) in ["time-pos", "duration", "pause", "idle-active"]
-            .iter()
-            .enumerate()
-        {
+        let observed = [
+            "time-pos",
+            "duration",
+            "pause",
+            "idle-active",
+            // For the Field Notes alone.
+            "paused-for-cache",
+            "mpv-version",
+        ];
+        for (number, property) in observed.iter().enumerate() {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
         }
@@ -335,6 +347,7 @@ impl Mpv {
     pub async fn warn(&mut self, problem: Problem) {
         if !self.warned {
             self.warned = true;
+            self.notes.learn("problem", problem.name());
             self.tell(json!(["show-text", problem.to_string(), 10_000]))
                 .await;
         }
@@ -366,6 +379,7 @@ impl Mpv {
             let Ok(line) = serde_json::from_str::<Line>(&line) else {
                 continue;
             };
+            self.notes.heard(&line);
             let number = line.data.as_ref().and_then(Value::as_f64);
             match (line.event.as_deref(), line.name.as_deref(), number) {
                 (Some("property-change"), Some("time-pos"), Some(at)) => {
@@ -374,11 +388,11 @@ impl Mpv {
                         Way::There(first) => self.way = Way::There(first.min(at)),
                         _ => {}
                     }
-                    return if self.way == Way::Playing {
-                        Event::At(at)
-                    } else {
-                        Event::Jump(at)
-                    };
+                    if self.way != Way::Playing {
+                        return Event::Jump(at);
+                    }
+                    self.notes.reached("playing_seconds");
+                    return Event::At(at);
                 }
                 (Some("seek"), ..) => self.way = Way::Jumping,
                 // It comes for a broken copy too.

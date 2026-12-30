@@ -119,15 +119,21 @@ impl TitanTree {
     /// asked, so the video is ready, or nearly, when the viewer has read the page.
     pub async fn prepare(&self, choice: &Choice) -> Result<(), Problem> {
         if self.listed(choice).is_none() {
-            self.streams(choice).await?;
+            let streams = self.streams(choice).await;
+            streams.inspect_err(|problem| self.note_no_list(choice, *problem))?;
         }
         Ok(())
     }
 
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
-        let streams = self.streams(choice).await?;
-        entry_to_play(&streams, None)?;
+        let streams = self.streams(choice).await;
+        let streams = streams
+            .and_then(|streams| {
+                entry_to_play(&streams, None)?;
+                Ok(streams)
+            })
+            .inspect_err(|problem| self.note_no_list(choice, *problem))?;
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -146,7 +152,15 @@ impl TitanTree {
     ) -> Result<Choice, PlayProblem> {
         let failed = |problem| PlayProblem::new(choice.clone(), problem);
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
-            return Err(failed(Problem::AlreadyPlaying));
+            let problem = Problem::AlreadyPlaying;
+            self.notes.problem("play", &choice.window_title(), problem);
+            return Err(failed(problem));
+        };
+        self.notes.begin(choice);
+        // Nothing opened, so there is no video.
+        let failed = |problem| {
+            self.note_end(Now::Failed, Some(problem));
+            failed(problem)
         };
         // What is known already is said before the window covers the screen.
         let known = self.known_entry(choice, source);
@@ -154,7 +168,13 @@ impl TitanTree {
             self.forget_list(choice);
             failed(problem)
         })?;
-        let opened = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await;
+        let opened = Mpv::open(
+            &self.mpv,
+            &self.running_mpv,
+            &choice.window_title(),
+            &self.notes,
+        )
+        .await;
         let mut mpv = opened.map_err(failed)?;
         let mut now = choice.clone();
         let mut end = self.play_one(&mut mpv, &now, source).await;
@@ -164,6 +184,7 @@ impl TitanTree {
                 () = mpv.closed() => None,
             };
             let Some(next) = next else { break };
+            self.notes.begin(&next);
             mpv.rename(&next.window_title()).await;
             end = self.play_one(&mut mpv, &next, None).await;
             // An episode nobody has yet is no problem: the series ends with the one before.
@@ -190,9 +211,16 @@ impl TitanTree {
         mpv.say("Finding something to play…").await;
         let address = tokio::select! {
             address = self.address_to_play(choice, source) => address,
-            () = mpv.closed() => return Ok(End::Closed),
+            () = mpv.closed() => {
+                self.note_end(Now::Open, None);
+                return Ok(End::Closed);
+            }
         };
-        let address = address.inspect_err(|_| self.forget_list(choice))?;
+        let address = address.inspect_err(|problem| {
+            self.note_end(Now::Failed, Some(*problem));
+            self.forget_list(choice);
+        })?;
+        self.notes.reached("address_seconds");
         let before = self.place(choice);
         *self.playing.lock().unwrap() = Some(Playing {
             choice: choice.clone(),
@@ -237,6 +265,7 @@ impl TitanTree {
                 Event::Failed => return self.ended(Now::Failed),
                 Event::Closed => {
                     self.keep(Now::Open);
+                    self.note_end(Now::Open, None);
                     return Ok(End::Closed);
                 }
             }
@@ -245,10 +274,24 @@ impl TitanTree {
 
     fn ended(&self, how: Now) -> Result<End, Problem> {
         self.keep(how);
-        match self.verdict(how) {
+        let end = match self.verdict(how) {
             Verdict::Watched => Ok(End::Watched),
             _ => Err(Problem::VideoFailed),
-        }
+        };
+        self.note_end(how, end.as_ref().err().copied());
+        end
+    }
+
+    /// Before there is a video its course is empty.
+    fn note_end(&self, now: Now, problem: Option<Problem>) {
+        let playing = self.playing.lock().unwrap();
+        let course = playing.as_ref().map(|playing| playing.course);
+        drop(playing);
+        self.notes.end(course.unwrap_or_default(), now, problem);
+    }
+
+    fn note_no_list(&self, choice: &Choice, problem: Problem) {
+        self.notes.problem("list", &choice.window_title(), problem);
     }
 
     /// The viewer learns it while the video plays on, and not only when Resume is missing.
@@ -358,6 +401,7 @@ impl TitanTree {
     /// The app is closing: the place is saved and `mpv` closes with it.
     pub fn close(&self) {
         self.keep(Now::Open);
+        self.note_end(Now::Open, None);
         self.running_mpv.close_all();
     }
 
@@ -369,7 +413,7 @@ impl TitanTree {
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
             let link = self.install_link()?;
-            let streams = link.streams(&self.http, &wanted).await?;
+            let streams = link.streams(&self.http, &self.notes, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
             if !self.once.is_shared(&name, &shared) {
                 // The settings were saved meanwhile. This list is for whoever still waits for it, and no other: a newer
@@ -419,12 +463,19 @@ impl TitanTree {
         choice: &Choice,
         source: Option<usize>,
     ) -> Result<String, Problem> {
-        let entry = match self.known_entry(choice, source)? {
+        let known = self.known_entry(choice, source)?;
+        let kept = known.is_some();
+        let entry = match known {
             Some(entry) => entry,
             None => entry_to_play(&self.streams(choice).await?, source)?.clone(),
         };
+        self.notes.reached("list_seconds");
+        self.notes.learn("list_kept", kept);
+        // The first is 1.
+        self.notes.learn("entry", source.unwrap_or(0) + 1);
+        self.notes.learn("entry_name", entry.name.as_str());
         self.install_link()?
-            .wait_for_video(&self.http, &entry.url)
+            .wait_for_video(&self.http, &self.notes, &entry.url)
             .await
     }
 

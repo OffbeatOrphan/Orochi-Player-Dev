@@ -1,16 +1,18 @@
 use std::fmt;
 
 /// What went wrong, said as the viewer reads it. It never holds an address or a key: both can be secret.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The number is the HTTP status of the answer, when there was one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Problem {
     LinkMissing,
     LinkUnreadable,
-    LinkNotKaiju,
-    LinkRefused,
-    KaijuSilent,
+    LinkNotKaiju(Option<u16>),
+    LinkRefused(Option<u16>),
+    KaijuSilent(Option<u16>),
     KeyMissing,
-    KeyRefused,
-    TmdbSilent,
+    KeyRefused(Option<u16>),
+    TmdbSilent(Option<u16>),
     SettingsUnreadable,
     SettingsNotSaved,
     AlreadyPlaying,
@@ -24,6 +26,25 @@ pub enum Problem {
     PlaceNotSaved,
 }
 
+impl Problem {
+    /// As the code calls it, for the Field Notes.
+    pub(crate) fn name(self) -> String {
+        let name = format!("{self:?}");
+        name.split('(').next().unwrap_or_default().to_owned()
+    }
+
+    pub(crate) fn status(self) -> Option<u16> {
+        match self {
+            Self::LinkNotKaiju(status)
+            | Self::LinkRefused(status)
+            | Self::KaijuSilent(status)
+            | Self::KeyRefused(status)
+            | Self::TmdbSilent(status) => status,
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -31,18 +52,18 @@ impl fmt::Display for Problem {
             Self::LinkUnreadable => {
                 "This is not a full link. Copy the one that starts with http from the Install page."
             }
-            Self::LinkNotKaiju => {
+            Self::LinkNotKaiju(_) => {
                 "Something answered, but it is not Codename: Kaiju. Check the link."
             }
-            Self::LinkRefused => {
+            Self::LinkRefused(_) => {
                 "Codename: Kaiju does not know this link. Copy a new one from the Install page."
             }
-            Self::KaijuSilent => {
+            Self::KaijuSilent(_) => {
                 "Codename: Kaiju did not answer. Check that it is running, then try again."
             }
             Self::KeyMissing => "Paste your TMDB key here.",
-            Self::KeyRefused => "TMDB does not accept this key. Check it and try again.",
-            Self::TmdbSilent => {
+            Self::KeyRefused(_) => "TMDB does not accept this key. Check it and try again.",
+            Self::TmdbSilent(_) => {
                 "TMDB did not answer. Check your internet connection, then try again."
             }
             Self::SettingsUnreadable => "Your saved settings can't be read. Fill them in again.",

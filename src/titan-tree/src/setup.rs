@@ -57,22 +57,35 @@ impl TitanTree {
         let link_text = typed_or(input.install_link, old_link);
         let key = typed_or(input.tmdb_key, old_key);
 
+        // Before they are tried: from now on either can turn up anywhere.
+        let mut settings = Settings {
+            install_link: link_text,
+            tmdb_key: key,
+        };
+        self.notes.hide(settings.secrets());
+
         let (link, key_check) = tokio::join!(
             async {
-                let link = InstallLink::read(&link_text)?;
-                link.check(&self.http).await?;
+                let link = InstallLink::read(&settings.install_link)?;
+                link.check(&self.http, &self.notes).await?;
                 Ok::<_, Problem>(link)
             },
             async {
-                if key.is_empty() {
+                if settings.tmdb_key.is_empty() {
                     return Err(Problem::KeyMissing);
                 }
-                tmdb::check(&self.http, &self.tmdb, &key).await
+                tmdb::check(&self.http, &self.tmdb, &settings.tmdb_key).await
             }
         );
         let link = match (link, key_check) {
             (Ok(link), Ok(())) => link,
             (link, key) => {
+                let link = link.inspect_err(|problem| {
+                    self.notes.problem("setup", "install link", *problem);
+                });
+                let key = key.inspect_err(|problem| {
+                    self.notes.problem("setup", "TMDB key", *problem);
+                });
                 return Err(SetupProblems {
                     install_link: link.err().map(|p| p.to_string()),
                     tmdb_key: key.err().map(|p| p.to_string()),
@@ -81,13 +94,13 @@ impl TitanTree {
             }
         };
 
-        let settings = Settings {
-            install_link: link.as_str().to_owned(),
-            tmdb_key: key,
-        };
-        self.file.write(&settings).map_err(|p| SetupProblems {
-            other: Some(p.to_string()),
-            ..Default::default()
+        settings.install_link = link.as_str().to_owned();
+        self.file.write(&settings).map_err(|p| {
+            self.notes.problem("setup", "saving", p);
+            SetupProblems {
+                other: Some(p.to_string()),
+                ..Default::default()
+            }
         })?;
         *self.settings.lock().unwrap() = Ok(Some(settings));
         // What was asked with the settings before is of no use now.

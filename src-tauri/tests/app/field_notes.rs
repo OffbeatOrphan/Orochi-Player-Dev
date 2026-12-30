@@ -1,0 +1,478 @@
+//! What the app's own log says of a showing and of a problem, read back from its file.
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::play::{dune, first_episode, seasons, server, severance, wait_until};
+use crate::stand_in::{KEY, LINK_PATH, Window, working};
+
+const LIST: &str = "/stremio/secret-link/stream/movie/tt1160419.json";
+const ENTRY: &str = "/stremio/secret-link/play/stream/play-entry?t=a";
+const LATER: &str = "/stremio/secret-link/play/stream/play-entry?t=b";
+
+/// Every line of a file, and each of them is whole.
+fn lines(folder: &Path, file: &str) -> Vec<Value> {
+    let text = fs::read_to_string(folder.join(file)).unwrap_or_default();
+    assert!(text.is_empty() || text.ends_with('\n'));
+    text.lines()
+        .map(|line| {
+            assert!(line.starts_with(r#"{"note":""#), "{line}");
+            serde_json::from_str(line).unwrap()
+        })
+        .collect()
+}
+
+fn notes(window: &Window) -> Vec<Value> {
+    lines(&window.folder(), "field-notes.jsonl")
+}
+
+/// The events that `mpv` told, or the answers of Codename: Kaiju, in order.
+fn told<'a>(events: &'a Value, by: &str) -> Vec<&'a Value> {
+    let events = events["events"].as_array().unwrap().iter();
+    events
+        .map(|event| &event[1])
+        .filter(|event| event.get(by).is_some())
+        .collect()
+}
+
+#[test]
+fn a_film_that_was_closed_is_one_line_with_all_there_is_to_know() {
+    let server = server();
+    let list = json!({ "streams": [{ "name": "Pulse Hunt", "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    let window = Window::open_ready(&server);
+    window
+        .mpv(json!({ "length": 9000.0, "at": [10.0, { "jump": 600.0 }, 700.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    window.mpv(json!({ "length": 9000.0, "at": [800.0, 8700.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    let first = &notes[0];
+    for (field, value) in [
+        ("note", json!("showing")),
+        ("app", json!("0.0.1")),
+        ("mpv", json!("mpv v0.42.0")),
+        ("kind", json!("movie")),
+        ("tmdb", json!(1)),
+        ("name", json!("Dune")),
+        ("season", Value::Null),
+        ("entry", json!(1)),
+        ("entry_name", json!("Pulse Hunt")),
+        ("list_kept", json!(false)),
+        ("started_at", Value::Null),
+        ("stopped_at", json!(700.0)),
+        ("length", json!(9000.0)),
+        ("jumps", json!(1)),
+        ("freezes", json!([])),
+        ("ended", json!("closed")),
+        ("problem", Value::Null),
+    ] {
+        assert_eq!(first[field], value, "{field}");
+    }
+    let when = first["when"].as_str().unwrap();
+    let form: String = when
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    assert_eq!(form, "0000-00-00T00:00:00.000Z");
+    // Closed in the credits, which is what the verdict says of it.
+    assert_eq!(notes[1]["ended"], "watched");
+    assert_eq!(notes[1]["started_at"], 700.0);
+    // Going to where it starts is no jump of the viewer's.
+    assert_eq!(notes[1]["jumps"], 0);
+    assert_eq!(notes[1]["list_kept"], true);
+
+    let file = window.folder().join("field-notes.jsonl");
+    let mode = fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_flatline_has_what_happened_before_it() {
+    let window = Window::open_ready(&server());
+    let film = json!({ "length": 9000.0, "at": [10.0, 11.0, 12.0, "pause", 13.0, { "jump": 4000.0 }, 4001.0],
+        "then": "error", "file_error": "loading failed" });
+    window.mpv(film);
+    window.call("play", dune()).unwrap_err();
+
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0]["ended"], "flatline");
+    assert_eq!(notes[0]["problem"], "VideoFailed");
+    assert_eq!(notes[0]["stopped_at"], 4001.0);
+    assert_eq!(notes[1]["note"], "events");
+    assert_eq!(notes[1]["when"], notes[0]["when"]);
+    let mpv = told(&notes[1], "mpv");
+    let start = mpv.iter().position(|event| event["mpv"] == "start-file");
+    let video = &mpv[start.unwrap()..];
+    let expected = [
+        json!({ "mpv": "start-file" }),
+        json!({ "mpv": "time-pos", "data": 0.0 }),
+        json!({ "mpv": "duration", "data": 9000.0 }),
+        json!({ "mpv": "paused-for-cache", "data": false }),
+        json!({ "mpv": "playback-restart" }),
+        // One for the three seconds in a row.
+        json!({ "mpv": "time-pos", "data": 9.8 }),
+        json!({ "mpv": "pause", "data": true }),
+        json!({ "mpv": "pause", "data": false }),
+        json!({ "mpv": "time-pos", "data": 13.0 }),
+        json!({ "mpv": "seek" }),
+        json!({ "mpv": "time-pos", "data": 4000.0 }),
+        json!({ "mpv": "playback-restart" }),
+        json!({ "mpv": "time-pos", "data": 4000.8 }),
+        json!({ "mpv": "end-file", "reason": "error", "error": "loading failed" }),
+    ];
+    assert_eq!(video[..expected.len()], expected.iter().collect::<Vec<_>>());
+
+    let kaiju = told(&notes[1], "kaiju");
+    let answers: Vec<_> = kaiju
+        .iter()
+        .map(|answer| json!([answer["kaiju"], answer["status"]]))
+        .collect();
+    let expected = [
+        json!(["the install link", 200]),
+        json!(["the list of movie/tt1160419", 200]),
+        json!(["a video", 302]),
+        json!(["a video", 302]),
+    ];
+    assert_eq!(answers, expected);
+    assert!(kaiju[1]["seconds"].is_number());
+    let events = notes[1]["events"].as_array().unwrap();
+    let times: Vec<_> = events.iter().map(|event| event[0].as_str()).collect();
+    assert!(times.is_sorted(), "{times:?}");
+}
+
+#[test]
+fn a_showing_without_a_video_is_a_fail_and_names_its_problem() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.call("play", dune()).unwrap_err();
+    window.mpv(json!({ "length": 9000.0, "at": [], "then": "error" }));
+    server.answer(LIST, 503, "");
+    window.call("play", dune()).unwrap_err();
+    let notes = notes(&window);
+    let kinds: Vec<_> = notes.iter().map(|note| &note["note"]).collect();
+    assert_eq!(kinds, ["showing", "events", "showing", "events"]);
+    assert_eq!(notes[0]["ended"], "fail");
+    assert_eq!(notes[0]["problem"], "MpvMissing");
+    assert_eq!(notes[2]["ended"], "fail");
+    assert_eq!(notes[2]["problem"], "KaijuSilent");
+    assert_eq!(notes[2]["address_seconds"], Value::Null);
+    assert_eq!(told(&notes[3], "kaiju")[0]["status"], 503);
+}
+
+#[test]
+fn a_freeze_is_noted_with_its_spot_and_a_long_one_with_the_events_before_it() {
+    let window = Window::open_ready(&server());
+    let film = json!([10.0, { "freeze": 0.1 }, 20.0, { "freeze": 1.2 }, 30.0, { "jump": 4000.0, "silence": 1.2 }, 4001.0]);
+    window.mpv(json!({ "length": 9000.0, "at": film, "then": "close" }));
+    window.call("play", dune()).unwrap();
+    let short = notes(&window);
+    assert_eq!(short.len(), 1, "{short:?}");
+    let freezes = short[0]["freezes"].as_array().unwrap();
+    let spots: Vec<_> = freezes.iter().map(|freeze| &freeze["at"]).collect();
+    // A jump to where nothing comes from is one too.
+    assert_eq!(spots, [20.0, 4000.0]);
+    for freeze in freezes {
+        let seconds = freeze["seconds"].as_f64().unwrap();
+        assert!((1.1..2.5).contains(&seconds), "{seconds}");
+    }
+
+    window.mpv(
+        json!({ "length": 9000.0, "at": [4010.0, { "freeze": 5.1 }, 4020.0], "then": "close" }),
+    );
+    window.call("play", dune()).unwrap();
+    let long = notes(&window);
+    assert_eq!(long.len(), 3);
+    assert_eq!(long[1]["ended"], "closed");
+    let told = told(&long[2], "mpv");
+    let told: Vec<_> = told.iter().map(|event| &event["mpv"]).collect();
+    let tail = [
+        "time-pos",
+        "paused-for-cache",
+        "paused-for-cache",
+        "time-pos",
+        "end-file",
+    ];
+    // It empties what it told when the video is gone.
+    assert!(told.windows(5).any(|some| some == tail), "{told:?}");
+}
+
+#[test]
+fn a_wait_is_no_freeze_while_the_viewer_paused_or_before_it_plays() {
+    let window = Window::open_ready(&server());
+    let film = json!([{ "freeze": 1.2 }, 10.0, "pause", { "freeze": 1.2 }, 20.0]);
+    window.mpv(json!({ "length": 9000.0, "at": film, "then": "close" }));
+    window.call("play", dune()).unwrap();
+    assert_eq!(notes(&window)[0]["freezes"], json!([]));
+}
+
+#[test]
+fn a_slow_start_says_what_took_the_time() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [{ "freeze": 0.5 }, 10.0], "then": "close" }));
+    // The title page, the list and two steps to the video.
+    server.slow_down(Duration::from_millis(300));
+    window.call("play", dune()).unwrap();
+    let showing = &notes(&window)[0];
+    let seconds = |field: &str| showing[field].as_f64().unwrap();
+    assert!(seconds("list_seconds") >= 0.6, "{showing}");
+    assert!(
+        seconds("address_seconds") >= seconds("list_seconds") + 0.6,
+        "{showing}"
+    );
+    assert!(
+        seconds("playing_seconds") >= seconds("address_seconds") + 0.5,
+        "{showing}"
+    );
+}
+
+#[test]
+fn a_problem_while_searching_is_one_line_however_much_is_typed() {
+    let server = working();
+    let window = Window::open_ready(&server);
+    for words in ["du", "dun", "dune"] {
+        window
+            .call("search", json!({ "words": words }))
+            .unwrap_err();
+    }
+    window
+        .call("title_page", json!({ "kind": "movie", "id": 1 }))
+        .unwrap_err();
+    window.call("prepare", dune()).unwrap_err();
+    let link = json!({ "installLink": server.url("/another/manifest.json"), "tmdbKey": "" });
+    window
+        .call("save_setup", json!({ "input": link }))
+        .unwrap_err();
+    let mut notes = notes(&window);
+    for note in &mut notes {
+        assert!(note.as_object_mut().unwrap().remove("when").is_some());
+    }
+    let note = |asked: &str, of: &str, problem: &str| json!({ "note": "problem", "asked": asked, "for": of, "problem": problem, "status": 404 });
+    let expected = [
+        note("search", "du", "TmdbSilent"),
+        note("title page", "Movie 1", "TmdbSilent"),
+        note("list", "Dune", "TmdbSilent"),
+        note("setup", "install link", "LinkRefused"),
+    ];
+    // Preparing asks for the title page too, and that was said.
+    assert_eq!(notes, expected);
+}
+
+#[test]
+fn no_word_from_outside_brings_a_secret_or_an_address_into_the_file() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let host = server.host();
+    let told = format!(
+        "it's at {host} or 192.0.2.1:3000 secret-link {KEY} http:\\/\\/a.example www.b.example {}",
+        server.url(LINK_PATH)
+    );
+    let long = "word ".repeat(100);
+    let list = json!({ "streams": [{ "name": format!("4K {told}\n{long}"), "title": told, "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "error", "file_error": told }));
+    let mut choice = dune();
+    choice["choice"]["name"] = json!(format!("Dune {told}"));
+    window.call("play", choice.clone()).unwrap_err();
+    window.call("search", json!({ "words": told })).unwrap_err();
+    // Also once the link is no longer in use.
+    let other = self::server();
+    let input = json!({ "installLink": other.url(LINK_PATH), "tmdbKey": "" });
+    window
+        .call("save_setup", json!({ "input": input }))
+        .unwrap();
+    other.answer(LIST, 500, "");
+    window.call("sources", choice).unwrap_err();
+
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    assert!(
+        notes[0]["entry_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("4K it's at (hidden) or")
+    );
+    assert!(notes[0]["entry_name"].as_str().unwrap().chars().count() <= 200);
+    let text = fs::read_to_string(window.folder().join("field-notes.jsonl")).unwrap();
+    assert!(text.contains(r#""error":"it's at (hidden)"#), "{text}");
+    let text = text.to_lowercase();
+    for secret in ["secret", &host, "192.0.2", "example", "://", "stremio"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}
+
+#[test]
+fn two_copies_of_the_app_keep_to_the_size_limit_and_lose_no_line() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let folder = window.folder();
+    let filler = format!("{}\n", json!({ "note": "filler" }));
+    // Room for a few lines more, so it is full while both write.
+    let full = filler.repeat((1_000_000 - 3000) / filler.len());
+    fs::write(
+        folder.join("field-notes.old.jsonl"),
+        "{\"note\":\"gone\"}\n",
+    )
+    .unwrap();
+    fs::write(folder.join("field-notes.jsonl"), &full).unwrap();
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let another = window.reopen(&server);
+    thread::scope(|scope| {
+        for caller in [window.caller(), another.caller()] {
+            scope.spawn(move || {
+                for _ in 0..10 {
+                    caller.call("play", dune()).unwrap();
+                }
+            });
+        }
+    });
+    let old = lines(&folder, "field-notes.old.jsonl");
+    let new = lines(&folder, "field-notes.jsonl");
+    let showings = |notes: &[Value]| notes.iter().filter(|n| n["note"] == "showing").count();
+    assert_eq!(old[0]["note"], "filler");
+    assert!(showings(&old) > 0 && showings(&new) > 0);
+    assert_eq!(showings(&old) + showings(&new), 20);
+    let size = |file| fs::metadata(folder.join(file)).unwrap().len();
+    assert!(size("field-notes.old.jsonl") <= 1_001_000);
+    assert!(size("field-notes.jsonl") < 20_000);
+}
+
+#[test]
+fn while_another_copy_puts_the_full_file_away_nothing_waits_for_it() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let file = window.folder().join("field-notes.jsonl");
+    let old = window.folder().join("field-notes.old.jsonl");
+    fs::write(&file, "x".repeat(1_000_000)).unwrap();
+    // As the other copy does.
+    let busy = fs::File::open(window.folder()).unwrap();
+    busy.lock().unwrap();
+    window.call("play", dune()).unwrap();
+    assert!(!old.exists());
+    drop(busy);
+    window.call("play", dune()).unwrap();
+    assert!(fs::read_to_string(old).unwrap().contains("Dune"));
+    assert_eq!(notes(&window).len(), 1);
+}
+
+#[test]
+fn notes_that_cannot_be_written_stop_nothing_and_touch_nothing() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let file = window.folder().join("field-notes.jsonl");
+    let elsewhere = window.folder().with_file_name("elsewhere");
+    fs::write(&elsewhere, "keep").unwrap();
+    window.mpv(json!({ "length": 9000.0, "at": [500.0], "then": "close" }));
+
+    symlink(&elsewhere, &file).unwrap();
+    assert_eq!(window.call("play", dune()), Ok(dune()["choice"].clone()));
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "keep");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert_eq!(window.call("play", dune()), Ok(dune()["choice"].clone()));
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 500.0);
+
+    // No folder at all: the settings can't be there either, so Play has its own problem to tell.
+    let blocked = Window::open_folder(elsewhere.clone(), &server);
+    blocked.call("play", dune()).unwrap_err();
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "keep");
+}
+
+#[test]
+fn each_episode_has_a_line_of_its_own() {
+    let server = seasons();
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    window.mpv(json!({ "length": 3000.0, "at": [10.0, 2999.0], "then": "eof" }));
+    window.call("play", first_episode()).unwrap();
+    let notes = notes(&window);
+    let told: Vec<_> = notes
+        .iter()
+        .filter(|note| note["note"] == "showing")
+        .map(|note| {
+            json!([
+                note["season"],
+                note["episode"],
+                note["ended"],
+                note["problem"]
+            ])
+        })
+        .collect();
+    let expected = [
+        json!([1, 1, "watched", null]),
+        json!([1, 2, "watched", null]),
+        json!([2, 1, "watched", null]),
+        // TMDB names it, and Codename: Kaiju has none yet. The viewer is not told.
+        json!([2, 2, "fail", "NothingFound"]),
+    ];
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn closing_the_app_or_a_window_that_still_looks_leaves_a_line_too() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let film =
+        json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "stay", "ignore_quit": true });
+    window.mpv(film);
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
+        wait_until(|| window.told().iter().any(|told| told[0] == "loadfile"));
+        thread::sleep(Duration::from_millis(200));
+        // Nothing goes to the disk while it plays.
+        assert_eq!(notes(&window), Vec::<Value>::new());
+        let closer = window.caller();
+        let closing = scope.spawn(move || closer.close_app());
+        // `mpv` does not listen, so the app waits 2 seconds for it. The line is there long before.
+        thread::sleep(Duration::from_millis(500));
+        assert!(!closing.is_finished());
+        let notes = notes(&window);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0]["ended"], "closed");
+        assert_eq!(notes[0]["stopped_at"], 700.0);
+        closing.join().unwrap();
+        playing.join().unwrap().unwrap();
+    });
+    assert_eq!(notes(&window).len(), 1);
+
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "closed_while_waiting": true }));
+    let _never = server.hold(LATER);
+    window.call("play", dune()).unwrap();
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["ended"], "closed");
+    assert_eq!(notes[0]["playing_seconds"], Value::Null);
+}
+
+#[test]
+fn a_second_press_of_play_is_a_problem_and_no_showing() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "stay" }));
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
+        wait_until(|| !window.told().is_empty());
+        window.call("play", severance()).unwrap_err();
+        window.close_app();
+        playing.join().unwrap().unwrap();
+    });
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0]["problem"], "AlreadyPlaying");
+    assert_eq!(notes[0]["for"], "Severance · S2 E3");
+    assert_eq!(notes[1]["name"], "Dune");
+}
