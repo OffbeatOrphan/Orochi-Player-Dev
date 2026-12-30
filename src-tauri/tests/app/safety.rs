@@ -1,6 +1,6 @@
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -673,4 +673,50 @@ fn sources_failures_never_leak_the_install_link() {
             "{status}: {problem}"
         );
     }
+}
+
+#[test]
+fn empty_or_unsafe_folder_uses_in_memory_databases_and_writes_no_files() {
+    let server = working();
+    let cwd = std::env::current_dir().unwrap();
+
+    // Empty settings folder must use in-memory databases and never create files in cwd.
+    let empty = Window::open_folder(PathBuf::from(""), &server);
+    assert_eq!(
+        empty
+            .call("saved_search", json!({ "words": "dune" }))
+            .unwrap(),
+        Value::Null
+    );
+    assert_eq!(empty.call("place", dune()).unwrap(), Value::Null);
+    for name in [
+        "saved.sqlite",
+        "saved.sqlite-wal",
+        "saved.sqlite-shm",
+        "places.sqlite",
+        "places.sqlite-wal",
+        "places.sqlite-shm",
+    ] {
+        assert!(
+            !cwd.join(name).exists(),
+            "empty folder created {name} in {}",
+            cwd.display()
+        );
+    }
+
+    // A folder path that is a regular file (cannot be made a private directory) also falls back to memory.
+    let tmp = tempfile::tempdir().unwrap();
+    let not_a_dir = tmp.path().join("not-a-dir");
+    fs::write(&not_a_dir, b"keep").unwrap();
+    let blocked = Window::open_folder(not_a_dir.clone(), &server);
+    assert_eq!(
+        blocked
+            .call("saved_search", json!({ "words": "dune" }))
+            .unwrap(),
+        Value::Null
+    );
+    assert_eq!(blocked.call("place", dune()).unwrap(), Value::Null);
+    assert_eq!(fs::read(&not_a_dir).unwrap(), b"keep");
+    assert!(!tmp.path().join("saved.sqlite").exists());
+    assert!(!tmp.path().join("places.sqlite").exists());
 }
