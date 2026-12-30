@@ -40,7 +40,7 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
         for cmd in (
             'python3 -I tools/brain/release.py open 0.1.0 --practice',
             'git status -s',
-            'git -C ~/code/Orochi-Player-Dev push origin feat/mvp',
+            f'git -C {REPO} push origin feat/mvp',
         ):
             out = agy_guard.decide({
                 'toolCall': {'name': 'run_command', 'args': {'CommandLine': cmd}},
