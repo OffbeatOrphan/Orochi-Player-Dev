@@ -32,6 +32,8 @@ if os.fork() == 0:
             if not part:
                 os._exit(0)
 
+# Only the child holds the app's end: when it is gone, the app hears it.
+app.close()
 os.set_inheritable(player.fileno(), True)
 home = os.path.join(here, 'mpv-home')
 os.execvpe(

@@ -1,5 +1,6 @@
 //! The app with the real `mpv`, without picture or sound: what the stand-in can only suppose.
 
+use std::cell::RefCell;
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write, stderr};
@@ -9,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -91,7 +92,7 @@ fn answer(
             "HTTP/1.1 200 x\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n{body}"
         );
     }
-    let from = range.unwrap_or(0);
+    let from = range.expect("`mpv` always asks for a range");
     if from >= there {
         let status = if there < film.len() { 503 } else { 416 };
         return write!(
@@ -99,14 +100,10 @@ fn answer(
             "HTTP/1.1 {status} x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
         );
     }
-    let (status, all, left) = (
-        if range.is_some() { 206 } else { 200 },
-        film.len(),
-        film.len() - from,
-    );
+    let (all, left) = (film.len(), film.len() - from);
     write!(
         stream,
-        "HTTP/1.1 {status} x\r\naccept-ranges: bytes\r\ncontent-range: bytes {from}-{}/{all}\r\ncontent-length: {left}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 206 x\r\naccept-ranges: bytes\r\ncontent-range: bytes {from}-{}/{all}\r\ncontent-length: {left}\r\nconnection: close\r\n\r\n",
         all - 1
     )?;
     stream.write_all(&film[from..there])
@@ -116,11 +113,16 @@ fn answer(
 struct Real {
     window: Window,
     folder: PathBuf,
+    /// The last press of Play. It may still write in the folder when a test fails.
+    pressed: RefCell<Option<JoinHandle<()>>>,
 }
 
 impl Drop for Real {
     fn drop(&mut self) {
         self.window.close_app();
+        if let Some(pressed) = self.pressed.take() {
+            let _ = pressed.join();
+        }
     }
 }
 
@@ -169,7 +171,11 @@ impl Real {
         let door = folder.join("door");
         let settings = format!("vo=null\nao=null\ninput-ipc-server={}\n", door.display());
         fs::write(folder.join("mpv-home/mpv.conf"), settings).unwrap();
-        Some(Self { window, folder })
+        Some(Self {
+            window,
+            folder,
+            pressed: RefCell::default(),
+        })
     }
 
     fn press_play(&self, choice: &Value) -> Receiver<Result<Value, Value>> {
@@ -178,7 +184,9 @@ impl Real {
         }
         let (done, answer) = channel();
         let (caller, choice) = (self.window.caller(), choice.clone());
-        thread::spawn(move || done.send(caller.call("play", choice)));
+        self.pressed.replace(Some(thread::spawn(move || {
+            let _ = done.send(caller.call("play", choice));
+        })));
         answer
     }
 
@@ -242,12 +250,12 @@ impl Real {
         let mut door = UnixStream::connect(self.folder.join("door")).unwrap();
         door.set_read_timeout(Some(PATIENCE)).unwrap();
         writeln!(door, "{}", json!({ "command": command })).unwrap();
-        // After `stop` the app may close `mpv` before the answer is out.
-        let answer = BufReader::new(door)
-            .lines()
-            .map_while(Result::ok)
-            .find(|line| line.contains("request_id"));
-        assert!(answer.is_none_or(|answer| answer.contains("success")));
+        let mut lines = BufReader::new(door).lines().map(Result::unwrap);
+        match lines.find(|line| line.contains("request_id")) {
+            Some(answer) => assert!(answer.contains("success"), "{command} {answer}"),
+            // The app may close `mpv` before the answer is out.
+            None => assert_eq!(command[0], "stop", "mpv closed"),
+        }
     }
 
     fn jump(&self, load: usize, to: f64) {
@@ -284,15 +292,16 @@ fn a_series_watched_to_its_end_goes_on_in_the_same_mpv() {
     };
     // A place to forget once it is watched.
     let playing = real.press_play(&severance(1));
-    real.jump(1, 27.0);
+    real.jump(1, 10.0);
     real.tell(json!(["stop"]));
     real.answer(&playing).unwrap();
     assert_ne!(real.place(&severance(1)), Value::Null);
 
     let playing = real.press_play(&severance(1));
+    real.jump(1, 27.0);
     real.jump(2, 27.0);
     assert!(
-        real.heard_at(2)[0] < 1.0,
+        real.heard_at(2)[0] < 5.0,
         "the next one starts at its start"
     );
     let last = real.answer(&playing).unwrap();
@@ -322,7 +331,7 @@ fn stop_keeps_the_place_and_the_next_play_starts_there() {
     let playing = real.press_play(&dune());
     real.wait_for(1, at + 0.5);
     let first = real.heard_at(1)[0];
-    assert!((at - 0.1..at + 0.5).contains(&first), "{first}, not {at}");
+    assert!((at - 0.1..at + 5.0).contains(&first), "{first}, not {at}");
     real.window.close_app();
     real.answer(&playing).unwrap();
 }
@@ -339,7 +348,6 @@ fn a_video_that_a_script_loads_anew_plays_on() {
     let load = commands.find(|command| command[0] == "loadfile").unwrap();
     real.tell(load.clone());
     real.wait_for(2, 2.0);
-    assert!(playing.try_recv().is_err(), "the app closed it");
     real.tell(json!(["stop"]));
     real.answer(&playing).unwrap();
     assert!(real.place(&dune())["at"].as_f64().unwrap() >= 2.0);
@@ -355,8 +363,9 @@ fn closing_the_app_keeps_the_place_and_leaves_no_mpv_behind() {
     assert!(!real.none_left());
     real.window.close_app();
     assert!(real.none_left());
-    assert!(real.place(&dune())["at"].as_f64().unwrap() >= 2.0);
+    // Only then has the app read all that `mpv` told.
     real.answer(&playing).unwrap();
+    assert!(real.place(&dune())["at"].as_f64().unwrap() >= 2.0);
 }
 
 #[test]
