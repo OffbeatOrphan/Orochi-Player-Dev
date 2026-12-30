@@ -618,3 +618,37 @@ fn a_second_press_of_play_is_a_problem_and_no_showing() {
     assert_eq!(notes[0]["for"], "Severance · S2 E3");
     assert_eq!(notes[1]["name"], "Dune");
 }
+
+#[test]
+fn a_problem_while_playing_waits_for_the_showing_to_end() {
+    let server = seasons();
+    let next_list = "/stremio/secret-link/stream/series/tt11280740:1:2.json";
+    server.answer(next_list, 500, "");
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    window.mpv(json!({ "length": 3000.0, "at": [2900.0], "then": "stay" }));
+    let while_playing = thread::scope(|scope| {
+        let caller = window.caller();
+        let playing = scope.spawn(move || caller.call("play", first_episode()));
+        wait_until(|| server.times_asked(next_list) == 1);
+        thread::sleep(Duration::from_millis(200));
+        // Nothing goes to the disk while the video plays, even when the next episode's list fails.
+        let while_playing = notes(&window);
+        window.close_app();
+        playing.join().unwrap().unwrap();
+        while_playing
+    });
+    assert_eq!(while_playing, Vec::<Value>::new());
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0]["note"], "problem");
+    assert_eq!(notes[0]["asked"], "list");
+    assert_eq!(notes[0]["for"], "Severance · S1 E2");
+    assert_eq!(notes[0]["problem"], "KaijuSilent");
+    assert_eq!(notes[0]["status"], 500);
+    assert_eq!(notes[1]["note"], "showing");
+    assert_eq!(notes[1]["season"], 1);
+    assert_eq!(notes[1]["episode"], 1);
+}

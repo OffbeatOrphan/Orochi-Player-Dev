@@ -27,9 +27,10 @@ const OLD_FILE: &str = "field-notes.old.jsonl";
 /// In bytes. The old file is as large, so together they are twice this at most.
 const FULL: u64 = 1_000_000;
 
-/// How many events and freezes are kept.
+/// How many events, freezes and deferred problems are kept.
 const EVENTS: usize = 200;
 const FREEZES: usize = 20;
+const PROBLEMS: usize = 20;
 const PLACE_EVERY: Duration = Duration::from_secs(10);
 
 /// A freeze this long is worth the events before it.
@@ -55,6 +56,7 @@ pub(crate) struct FieldNotes {
 struct Memory {
     secrets: Vec<String>,
     events: VecDeque<(SystemTime, Value)>,
+    problems: Vec<(SystemTime, &'static str, Option<String>, Problem)>,
     showing: Option<Showing>,
     /// How `mpv` stands. It tells only what changes, so this outlives a showing.
     version: Option<String>,
@@ -119,17 +121,23 @@ impl FieldNotes {
     }
 
     /// A problem outside a showing: what was asked for, and of what.
+    /// While a video plays, it waits in memory until the showing ends.
     pub fn problem(&self, asked: &'static str, of: Option<&str>, problem: Problem) {
-        let mut disk = self.disk.lock().unwrap();
-        let last = disk.problems.get(&(asked, problem));
-        if last.is_some_and(|last| last.elapsed() < QUIET) {
+        let mut memory = self.memory.lock().unwrap();
+        if memory.showing.is_some() {
+            if memory.problems.len() < PROBLEMS {
+                memory
+                    .problems
+                    .push((SystemTime::now(), asked, of.map(str::to_owned), problem));
+            }
             return;
         }
-        disk.problems.insert((asked, problem), Instant::now());
-        let (when, name) = (disk.utc(SystemTime::now()), problem.name());
-        let line = json!({ "when": when, "asked": asked, "for": of, "problem": name, "status": problem.status() });
-        let secrets = self.memory.lock().unwrap().secrets.clone();
-        self.write(&[("problem", line)], &secrets);
+        let secrets = memory.secrets.clone();
+        drop(memory);
+        let mut disk = self.disk.lock().unwrap();
+        if let Some(line) = disk.problem(SystemTime::now(), asked, of, problem) {
+            self.write(&[("problem", line)], &secrets);
+        }
     }
 
     pub fn begin(&self, choice: &Choice) {
@@ -226,7 +234,7 @@ impl FieldNotes {
     /// Writes down the showing under way, if there is one. What its end means is the verdict's to say.
     pub fn end(&self, course: Course, now: Now, problem: Option<Problem>) {
         // Taken first, so that an app that closes waits for a line that is half done.
-        let disk = self.disk.lock().unwrap();
+        let mut disk = self.disk.lock().unwrap();
         let mut memory = self.memory.lock().unwrap();
         // A wait ends with the video.
         (memory.starved, memory.jumping) = (false, false);
@@ -235,6 +243,7 @@ impl FieldNotes {
             return;
         };
         let events = std::mem::take(&mut memory.events);
+        let pending = std::mem::take(&mut memory.problems);
         let version = memory.version.clone();
         let secrets = memory.secrets.clone();
         drop(memory);
@@ -264,7 +273,13 @@ impl FieldNotes {
         let went_wrong = showing.long_freeze
             || line.get("problem").is_some()
             || matches!(ended, "flatline" | "fail");
-        let mut lines = vec![("showing", line)];
+        let mut lines: Vec<_> = pending
+            .into_iter()
+            .filter_map(|(at, asked, of, problem)| {
+                Some(("problem", disk.problem(at, asked, of.as_deref(), problem)?))
+            })
+            .collect();
+        lines.push(("showing", line));
         if went_wrong {
             let told = |(when, event)| json!([disk.utc(when), event]);
             let events: Vec<_> = events.into_iter().map(told).collect();
@@ -348,6 +363,24 @@ impl Memory {
 }
 
 impl Disk {
+    fn problem(
+        &mut self,
+        at: SystemTime,
+        asked: &'static str,
+        of: Option<&str>,
+        problem: Problem,
+    ) -> Option<Value> {
+        self.problems.retain(|_, last| last.elapsed() < QUIET);
+        if self.problems.contains_key(&(asked, problem)) {
+            return None;
+        }
+        self.problems.insert((asked, problem), Instant::now());
+        let (when, name) = (self.utc(at), problem.name());
+        Some(
+            json!({ "when": when, "asked": asked, "for": of, "problem": name, "status": problem.status() }),
+        )
+    }
+
     /// ISO 8601 with milliseconds, as Codename: Kaiju's log has it.
     fn utc(&self, time: SystemTime) -> String {
         let time = time.duration_since(UNIX_EPOCH).unwrap_or_default();
