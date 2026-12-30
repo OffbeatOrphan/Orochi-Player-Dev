@@ -188,6 +188,11 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// What the app does when its last window closes.
+    pub fn close_app(&self) {
+        self.webview.state::<TitanTree>().close();
+    }
+
     pub fn call(&self, command: &str, arguments: Value) -> Result<Value, Value> {
         let request = InvokeRequest {
             cmd: command.into(),
@@ -276,9 +281,8 @@ impl Window {
             .collect()
     }
 
-    /// What the app does when its last window closes.
     pub fn close_app(&self) {
-        self.webview.state::<TitanTree>().close();
+        self.caller().close_app();
     }
 
     /// The same call twice at the same time.

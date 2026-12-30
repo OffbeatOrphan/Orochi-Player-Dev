@@ -152,16 +152,21 @@ impl TitanTree {
         let from = self.place(choice).map(|place| place.at);
         *self.playing.lock().unwrap() = Some(Playing {
             name: choice.place_name(),
-            at: from,
+            at: None,
             length: None,
         });
         mpv.play(&address, from).await;
-        let end = self.follow(mpv, choice).await;
+        let end = self.follow(mpv, choice, from).await;
         self.playing.lock().unwrap().take();
         end.inspect_err(|_| self.forget_list(choice))
     }
 
-    async fn follow(&self, mpv: &mut Mpv, choice: &Choice) -> Result<End, Problem> {
+    async fn follow(
+        &self,
+        mpv: &mut Mpv,
+        choice: &Choice,
+        from: Option<f64>,
+    ) -> Result<End, Problem> {
         let mut saved = Instant::now();
         // The next episode is asked for once, near the end, while this one plays on.
         let next = self.prepare_next(choice);
@@ -189,7 +194,11 @@ impl TitanTree {
                     }
                 }
                 Event::Paused => self.save_place(),
-                Event::Ended => {
+                ended @ (Event::Ended | Event::Failed) => {
+                    if matches!(ended, Event::Ended) {
+                        // A shorter copy can end before the saved place, with no picture shown.
+                        self.now_playing(|playing| playing.at = playing.at.or(from));
+                    }
                     self.save_place();
                     let place = self.now_playing(|playing| playing.place()).flatten();
                     let watched = place.is_some_and(|place| place.watched());

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::stand_in::{StandIn, Window, working};
+use crate::stand_in::{KAIJU, KEY, StandIn, Window, working};
 
 const EXTRAS: &str =
     "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
@@ -129,18 +129,21 @@ fn only_one_mpv_opens_however_fast_play_is_pressed() {
 #[test]
 fn closing_the_app_saves_the_place_at_once_and_closes_mpv() {
     let window = Window::open_ready(&server());
-    window.mpv(
-        json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "stay", "seconds_to_quit": 1 }),
-    );
+    window
+        .mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "stay", "ignore_quit": true }));
     thread::scope(|scope| {
         let caller = window.caller();
         let playing = scope.spawn(move || caller.call("play", dune()));
         wait_until(|| window.told().iter().any(|told| told[0] == "loadfile"));
         thread::sleep(Duration::from_millis(200));
         assert_eq!(window.call("place", dune()).unwrap(), Value::Null);
-        window.close_app();
-        // `mpv` has not closed yet, and the app would be gone by now.
+        let closer = window.caller();
+        let closing = scope.spawn(move || closer.close_app());
+        // `mpv` does not listen, so the app waits 2 seconds for it. The place is there long before.
+        thread::sleep(Duration::from_millis(500));
+        assert!(!closing.is_finished());
         assert_eq!(window.call("place", dune()).unwrap()["at"], 700.0);
+        closing.join().unwrap();
         playing.join().unwrap().unwrap();
     });
     assert!(window.told().contains(&json!(["quit"])));
@@ -299,6 +302,51 @@ fn a_copy_that_breaks_is_said_so_and_the_place_stays() {
         assert_eq!(window.told().last(), Some(&json!(["quit"])));
         assert_eq!(window.call("place", dune()).unwrap()["at"], 4000.0);
     }
+}
+
+#[test]
+fn a_broken_copy_never_passes_for_a_watched_one() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "length": 5400.0, "at": [2700.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    for broken in [
+        json!({ "length": 120.0, "at": [], "then": "error" }),
+        json!({ "length": 0.0, "at": [0.0], "then": "error" }),
+        json!({ "length": 0.0, "at": [0.0], "then": "eof" }),
+    ] {
+        window.mpv(broken);
+        let problem = window.call("play", dune()).unwrap_err();
+        assert!(problem.as_str().unwrap().contains("stopped working"));
+        assert_eq!(window.call("place", dune()).unwrap()["at"], 2700.0);
+    }
+}
+
+#[test]
+fn a_new_install_link_leaves_no_list_of_the_old_one() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("prepare", dune()).unwrap();
+
+    server.answer("/stremio/new-secret/manifest.json", 200, KAIJU);
+    let entry = "/stremio/new-secret/play/stream/play-entry?t=a";
+    let video = server.url("/stremio/new-secret/play/v?path=x");
+    let list = json!({ "streams": [{ "url": server.url(entry) }] });
+    server.answer(
+        "/stremio/new-secret/stream/movie/tt1160419.json",
+        200,
+        &list.to_string(),
+    );
+    server.redirect(entry, 302, &video);
+    let link = server.url("/stremio/new-secret/manifest.json");
+    window
+        .call(
+            "save_setup",
+            json!({ "input": { "installLink": link, "tmdbKey": KEY } }),
+        )
+        .unwrap();
+    window.call("play", dune()).unwrap();
+    assert!(window.told().contains(&json!(["loadfile", video])));
 }
 
 #[test]

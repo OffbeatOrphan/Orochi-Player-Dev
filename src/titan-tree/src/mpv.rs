@@ -193,8 +193,10 @@ pub(crate) enum Event {
     /// How long the video is, in seconds.
     Length(f64),
     Paused,
-    /// The video came to its end, or broke off.
+    /// The video came to its end, or the copy stops there.
     Ended,
+    /// `mpv` could not go on with it.
+    Failed,
     /// The viewer closed the window.
     Closed,
 }
@@ -330,15 +332,18 @@ impl Mpv {
             let number = line.data.as_ref().and_then(Value::as_f64);
             match (line.event.as_deref(), line.name.as_deref(), number) {
                 (Some("property-change"), Some("time-pos"), Some(at)) => return Event::At(at),
-                (Some("property-change"), Some("duration"), Some(of)) => return Event::Length(of),
+                // A broken copy can say it is 0 seconds long.
+                (Some("property-change"), Some("duration"), Some(of)) if of > 0.0 => {
+                    return Event::Length(of);
+                }
                 (Some("property-change"), Some("pause"), _) if line.data == Some(true.into()) => {
                     return Event::Paused;
                 }
-                (Some("end-file"), ..) => {
-                    if let Some("eof" | "error") = line.reason.as_deref() {
-                        return Event::Ended;
-                    }
-                }
+                (Some("end-file"), ..) => match line.reason.as_deref() {
+                    Some("eof") => return Event::Ended,
+                    Some("error") => return Event::Failed,
+                    _ => {}
+                },
                 _ => {}
             }
         }
