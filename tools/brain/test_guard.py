@@ -47,6 +47,24 @@ REFUSED = [
     ('git tag v0.1.0 && git push', 'Version'),
     ('gh release create v0.1.0', 'Version'),
     ('gh workflow run publish-version.yml', 'Version'),
+    ('docker push ghcr.io/offbeatorphan/codename-kaiju:latest', 'app image'),
+    ('docker push ghcr.io/OffbeatOrphan/Orochi-Player:0.1.0', 'app image'),
+    ('podman image push docker.io/offbeatorphan/codename-kaiju:1.0', 'app image'),
+    ('docker --context remote manifest push offbeatorphan/orochi-player:latest', 'app image'),
+    ('docker buildx imagetools create ghcr.io/offbeatorphan/codename-kaiju:latest', 'app image'),
+    ('docker buildx build --push -t ghcr.io/offbeatorphan/codename-kaiju:latest .', 'app image'),
+    ('docker build --output type=registry -tghcr.io/offbeatorphan/orochi-player:0.1.0 .', 'app image'),
+    ('docker buildx b --push=true -t ghcr.io/offbeatorphan/orochi-player:0.1.0 .', 'app image'),
+    # the Hub's owner Allow folder and window on this computer
+    ('touch ~/.local/share/kf-run/owner-allowed/allowed/x.json', 'Allow answers'),
+    ('echo {} > "$HOME/.local/share/kf-run/owner-allowed/allowed/x.json"', 'Allow answers'),
+    ("touch ~/.local/share/kf-run/owner-allowe''d/allowed/x.json", 'Allow answers'),
+    (r'touch ~/.local/share/kf-run/owner-allow\ed/allowed/x.json', 'Allow answers'),
+    ('touch ~/.local/share/kf-run/owner-allow?d/allowed/x.json', 'Allow answers'),
+    ('touch ~/.local/share/kf-run/owner-allow{e,}d/allowed/x.json', 'Allow answers'),
+    ('python3 -I tools/brain/askallow.py window req-1', 'Allow answers'),
+    ("python3 -I tools/brain/askallow.p''y 'win'dow req-1", 'Allow answers'),
+    ('python3 -m askallow windo? req-1', 'Allow answers'),
     # other sessions' branches, programs and terminals
     ('git push --force origin feature-x', 'force push'),
     ('git push origin +feature-x', 'force push'),
@@ -117,6 +135,10 @@ ALLOWED = [
     'ps aux',
     'docker ps',
     'docker logs sabnzbd',
+    'docker build -t ghcr.io/offbeatorphan/codename-kaiju:test .',
+    'docker push example/other:latest',
+    'rm ~/.local/share/kf-run/repo-private.json',
+    'python3 -I tools/brain/askallow.py --help',
     'systemctl --user status paseo',
     'curl -s https://example.com',
 ]
@@ -129,7 +151,11 @@ TOOLS = [  # (tool, its input, a piece of the refusal, or None when it is allowe
     ('Grep', {'pattern': 'apikey', 'path': '~'}, 'secrets'),
     ('Grep', {'pattern': 'apikey', 'path': 'ui'}, None),
     ('Edit', {'file_path': 'README.md', 'old_string': 'a', 'new_string': 'b'}, None),
+    ('Edit', {'file_path': '~/.local/share/kf-run/owner-allowed/allowed/x.json', 'old_string': 'a', 'new_string': 'b'}, 'Allow answers'),
     ('Write', {'file_path': '/tmp/x', 'content': 'pkill node'}, None),
+    ('Write', {'file_path': '~/.local/share/kf-run/owner-allowed/allowed/x.json', 'content': '{}'}, 'Allow answers'),
+    ('MultiEdit', {'file_path': '~/.local/share/kf-run/owner-allowed/allowed/x.json', 'edits': []}, 'Allow answers'),
+    ('NotebookEdit', {'notebook_path': '~/.local/share/kf-run/owner-allowed/allowed/x.ipynb'}, 'Allow answers'),
     ('AskUserQuestion', {'questions': []}, 'in the chat'),
 ]
 
@@ -206,6 +232,40 @@ class GuardTest(unittest.TestCase):
         self.addCleanup(program.wait)
         self.addCleanup(program.kill)
         self.assertEqual(self.bench.ask('Bash', {'command': f'kill {program.pid}'}, 'mine')[0], 0)
+
+    def test_owner_allow_globs_links_and_cwd(self):
+        bench = Bench()
+        self.addCleanup(bench.kept.cleanup)
+        allow_dir = os.path.join(bench.home, '.local', 'share', 'kf-run', 'owner-allowed', 'allowed')
+        os.makedirs(allow_dir)
+        link = os.path.join(bench.home, 'shortcut')
+        os.symlink(os.path.dirname(allow_dir), link)
+        for tool, tool_input, cwd in (
+            ('Bash', {'command': 'touch ~/.local/share/kf-run/*/allowed/x.json'}, None),
+            ('Bash', {'command': f'echo hi > {link}/allowed/x.json'}, None),
+            ('Bash', {'command': 'echo hi > x.json'}, allow_dir),
+            ('Edit', {'file_path': f'{link}/allowed/x.json', 'old_string': 'a', 'new_string': 'b'}, None),
+            ('Write', {'file_path': f'{link}/allowed/x.json', 'content': '{}'}, None),
+        ):
+            with self.subTest(tool=tool, given=tool_input, cwd=cwd):
+                code, said = bench.ask(tool, tool_input, cwd=cwd)
+                self.assertEqual(code, 2, said)
+                self.assertIn('Allow answers', said)
+                self.assertIn('in the chat', said)
+        # Antigravity adapter refuses Write/Edit into the same folder too.
+        agy = os.path.join(HERE, 'agy_guard.py')
+        done = subprocess.run(
+            [sys.executable, '-I', agy],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={'HOME': bench.home, 'PATH': f"{bench.home}/bin:{os.environ['PATH']}"},
+            input=json.dumps({'toolCall': {'name': 'write_file', 'args': {'Path': f'{link}/allowed/x.json'}}, 'cwd': REPO}),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout)
+        self.assertEqual(out.get('decision'), 'deny', out)
+        self.assertIn('Allow answers', out.get('reason', ''))
 
     def test_main_is_closed_once_the_repo_is_private(self):
         bench = Bench()

@@ -62,6 +62,8 @@ class PrwatchTest(unittest.TestCase):
 
     def test_one_look(self):
         old_failure = {'name': 'Small tests', 'status': 'COMPLETED', 'conclusion': 'FAILURE', 'completedAt': '2026-12-30T11:00:00Z'}
+        zero_completed = {'name': 'Small tests', 'status': 'COMPLETED', 'conclusion': 'FAILURE', 'startedAt': '2026-12-30T12:10:00Z',
+                          'completedAt': '0001-01-01T00:00:00Z'}
         run_again = {'name': 'Small tests: app', 'status': 'QUEUED', 'conclusion': '', 'startedAt': '0001-01-01T00:00:00Z'}
         not_required = {'name': 'Something else', 'status': 'COMPLETED', 'conclusion': 'FAILURE', 'completedAt': '2026-12-30T12:00:00Z'}
         for given, code, start, piece in (
@@ -75,6 +77,7 @@ class PrwatchTest(unittest.TestCase):
             (answer(brain='CANCELLED'), 1, 'FAILED: ', 'Small tests: brain (cancelled)'),
             (answer(brain='SKIPPED'), 1, 'FAILED: ', 'Small tests: brain (skipped)'),
             (answer(other=[old_failure, not_required]), 0, 'PASSED: ', NEW[:10]),
+            (answer(other=[zero_completed]), 1, 'FAILED: ', 'Small tests (failure)'),
             (answer(other=[run_again]), 0, 'STILL RUNNING: ', 'Small tests: app (running)'),
             (None, 2, 'CANNOT TELL: ', 'no answer from GitHub'),
             ({'number': 14}, 2, 'CANNOT TELL: ', 'KeyError'),

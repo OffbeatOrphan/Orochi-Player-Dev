@@ -22,11 +22,20 @@ REQUIRED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.
 FIELDS = 'number,title,state,isDraft,mergeable,headRefOid,statusCheckRollup'
 PASSED, RUNNING, FAILED, CANNOT_TELL = 'PASSED', 'STILL RUNNING', 'FAILED', 'CANNOT TELL'
 EXITS = {PASSED: 0, RUNNING: 0, FAILED: 1, CANNOT_TELL: 2}
+ZERO_TIME = '0001-01-01T00:00:00Z'  # Go's zero time, which gh prints when a field is unset
 
 
 def required():
     with open(REQUIRED, encoding='utf-8') as f:
         return [line.strip() for line in f if line.strip() and not line.startswith('#')]
+
+
+def _at(check):
+    for key in ('completedAt', 'startedAt', 'createdAt'):
+        value = check.get(key)
+        if value and value != ZERO_TIME:
+            return value
+    return ''
 
 
 def standing(name, checks):
@@ -35,9 +44,9 @@ def standing(name, checks):
     runs = [c for c in checks if name in (c.get('name'), c.get('context'))]
     if not runs:
         return 'not started'
-    if any('status' in c and c['status'] != 'COMPLETED' or c.get('state') in ('PENDING', 'EXPECTED') for c in runs):
+    if any(c.get('status') and c['status'] != 'COMPLETED' or c.get('state') in ('PENDING', 'EXPECTED') for c in runs):
         return 'running'
-    newest = max(runs, key=lambda c: c.get('completedAt') or c.get('startedAt') or '')
+    newest = max(runs, key=_at)
     ended = (newest.get('conclusion') or newest.get('state') or 'unknown').lower()
     return 'passed' if ended == 'success' else ended
 
@@ -83,7 +92,7 @@ def watch(number, minutes, every):
         if line != last:
             print(f'... {line}', flush=True)
         last = line
-        time.sleep(min(every, max(left, 0)))
+        time.sleep(max(0, min(every, max(left, 0))))
 
 
 def main(argv=None):

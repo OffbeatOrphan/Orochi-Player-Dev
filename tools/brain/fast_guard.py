@@ -76,10 +76,16 @@ def _lines_with_address(data):
 
 def added(diff):
     """(the file, the line's number, the line) for each line a diff without context (`-U0`) adds, and (None, 0, name) for each file."""
-    path, lines = b'', iter(diff.split(b'\n'))
+    path, header, pending, lines = b'', b'', None, iter(diff.split(b'\n'))
     for line in lines:
-        if line.startswith(b'+++ '):
-            path = line[4:].strip(b'"\t').removeprefix(b'b/')
+        if line.startswith(b'diff --git '):
+            if pending is not None:
+                yield None, 0, pending
+            header, pending = line[11:], None
+        elif line.startswith(b'new file mode '):
+            pending = header
+        elif line.startswith(b'+++ '):
+            path, pending = line[4:].strip(b'"\t').removeprefix(b'b/'), None
             yield None, 0, path
         hunk = HUNK.match(line)
         if not hunk:
@@ -94,6 +100,8 @@ def added(diff):
             elif line.startswith(b'+'):
                 yield path.decode(errors='replace'), at, line[1:]
                 at, new = at + 1, new - 1
+    if pending is not None:
+        yield None, 0, pending
 
 
 def home_addresses(repo, files):
@@ -107,12 +115,14 @@ def home_addresses(repo, files):
             found.append("a changed file's name")
         else:
             found += [f'{p}:{n}' for n in lines]
-    for sha in _git(repo, 'rev-list', 'HEAD', '--not', '--remotes=origin').decode().split():
+    for row in _git(repo, 'rev-list', '--parents', 'HEAD', '--not', '--remotes=origin').decode().splitlines():
+        parts = row.split()
+        sha, mode = parts[0], 'first-parent' if len(parts) > 3 else 'remerge'
         commit = f'commit {sha[:10]}'
         found += [f'{commit}, its message, line {n}' for n in _lines_with_address(_git(repo, 'show', '-s', '--format=%B', sha))]
-        # `--text`: a file Git takes for no text too; `remerge`: of a merge only what it changed itself
+        # `--text`: a file Git takes for no text too; `remerge`: of a 2-parent merge only what it changed itself (octopus: first-parent)
         diff = _git(repo, 'show', '--format=', '-p', '-U0', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames',
-                    '--diff-merges=remerge', '--src-prefix=a/', '--dst-prefix=b/', sha)
+                    f'--diff-merges={mode}', '--src-prefix=a/', '--dst-prefix=b/', sha)
         for path, n, line in added(diff):
             if HOME_ADDRESS.search(line):
                 named = path is None or HOME_ADDRESS.search(path.encode())

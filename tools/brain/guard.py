@@ -19,15 +19,18 @@ Refused, by part:
   `docker`/`podman` `exec` or `cp` that names `/config` or a key file. A relative path is judged from the call's `cwd` and the
   `cd`s before it on the line. Naming a key file (`grep limits.json docs`) passes, and so do `ls`, `cd`, `du`, `df`, `stat` and
   `mkdir` on the folder itself.
+- The Hub's Allow folder on this computer (OWNER_ALLOW_PLACE) and its window (`askallow.py window`), read as the shell reads
+  quotes, backslashes, braces, globs and links, and any Edit or Write into it.
 - A force push (`--force`, `-f`, `--force-with-lease`, a `+branch` refspec).
 - GitHub's tests read by commit (`gh api .../actions/runs?head_sha=...`, `gh run list --commit`), and `gh pr checks`, which ends
   in an error while a check runs: `prwatch.py` reads a pull request's checks. `gh run view <id> --log` and `gh run list` pass.
 - What only the owner does with a Version: a push of a Version tag (`v0.1.0`, `refs/tags/v*`, `tag v*`, deleting one too) or of
   every tag (`--tags`, `--follow-tags`, `--mirror`, `push.followTags`), any push after `git tag v*` on the same line,
-  `gh release create` without `--draft`, `gh release edit --draft=false` or `--prerelease=false`, and `gh workflow run` of the
-  publishing workflow. A bare name counts as a Version tag only as `v<digit>...`; a branch named so is pushed as
-  `HEAD:refs/heads/v3`. Limits: a release or tag made through `gh api`, `gh run rerun`, a workflow named by its number, a push of
-  a tag made in an earlier call.
+  `gh release create` without `--draft`, `gh release edit --draft=false` or `--prerelease=false`, `gh workflow run` of the
+  publishing workflow, and a `docker`/`podman` push (or build that pushes) of the Hub's or this app's image under the owner's
+  account names. A bare name counts as a Version tag only as `v<digit>...`; a branch named so is pushed as `HEAD:refs/heads/v3`.
+  Limits: a release or tag made through `gh api`, `gh run rerun`, a workflow named by its number, a push of a tag made in an
+  earlier call.
 - Direct pushes and merges onto main once the repo is private (`mainguard.py`).
 - Every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
 - A stop that could reach another session's program; and what needs the owner's yes: stopping a container, closing a terminal
@@ -50,6 +53,9 @@ and then run.
     python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
 import collections
+import fnmatch
+import glob
+import itertools
 import json
 import os
 import re
@@ -254,7 +260,8 @@ def _force_push(words):
 
 
 REFUSE_PUBLISH = ('Only the owner publishes a Version (tools/brain/docs/rules.md, "Only the owner publishes a Version"): pushing a Version '
-                  "tag, publishing a GitHub release and starting the publishing workflow are the owner's alone. Ask the owner to do it.")
+                  "tag, publishing a GitHub release, starting the publishing workflow and pushing an app image are the owner's alone. Ask "
+                  'the owner in the chat to do it (a helper asks its lead).')
 PUSH_ALL_TAGS = {'--tags', '--follow-tags', '--mirror'}
 PUSH_VALUE_OPTIONS = {'-o', '--push-option', '--repo', '--receive-pack', '--exec'}
 
@@ -362,6 +369,96 @@ def _runs_publishing_workflow(words):
                                or os.path.basename(workflow[0]) in PUBLISHING_WORKFLOW_FILES)
 
 
+# The Hub's and this app's images under the owner's account names, by any registry spelling and in any letter case: only the owner
+# publishes images.
+APP_IMAGE = re.compile(r'(?<![\w.-])(?:(?:ghcr\.io|(?:index\.)?docker\.io)/)?'
+                       + '(?:offbeatorphan|reyespascal)/(?:orochi-player|codename-kaiju(?:-player)?|kaijuflow)' + r'(?![\w.-]|/)', re.I)
+DOCKER_VALUE_OPTIONS = {'-c', '--context', '-H', '--host', '--config', '-l', '--log-level', '--tlscacert', '--tlscert',
+                        '--tlskey'}
+DOCKER_BUILDS = (['build'], ['image', 'build'], ['builder', 'build'], ['buildx', 'build'], ['buildx', 'b'])
+DOCKER_PUSHES = (['push'], ['image', 'push'], ['manifest', 'push'], ['buildx', 'imagetools', 'create'])
+
+
+def _names_app_image(words):
+    """A word naming the Hub's or this app's image: alone, as an option's value (`--tag=<image>`, `-t<image>`) or in an `--output`."""
+    return any(APP_IMAGE.search(w[2:] if re.match(r'-t[^-]', w) else w) for w in words)
+
+
+def _pushes_app_image(words):
+    """`docker push|image push|manifest push|buildx imagetools create` of the Hub's or this app's image, or a build of it that pushes
+    (`--push`, an `--output` of `type=registry` or `push=true`)."""
+    if not words or os.path.basename(words[0]) not in ('docker', 'podman'):
+        return False
+    rest = words[1:]
+    while rest[:1] and rest[0].startswith('-'):  # docker's own options: `docker --context remote push ...`
+        rest = rest[2:] if rest[0] in DOCKER_VALUE_OPTIONS else rest[1:]
+    for command in DOCKER_PUSHES:
+        if rest[:len(command)] == command:
+            return _names_app_image(rest[len(command):])
+    for command in DOCKER_BUILDS:
+        if rest[:len(command)] == command:
+            args = rest[len(command):]
+            pushes = '--push' in args or any(re.search(r'(?:^|,|--)(?:type=registry|push=true)(?:,|$)', w) for w in args)
+            return pushes and _names_app_image(args)
+    return False
+
+
+OWNER_ALLOW_PLACE = '~/.local/share/kf-run/owner-allowed'  # where the Hub keeps the owner's Allow answers on this computer
+REFUSE_OWNER_ALLOW = ("That is where the Hub keeps the owner's Allow answers on this computer, or the window that writes them: "
+                      'no agent may touch it or run it. To ask the owner for permission, ask in the chat (a helper asks its lead).')
+
+
+def _in_owner_allow(path, cwd):
+    """Whether the file `path` (from `cwd`) is in the Hub's Allow folder, as given or with its links followed."""
+    if not path:
+        return False
+    full = os.path.join(cwd, os.path.expanduser(path))
+    places = {f(os.path.expanduser(OWNER_ALLOW_PLACE)) for f in (os.path.normpath, os.path.realpath)}
+    return any(p == d or p.startswith(d + os.sep) for p in {os.path.normpath(full), os.path.realpath(full)} for d in places)
+
+
+def _could_be(word, name):
+    """Whether the shell could read `word` (quotes taken out, braces as `*`) as `name`: itself, or a glob for it that writes
+    out at least half of it (`*` alone could be anything, and is not counted)."""
+    if word == name:
+        return True
+    return bool(re.search(r'[*?\[]', word)) and fnmatch.fnmatchcase(name, word) and \
+        len(re.sub(r'\[[^]]*\]|[*?]', '', word)) * 2 >= len(name)
+
+
+def _reaches_owner_allow(word, cwd, home):
+    """Whether the path `word` (`~` and braces read as the shell would) reaches into the Hub's Allow folder: it, or the folders
+    its globs match on the disk now, at any of its steps (`~/.local/share/kf-run/*/allowed/x`)."""
+    path = re.sub(r'^~(?=/|$)', home, re.sub(r'\{[^{}]*\}', '*', word))
+    if '/' not in path or '$' in path:
+        return False
+    steps = path.split('/')
+    for end in range(1, len(steps) + 1):
+        step = '/'.join(steps[:end]) or '/'
+        found = list(itertools.islice(glob.iglob(os.path.join(cwd, step)), 200)) if re.search(r'[*?\[]', step) else [os.path.join(cwd, step)]
+        if any(_in_owner_allow(f, cwd) for f in found):
+            return True
+    return False
+
+
+def _names_owner_allow(command, cwd):
+    """Whether the Bash call `command` run from `cwd` names the Hub's Allow folder or runs its window itself, read as the shell
+    reads its quotes, backslashes, braces and globs: `owner-allowe''d`, `owner-allow?d`, `owner-allow{e,}d`, `kf-run/*/allowed`,
+    `askallow.p''y 'win'dow`."""
+    if _in_owner_allow(cwd, cwd):
+        return True
+    home = os.path.expanduser('~')
+    plain = re.sub(r'\$\{?HOME\b\}?', home, re.sub(r'[\'"\\]', '', command))  # the shell's quotes and backslashes taken out
+    words = [w for w in re.split(r'[\s;&|<>()=`]+', plain) if w]
+    names = [n for w in words for n in re.split(r'[/$]+', re.sub(r'\{[^{}]*\}', '*', w)) if n]
+    place_name = os.path.basename(os.path.expanduser(OWNER_ALLOW_PLACE))
+    if any(_could_be(n, place_name) for n in names):
+        return True
+    if any(_could_be(n, w) and _could_be(after, 'window') for n, after in zip(names, names[1:]) for w in ('askallow', 'askallow.py')):
+        return True
+    return any(_reaches_owner_allow(w, cwd, home) for w in words)
+
+
 SHELLS = {*appguard.SHELLS, 'ssh', 'eval', 'xargs', 'source', 'exec'}  # a heredoc they read runs
 DATA = {'cat', 'tee', 'git', 'gh'}  # a heredoc they read is stored, printed or sent as text (a commit message, a PR body)
 SCRIPTS = {'python', 'python3', 'node'}  # with `-`, a heredoc they read is a script
@@ -434,7 +531,7 @@ class _Judge:
             return refused
         git = _git(words)
         if (_pushes_version_tag(words) or (self.tagged and git and git.command == 'push') or _publishes_github_release(words)
-                or _runs_publishing_workflow(words)):
+                or _runs_publishing_workflow(words) or _pushes_app_image(words)):
             return REFUSE_PUBLISH  # before a force push's: a Version tag moved by force is the owner's to move
         if _force_push(words):
             return REFUSE_FORCE_PUSH
@@ -454,6 +551,8 @@ class _Judge:
 def check_command(command, cwd, own=None):
     """The sentence that refuses the Bash call `command` run from `cwd`, or None. `own`: what is the session's own
     (stopguard.Own; none: no process is). What needs the owner's yes is told last, only for a call nothing else refuses."""
+    if _names_owner_allow(command, cwd):
+        return REFUSE_OWNER_ALLOW
     judge = _Judge(own)
     return judge.line(command, cwd) or judge.stop.permission()
 
@@ -478,11 +577,13 @@ def refusal(tool, tool_input, cwd=None, own=None):
         return check_command(tool_input.get('command') or '', cwd, own)
     if tool == 'AskUserQuestion':
         return REFUSE_QUESTION_BOX
+    if tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
+        return REFUSE_OWNER_ALLOW if _in_owner_allow(tool_input.get('file_path') or tool_input.get('notebook_path'), cwd) else None
     if tool not in ('Read', 'Grep'):
         return None
-    glob = tool_input.get('glob') or ''
+    glob_pat = tool_input.get('glob') or ''
     paths = ([tool_input.get('file_path')] if tool == 'Read'
-             else [tool_input.get('path') or cwd] + ([glob] if glob.startswith(('/', '~', '$')) else []))  # else relative to path
+             else [tool_input.get('path') or cwd] + ([glob_pat] if glob_pat.startswith(('/', '~', '$')) else []))  # else relative to path
     return REFUSE_SECRET if any(_protected_path(p, cwd) for p in paths) else None
 
 

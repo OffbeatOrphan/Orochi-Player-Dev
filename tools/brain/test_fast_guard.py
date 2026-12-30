@@ -75,6 +75,33 @@ class HomeAddressTest(unittest.TestCase):
         commit = self.commit('add', {f'{HOMES[0]}.txt': 'x\n'})
         self.assertEqual(self.finds(), ["a changed file's name", f"{commit}, a file's name"])
 
+    def test_empty_file_named_with_address_and_removed_later(self):
+        first = self.commit('add empty', {f'{HOMES[0]}.empty': ''})
+        os.remove(os.path.join(self.repo, f'{HOMES[0]}.empty'))
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'remove empty')
+        self.assertEqual(self.finds(), [f"{first}, a file's name"])
+
+    def test_octopus_merge_adding_address(self):
+        p1 = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-q', '-c', 'b1')
+        self.commit('b1', {'f1.txt': '1\n'})
+        p2 = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-q', 'main')
+        self.git('switch', '-q', '-c', 'b2')
+        self.commit('b2', {'f2.txt': '2\n'})
+        p3 = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-q', 'main')
+        self.write('octo.txt', f'{HOMES[0]}\n')
+        self.git('add', '-A')
+        tree = self.git('write-tree')
+        octo = self.git('commit-tree', tree, '-p', p1, '-p', p2, '-p', p3, '-m', 'octo')
+        self.git('reset', '-q', '--hard', octo)
+        os.remove(os.path.join(self.repo, 'octo.txt'))
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'clean octo')
+        self.assertEqual(self.finds(), [f'commit {octo[:10]}, octo.txt:1'])
+
     def test_taken_out_again_in_a_later_commit(self):
         first = self.commit('add', {'b.txt': f'x\n{HOMES[3]}\nz\n'})
         self.commit('take out', {'b.txt': 'x\nz\n'})
