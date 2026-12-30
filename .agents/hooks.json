@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "for g in \"$HOME/code/Kaiju-Player_Linux/tools/brain/agy_guard.py\" \"../tools/brain/agy_guard.py\"; do [ -f \"$g\" ] && exec python3 -I \"$g\"; done; echo '{}'",
+            "command": "for g in \"$HOME/code/Kaiju-Player/tools/brain/agy_guard.py\" \"../tools/brain/agy_guard.py\"; do [ -f \"$g\" ] && exec python3 -I \"$g\"; done; echo '{}'",
             "timeout": 25
           }
         ]

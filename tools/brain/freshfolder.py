@@ -10,7 +10,7 @@ It moves no branch: it only fetches what main holds.
 import os
 import subprocess
 
-FOLDER = '~/code/Kaiju-Player_Linux'  # the Lair's main folder, the one to use
+FOLDER = '~/code/Kaiju-Player'  # the Lair's main folder, the one to use
 TOOLS = ('tools', 'release')
 MAIN = 'refs/heads/main'
 LONGEST = 120  # seconds for one answer from GitHub

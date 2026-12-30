@@ -23,7 +23,7 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
             'git push https://github.com/OffbeatOrphan/codename-kaiju-player.git main',
             'git -C ~/code/codename-kaiju-player push origin main',
             'git push https://github.com/OffbeatOrphan/Codename-Kaiju.git main',
-            'ck-owner python3 -I ~/code/Kaiju-Player_Linux/tools/brain/release.py open 0.1.0',
+            'ck-owner python3 -I ~/code/Kaiju-Player/tools/brain/release.py open 0.1.0',
             'python3 -I tools/brain/release.py open 0.1.0',
             'git push --force origin feature-x',
             'git push origin v0.1.0',
@@ -40,7 +40,7 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
         for cmd in (
             'python3 -I tools/brain/release.py open 0.1.0 --practice',
             'git status -s',
-            'git -C ~/code/Kaiju-Player_Linux push origin feat/mvp',
+            'git -C ~/code/Kaiju-Player push origin feat/mvp',
         ):
             out = agy_guard.decide({
                 'toolCall': {'name': 'run_command', 'args': {'CommandLine': cmd}},
@@ -60,13 +60,22 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
     def test_clean_words_block_internal_repo_names(self):
         with open(os.path.join(HERE, 'clean-words.txt'), encoding='utf-8') as f:
             raw = f.read()
-        self.assertIn('kaiju~player~linux', raw)
-        self.assertIn('kaiju~player~linux~notes', raw)
-        # If local private-words exist on this workstation, run full cleansearch.Text check too
-        if os.path.isfile(os.path.expanduser(cleansearch.PRIVATE_WORDS)):
-            self.assertTrue(cleansearch.search(cleansearch.Text('readme', 'See Kaiju-Player_Linux for details')))
-            self.assertTrue(cleansearch.search(cleansearch.Text('readme', 'Saved in Kaiju-Player_Linux-Notes')))
-            self.assertEqual(cleansearch.search(cleansearch.Text('readme', 'Codename: Kaiju Player plays via Pulse Hunt.')), [])
+        rows = [line.split('|', 2) for line in raw.splitlines() if line.strip() and not line.startswith('#')]
+        self.assertIn("the working repo's name", [row[1].strip() for row in rows])
+        rules = [rx for _, what, rx in cleansearch._word_list() if "repo's" in what]
+        for text, blocked in (
+            ('See Kaiju-Player for details', True),
+            ('OffbeatOrphan/Kaiju-Player/pull/1', True),
+            ('Saved in Kaiju-Player-Notes', True),
+            ('See Kaiju-Player_Linux for details', True),
+            ('Codename: Kaiju Player plays via Pulse Hunt.', False),
+            ('https://github.com/OffbeatOrphan/codename-kaiju-player/releases', False),
+            ('codename-kaiju-player_amd64.deb', False),
+        ):
+            self.assertEqual(any(rx.search(text.lower().encode()) for rx in rules), blocked, text)
+            # If local private-words exist on this workstation, run full cleansearch.Text check too
+            if os.path.isfile(os.path.expanduser(cleansearch.PRIVATE_WORDS)):
+                self.assertEqual(bool(cleansearch.search(cleansearch.Text('readme', text))), blocked, text)
 
     def test_cleancopy_strips_lair_only_files_and_edits_ci(self):
         files = cleancopy.app_files('HEAD', REPO)

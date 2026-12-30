@@ -1,8 +1,8 @@
 # Codename: Kaiju Player
 
-The app is **Codename: Kaiju Player**. This repo (`OffbeatOrphan/Kaiju-Player_Linux`, at `~/code/Kaiju-Player_Linux`) is the owner's working repo (its Lair). It is **public** on purpose until the owner says otherwise, so that GitHub runs its tests: don't raise it or ask about it. Anyone can read what is pushed here, on any branch, and every ticket, pull request and comment.
+The app is **Codename: Kaiju Player**. This repo (`OffbeatOrphan/Kaiju-Player`, at `~/code/Kaiju-Player`) is the owner's working repo (its Lair). It is **public** on purpose until the owner says otherwise, so that GitHub runs its tests: don't raise it or ask about it. Anyone can read what is pushed here, on any branch, and every ticket, pull request and comment.
 
-Its notes are the **private** repo `OffbeatOrphan/Kaiju-Player_Linux-Notes` (`~/code/Kaiju-Player_Linux-Notes`), and the app's **public release repo** is `OffbeatOrphan/codename-kaiju-player` (`~/code/codename-kaiju-player`), which receives only proven clean copies pushed by the owner alone through `ck-owner`.
+Its notes are the **private** repo `OffbeatOrphan/Kaiju-Player-Notes` (`~/code/Kaiju-Player-Notes`), and the app's **public release repo** is `OffbeatOrphan/codename-kaiju-player` (`~/code/codename-kaiju-player`), which receives only proven clean copies pushed by the owner alone through `ck-owner`.
 
 ## Process safety
 
@@ -22,14 +22,14 @@ Its notes are the **private** repo `OffbeatOrphan/Kaiju-Player_Linux-Notes` (`~/
 
 ## Agent skills & workflow
 
-- **Where things stand:** Handoff index is `~/code/Kaiju-Player_Linux-Notes/NEXT_SESSION.md` plus `leads/<ticket>.md`. See `docs/agents/resume.md`.
-- **Issue tracker:** GitHub Issues in `OffbeatOrphan/Kaiju-Player_Linux` via `gh`. See `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`.
-- **Rules:** Every standing rule is in `tools/brain/docs/rules.md`. Never quote the owner in this repo, its tickets, pull requests or commits, or anywhere public; say what they decided in plain words ("The owner's words stay private"). Quotes live only in `~/code/Kaiju-Player_Linux-Notes/`.
-- **Notes, research and grillings:** Every research file, grilling (`grill-*.md`), benchmark, report and working write-up lives in `~/code/Kaiju-Player_Linux-Notes/`, never in `Kaiju-Player_Linux` or `codename-kaiju-player`.
+- **Where things stand:** Handoff index is `~/code/Kaiju-Player-Notes/NEXT_SESSION.md` plus `leads/<ticket>.md`. See `docs/agents/resume.md`.
+- **Issue tracker:** GitHub Issues in `OffbeatOrphan/Kaiju-Player` via `gh`. See `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`.
+- **Rules:** Every standing rule is in `tools/brain/docs/rules.md`. Never quote the owner in this repo, its tickets, pull requests or commits, or anywhere public; say what they decided in plain words ("The owner's words stay private"). Quotes live only in `~/code/Kaiju-Player-Notes/`.
+- **Notes, research and grillings:** Every research file, grilling (`grill-*.md`), benchmark, report and working write-up lives in `~/code/Kaiju-Player-Notes/`, never in `Kaiju-Player` or `codename-kaiju-player`.
 - **Public release repo boundary:** Agents never push to `OffbeatOrphan/codename-kaiju-player`, never run `ck-owner`, and never run `tools/brain/release.py` except with `--practice`. Clean copies are built with `tools/brain/cleancopy.py`, proven on GitHub via `.github/workflows/clean-copy-proof.yml` (`tools/brain/copyproof.py`), and pushed only by the owner in their own terminal.
 - **Briefs & reviews:** See `docs/agents/builder-brief.md`, `docs/agents/review-brief.md`, `docs/agents/review-standards.md`, `docs/agents/facts-brief.md`, and `docs/agents/ui-design-check.md`.
 - **Domain docs:** Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
 ## Compact Instructions
 
-When compacting, keep: every decision of the owner's, in their words; the current task and its next step, open PRs and branches, active Paseo agents by name, running watchers, and open alerts or questions to the owner. Point to `~/code/Kaiju-Player_Linux-Notes/NEXT_SESSION.md` plus your lead's `leads/<ticket>.md` for the rest. Drop file contents, diffs, logs and command output.
+When compacting, keep: every decision of the owner's, in their words; the current task and its next step, open PRs and branches, active Paseo agents by name, running watchers, and open alerts or questions to the owner. Point to `~/code/Kaiju-Player-Notes/NEXT_SESSION.md` plus your lead's `leads/<ticket>.md` for the rest. Drop file contents, diffs, logs and command output.

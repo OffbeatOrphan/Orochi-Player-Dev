@@ -7,7 +7,7 @@
 - `bash tools/brain/check.sh` — runs three-repo guard and clean-copy unit tests.
 - Targeted single unit test files while iterating.
 
-## Required checks on GitHub (`OffbeatOrphan/Kaiju-Player_Linux`)
+## Required checks on GitHub (`OffbeatOrphan/Kaiju-Player`)
 
 Listed in `.github/required-checks.txt` and enforced on pull requests to `main`:
 - `Small tests: app`

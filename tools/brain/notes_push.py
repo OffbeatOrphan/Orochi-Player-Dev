@@ -1,4 +1,4 @@
-"""Atomic, lock-safe, editor-free sync for ~/code/Kaiju-Player_Linux-Notes (OffbeatOrphan/Kaiju-Player_Linux-Notes).
+"""Atomic, lock-safe, editor-free sync for ~/code/Kaiju-Player-Notes (OffbeatOrphan/Kaiju-Player-Notes).
 
     python3 -I tools/brain/notes_push.py "<commit message>" <path> [<path> ...]
     python3 -I tools/brain/notes_push.py --notes DIR "<commit message>" <path> [...]
@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 
-DEFAULT_NOTES = os.path.expanduser('~/code/Kaiju-Player_Linux-Notes')
+DEFAULT_NOTES = os.path.expanduser('~/code/Kaiju-Player-Notes')
 TIMEOUT = 120
 LOCK = '.git/backup.lock'
 

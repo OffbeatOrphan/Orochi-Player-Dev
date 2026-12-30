@@ -1,4 +1,4 @@
-"""The proof of the app's clean copy: verifies on GitHub in OffbeatOrphan/Kaiju-Player_Linux that clean-copy-proof.yml
+"""The proof of the app's clean copy: verifies on GitHub in OffbeatOrphan/Kaiju-Player that clean-copy-proof.yml
 passed on the exact Git tree of the clean copy before anything goes to OffbeatOrphan/codename-kaiju-player.
 """
 import argparse
@@ -13,7 +13,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cleancopy  # noqa: E402
 
-LAIR = 'OffbeatOrphan/Kaiju-Player_Linux'
+LAIR = 'OffbeatOrphan/Kaiju-Player'
 WORKFLOW = 'clean-copy-proof.yml'
 EVENTS = ('push', 'workflow_dispatch')
 YES, NO, RUNNING, CANNOT_TELL = 'Yes', 'No', 'Still running', 'Cannot tell'

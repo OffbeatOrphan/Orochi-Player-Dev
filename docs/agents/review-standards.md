@@ -8,4 +8,4 @@ Why: a test that pins only a new helper still passes when the caller never uses 
 
 ## Clean-copy hygiene
 
-Why: `OffbeatOrphan/codename-kaiju-player` receives clean copies extracted by `tools/brain/cleancopy.py`. App files (`APP` in `cleancopy.py`) must never contain internal repo names (`Kaiju-Player_Linux`, `Kaiju-Player_Linux-Notes`), ticket numbers (`#123`), ADR numbers (`ADR 0001`), owner quotes, or non-UTC timezone offsets.
+Why: `OffbeatOrphan/codename-kaiju-player` receives clean copies extracted by `tools/brain/cleancopy.py`. App files (`APP` in `cleancopy.py`) must never contain internal repo names (`Kaiju-Player`, `Kaiju-Player-Notes`), ticket numbers (`#123`), ADR numbers (`ADR 0001`), owner quotes, or non-UTC timezone offsets.

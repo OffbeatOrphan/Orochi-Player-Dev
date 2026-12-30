@@ -1,5 +1,5 @@
 """The owner's commands for OffbeatOrphan/codename-kaiju-player: only the owner types them, with `ck-owner` in their
-own terminal window (`ck-owner python3 -I ~/code/Kaiju-Player_Linux/tools/brain/release.py <open|ship|withdraw> X.Y.Z`).
+own terminal window (`ck-owner python3 -I ~/code/Kaiju-Player/tools/brain/release.py <open|ship|withdraw> X.Y.Z`).
 Agents may only run `--practice`, which changes nothing (enforced by appguard.py).
 """
 import argparse

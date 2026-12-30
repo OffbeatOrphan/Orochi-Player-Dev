@@ -1,5 +1,5 @@
 """Makes the app's clean copy for OffbeatOrphan/codename-kaiju-player: extracts APP files from a commit of
-Kaiju-Player_Linux as one stand-in-authored commit in ~/code/codename-kaiju-player, installs the Door 1 pre-push hook
+Kaiju-Player as one stand-in-authored commit in ~/code/codename-kaiju-player, installs the Door 1 pre-push hook
 (apppush.py), and checks the copy with cleansearch.py and plainwords.py. Never pushes.
 
     python3 -I tools/brain/cleancopy.py VERSION [--commit C] [--folder F]

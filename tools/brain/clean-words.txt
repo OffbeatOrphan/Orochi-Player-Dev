@@ -1,9 +1,11 @@
 # The words that never reach OffbeatOrphan/codename-kaiju-player (cleansearch.py).
-# This file is only in Kaiju-Player_Linux, never in the clean copy.
+# This file is only in Kaiju-Player, never in the clean copy.
 # The owner's name, addresses and keys are read at run time from ~/.config/kf-private/private-words.txt and ~/kaijuflow-test.
 
-everywhere | the working repo's name | kaiju~player~linux
-everywhere | the notes repo's name | kaiju~player~linux~notes
+# The app itself is codename-kaiju-player (Codename: Kaiju Player), so only the bare name with a hyphen is the working repo's.
+everywhere | the working repo's name | (?<!codename-)kaiju-player
+everywhere | the notes repo's name | kaiju~player~notes
+everywhere | the working repo's first name | kaiju~player~linux
 everywhere | the old app name | kai(?:j|zy)u+h?~(?:flow|furo)
 everywhere | the old app name in kana | (?:カイ|かい)(?:ジ|シ|じ|し)(?:ュ|ゅ)(?:ウ|う|ー)?(?:\s+|・|-|_|=)?(?:フ|ふ)(?:ロ|ろ)
 everywhere | the old account name | reyes~pascal
