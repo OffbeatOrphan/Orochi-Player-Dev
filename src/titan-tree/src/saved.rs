@@ -20,8 +20,7 @@ impl Saved {
     pub fn open(folder: &Path) -> Self {
         let (db, _) = database::open(folder, FILE, |db| {
             db.execute_batch(
-                "PRAGMA journal_mode = WAL;
-                 PRAGMA synchronous = NORMAL;
+                "PRAGMA synchronous = NORMAL;
                  CREATE TABLE IF NOT EXISTS answers (name TEXT PRIMARY KEY, answer TEXT NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()));",
             )?;
             db.execute(

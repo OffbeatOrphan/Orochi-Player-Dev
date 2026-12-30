@@ -7,10 +7,12 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::play::{dune, first_episode, seasons, server, severance, wait_until};
-use crate::stand_in::Window;
+use crate::stand_in::{KEY, LINK_PATH, Window};
+use crate::title_page;
 
 const CANNOT_SAVE: &str =
     "Orochi Player can't save where you stop. Check that your disk is not full.";
@@ -171,6 +173,35 @@ fn places_saved_in_the_old_form_are_brought_over_once() {
     );
     let window = window.reopen(&server);
     assert_eq!(window.call("place", dune()).unwrap()["at"], 5000.0);
+}
+
+#[test]
+fn a_second_copy_of_the_app_waits_while_the_first_makes_the_databases_ready() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("settings");
+    fs::create_dir(&folder).unwrap();
+    sql(&folder, OLD);
+    let server = title_page::server();
+    thread::scope(|scope| {
+        for file in ["places.sqlite", "saved.sqlite"] {
+            let first = Connection::open(folder.join(file)).unwrap();
+            first.execute_batch("BEGIN IMMEDIATE").unwrap();
+            scope.spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                drop(first);
+            });
+        }
+        let second = Window::open_folder(folder.clone(), &server);
+        assert_eq!(second.call("place", dune()).unwrap()["at"], 4000.5);
+        let input = json!({ "installLink": server.url(LINK_PATH), "tmdbKey": KEY });
+        second
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        let movie = json!({ "kind": "movie", "id": 1 });
+        second.call("title_page", movie.clone()).unwrap();
+        let later = Window::open_folder(folder.clone(), &server);
+        assert_ne!(later.call("saved_title_page", movie).unwrap(), Value::Null);
+    });
 }
 
 #[test]

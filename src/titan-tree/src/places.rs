@@ -47,7 +47,6 @@ fn key(choice: &Choice) -> Key {
 }
 
 fn ready(db: &mut Connection) -> rusqlite::Result<()> {
-    db.execute_batch("PRAGMA journal_mode = WAL")?;
     let change = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let form: u32 = change.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if form < FORM {
