@@ -90,10 +90,8 @@ def run_checks(repo, files):
     if any(p.endswith(('.rs', 'Cargo.toml', 'Cargo.lock')) for p in files):
         env = {**os.environ, 'PATH': cargo_path()}
         if shutil.which('cargo', path=env['PATH']):
-            manifest = 'src-tauri/Cargo.toml' if os.path.isfile(os.path.join(repo, 'src-tauri/Cargo.toml')) else 'Cargo.toml'
-            if os.path.isfile(os.path.join(repo, manifest)):
-                for cmd in (['cargo', 'fmt', '--manifest-path', manifest, '--check'],
-                            ['cargo', 'check', '--manifest-path', manifest, '--tests']):
+            if os.path.isfile(os.path.join(repo, 'Cargo.toml')):
+                for cmd in (['cargo', 'fmt', '--all', '--check'], ['cargo', 'check', '--workspace', '--tests', '--locked']):
                     r = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True)
                     if r.returncode != 0:
                         errors.append(f"{' '.join(cmd)} failed:\n{r.stderr.strip() or r.stdout.strip()}")

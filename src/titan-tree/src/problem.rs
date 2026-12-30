@@ -1,0 +1,47 @@
+use std::fmt;
+
+/// What went wrong, said as the viewer reads it. It never holds an address or a key: both can be secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    LinkMissing,
+    LinkUnreadable,
+    LinkNotKaiju,
+    LinkRefused,
+    KaijuSilent,
+    KeyMissing,
+    KeyRefused,
+    TmdbSilent,
+    SettingsUnreadable,
+    SettingsNotSaved,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LinkMissing => "Paste your install link here.",
+            Self::LinkUnreadable => {
+                "This is not a full link. Copy the one that starts with http from the Install page."
+            }
+            Self::LinkNotKaiju => {
+                "Something answered, but it is not Codename: Kaiju. Check the link."
+            }
+            Self::LinkRefused => {
+                "Codename: Kaiju does not know this link. Copy a new one from the Install page."
+            }
+            Self::KaijuSilent => {
+                "Codename: Kaiju did not answer. Check that it is running, then try again."
+            }
+            Self::KeyMissing => "Paste your TMDB key here.",
+            Self::KeyRefused => "TMDB does not accept this key. Check it and try again.",
+            Self::TmdbSilent => {
+                "TMDB did not answer. Check your internet connection, then try again."
+            }
+            Self::SettingsUnreadable => "Your saved settings can't be read. Fill them in again.",
+            Self::SettingsNotSaved => {
+                "Your settings could not be saved. Check that the disk is not full, then try again."
+            }
+        })
+    }
+}
+
+impl std::error::Error for Problem {}

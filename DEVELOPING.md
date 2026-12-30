@@ -2,9 +2,26 @@
 
 How Orochi Player is built, tested and checked, and how a Version is made.
 
+## What is where
+
+- `src/titan-tree`: everything without a screen, in Rust. It does not know Tauri.
+- `src-tauri`: the window, which hands what the screens ask to `src/titan-tree`.
+- `ui`: the screens, in React and TypeScript.
+
+## Build and try it
+
+On Ubuntu, install what [Tauri needs](https://v2.tauri.app/start/prerequisites/), with Rust and Node. Then:
+
+```bash
+npm ci
+OROCHI_PLAYER_CONFIG=/tmp/orochi-try npm run app   # tries the app with settings of its own
+```
+
 ## Checks
 
 ```bash
+npm test                   # the screens
+cargo test --workspace     # everything in Rust
 bash release/check.sh      # release format checks
 bash tools/brain/check.sh  # clean-copy and guard checks
 ```

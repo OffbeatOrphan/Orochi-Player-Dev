@@ -15,3 +15,6 @@ __pycache__/
 *.db-wal
 *.log
 .scratch/
+
+# Written by Tauri while it builds
+src-tauri/gen/

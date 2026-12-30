@@ -1,0 +1,61 @@
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Problem;
+
+/// No `Debug` on purpose: both are secret and must not reach a log.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Settings {
+    pub install_link: String,
+    pub tmdb_key: String,
+}
+
+pub(crate) struct SettingsFile {
+    folder: PathBuf,
+}
+
+impl SettingsFile {
+    pub fn new(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    pub fn read(&self) -> Result<Option<Settings>, Problem> {
+        match fs::read(self.folder.join("settings.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| Problem::SettingsUnreadable),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Problem::SettingsUnreadable),
+        }
+    }
+
+    pub fn write(&self, settings: &Settings) -> Result<(), Problem> {
+        self.try_write(settings)
+            .map_err(|_| Problem::SettingsNotSaved)
+    }
+
+    /// Written beside the old file and then put in its place, so a crash never leaves half a file.
+    fn try_write(&self, settings: &Settings) -> io::Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.folder)?;
+        let fresh = self.folder.join("settings.json.new");
+        match fs::remove_file(&fresh) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&fresh)?;
+        file.write_all(&serde_json::to_vec_pretty(settings)?)?;
+        file.sync_all()?;
+        fs::rename(fresh, self.folder.join("settings.json"))
+    }
+}

@@ -24,22 +24,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: App checks (Frontend and Tauri Rust when present)
+      - name: Linux packages Tauri builds with
         run: |
-          if [ -f package.json ]; then
-            npm ci --ignore-scripts --no-audit --no-fund
-            npm test --if-present
-            npm run build --if-present
-          fi
-          if [ -f src-tauri/Cargo.toml ]; then
-            cargo fmt --manifest-path src-tauri/Cargo.toml --check
-            cargo clippy --manifest-path src-tauri/Cargo.toml --tests --locked -- -D warnings
-            cargo test --manifest-path src-tauri/Cargo.toml --locked
-          elif [ -f Cargo.toml ]; then
-            cargo fmt --check
-            cargo clippy --workspace --tests --locked -- -D warnings
-            cargo test --workspace --locked
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: The screens
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Titan Tree and the window
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --tests --locked -- -D warnings
+          cargo test --workspace --locked
       - name: Working tree is clean after build and tests
         run: |
           git status --porcelain
