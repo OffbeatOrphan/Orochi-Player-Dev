@@ -15,6 +15,8 @@ pub struct TitlePage {
     pub logo: Option<String>,
     /// Empty for a movie. Specials come last.
     pub seasons: Vec<Season>,
+    /// Its IMDb number (`tt1160419`), when it has one.
+    pub imdb: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +53,7 @@ struct Details {
     vote_count: u32,
     backdrop_path: Option<String>,
     images: Option<Images>,
+    external_ids: Option<OtherIds>,
     #[serde(default)]
     seasons: Vec<SeasonDetails>,
 }
@@ -58,6 +61,11 @@ struct Details {
 #[derive(Deserialize)]
 struct Genre {
     name: String,
+}
+
+#[derive(Deserialize)]
+struct OtherIds {
+    imdb_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +134,10 @@ impl Details {
             backdrop: tmdb::picture("w1280", self.backdrop_path),
             logo: tmdb::picture("w500", logo),
             seasons,
+            imdb: self
+                .external_ids
+                .and_then(|ids| ids.imdb_id)
+                .filter(|id| id.starts_with("tt")),
         }
     }
 }

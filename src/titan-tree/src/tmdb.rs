@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use crate::{CHECK_TIME, Problem, TitanTree};
 
 /// Where TMDB answers.
-pub const TMDB: &str = "https://api.themoviedb.org/3";
+pub(crate) const TMDB: &str = "https://api.themoviedb.org/3";
 
 /// Where a picture is, at one of the widths TMDB keeps (`w342`, `w1280`). The one place that knows.
 pub(crate) fn picture(width: &str, path: Option<String>) -> Option<String> {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PlayButton } from './PlayButton';
 import { savedSeason, savedTitlePage, season, titlePage, type Episode, type Season, type Title } from './titan';
 import { useSavedThenFresh } from './useSavedThenFresh';
 
@@ -10,6 +11,14 @@ export function TitlePage({ title }: { title: Title }) {
   const [picked, setPicked] = useState<Episode>();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
+
+  const ready = title.kind === 'movie' || picked !== undefined;
+  const choice = {
+    kind: title.kind,
+    id: title.id,
+    name: title.name,
+    episode: picked ? { season: picked.season, number: picked.number } : null,
+  };
 
   return (
     <main className="title-page">
@@ -32,9 +41,7 @@ export function TitlePage({ title }: { title: Title }) {
           >
             {page?.summary}
           </button>
-          <button type="button" className="main-button">
-            {picked ? `Play S${picked.season} E${picked.number}` : 'Play'}
-          </button>
+          {ready && <PlayButton key={`${picked?.season}-${picked?.number}`} choice={choice} />}
           {problem && (
             <p className="problem" role="alert">
               {problem}

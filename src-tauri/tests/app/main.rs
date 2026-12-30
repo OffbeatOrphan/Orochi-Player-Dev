@@ -1,5 +1,6 @@
 //! The app through the commands its screens call.
 
+mod play;
 mod search;
 mod setup;
 mod stand_in;

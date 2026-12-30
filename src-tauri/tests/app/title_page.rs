@@ -40,7 +40,8 @@ fn a_movie_page_has_its_pictures_and_one_line_of_facts() {
             "facts": ["2021", "2 h 35 min", "Science Fiction", "Adventure", "7.8 on TMDB"],
             "backdrop": "https://image.tmdb.org/t/p/w1280/back.jpg",
             "logo": "https://image.tmdb.org/t/p/w500/logo.png",
-            "seasons": []
+            "seasons": [],
+            "imdb": "tt1160419"
         })
     );
 }

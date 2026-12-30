@@ -63,3 +63,22 @@ export const savedTitlePage = ({ kind, id }: Title) => invoke<TitlePage | null>(
 export const titlePage = ({ kind, id }: Title) => invoke<TitlePage>('title_page', { kind, id });
 export const savedSeason = (id: number, season: number) => invoke<Episode[] | null>('saved_season', { id, season });
 export const season = (id: number, season: number) => invoke<Episode[]>('season', { id, season });
+
+export interface Choice {
+  kind: Title['kind'];
+  id: number;
+  name: string;
+  episode: { season: number; number: number } | null;
+}
+
+/** Both in seconds. */
+export interface Place {
+  at: number;
+  of: number;
+}
+
+/** Where the viewer stopped, or nothing when it starts at the beginning. */
+export const place = (choice: Choice) => invoke<Place | null>('place', { choice });
+
+/** Answers when `mpv` has closed. Rejects with a message for the viewer. */
+export const play = (choice: Choice) => invoke<void>('play', { choice });

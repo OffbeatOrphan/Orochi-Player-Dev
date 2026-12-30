@@ -1,7 +1,10 @@
 //! The part of Orochi Player with no screens in it. It knows nothing of the window that shows its answers.
 
 mod kaiju;
+mod mpv;
 mod once;
+mod places;
+mod play;
 mod problem;
 mod saved;
 mod search;
@@ -14,13 +17,18 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub use places::Place;
+pub use play::{Choice, EpisodeNumber};
 pub use problem::Problem;
 pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};
 pub use title_page::{Episode, Season, TitlePage};
-pub use tmdb::TMDB;
+use tmdb::TMDB;
 
+use kaiju::InstallLink;
 use once::Once;
+use places::Places;
+use play::Playing;
 use saved::Saved;
 use settings::{Settings, SettingsFile};
 
@@ -28,25 +36,60 @@ use settings::{Settings, SettingsFile};
 const CHECK_TIME: Duration = Duration::from_secs(15);
 
 pub struct TitanTree {
+    folder: PathBuf,
     http: reqwest::Client,
     tmdb: String,
     file: SettingsFile,
     settings: Mutex<Result<Option<Settings>, Problem>>,
     saved: Saved,
     once: Once,
+    mpv: PathBuf,
+    places: Places,
+    one_at_a_time: tokio::sync::Mutex<()>,
+    playing: Mutex<Option<Playing>>,
+}
+
+/// What Titan Tree reaches outside itself, so a test can put a stand-in there.
+pub struct Outside {
+    pub tmdb: String,
+    pub mpv: PathBuf,
+}
+
+impl Default for Outside {
+    fn default() -> Self {
+        Self {
+            tmdb: TMDB.to_owned(),
+            mpv: "mpv".into(),
+        }
+    }
 }
 
 impl TitanTree {
-    /// `folder` holds the settings and what is saved; `tmdb` is the address TMDB answers at ([`TMDB`], or a stand-in in a test).
-    pub fn new(folder: PathBuf, tmdb: impl Into<String>) -> Self {
+    /// `folder` holds the settings and what is saved.
+    pub fn new(folder: PathBuf, outside: Outside) -> Self {
         let file = SettingsFile::new(folder.clone());
         Self {
+            // Codename: Kaiju's redirects are read here, and nobody else has a reason to send one.
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .referer(false)
+                .build()
+                .expect("the web client starts"),
+            tmdb: outside.tmdb,
+            mpv: outside.mpv,
             saved: Saved::open(&folder),
+            places: Places::open(&folder),
             once: Once::default(),
-            http: reqwest::Client::new(),
-            tmdb: tmdb.into(),
+            one_at_a_time: tokio::sync::Mutex::default(),
+            playing: Mutex::default(),
             settings: Mutex::new(file.read()),
             file,
+            folder,
         }
+    }
+
+    fn install_link(&self) -> Result<InstallLink, Problem> {
+        let settings = self.settings.lock().unwrap().clone()?;
+        InstallLink::read(&settings.ok_or(Problem::LinkMissing)?.install_link)
     }
 }

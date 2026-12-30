@@ -46,6 +46,7 @@ async function open(name: string, answers: Answers) {
     search: () => [MOVIE, SERIES],
     saved_title_page: () => null,
     saved_season: () => null,
+    place: () => null,
     ...answers,
   };
   mockIPC((command, args) => {
@@ -95,4 +96,33 @@ test('picking an episode of another season sets what Play plays', async () => {
 test('a page that cannot be fetched says why', async () => {
   await open('Dune', { title_page: () => Promise.reject('TMDB did not answer.') });
   expect((await screen.findByRole('alert')).textContent).toBe('TMDB did not answer.');
+});
+
+test('Play becomes Resume with the time left when mpv closes', async () => {
+  let stopped: unknown = null;
+  let close = () => {};
+  const played: unknown[] = [];
+  const user = await open('Severance', {
+    title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    season: ({ season }) => [episode(season, 1)],
+    place: () => stopped,
+    play: ({ choice }) => {
+      played.push(choice);
+      return new Promise<void>((done) => (close = done));
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Playing…' });
+  expect(button.disabled).toBe(true);
+  stopped = { at: 600, of: 4800 };
+  close();
+  expect(await screen.findByRole('button', { name: 'Resume S1 E1 · 1 h 10 min left' })).toBeTruthy();
+  expect(played).toEqual([{ kind: 'series', id: 1, name: 'Severance', episode: { season: 1, number: 1 } }]);
+});
+
+test('what stops a play is said beside the button, which works again', async () => {
+  const user = await open('Dune', { title_page: () => PAGE, play: () => Promise.reject('mpv is not installed.') });
+  await user.click(await screen.findByRole('button', { name: 'Play' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('mpv is not installed.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
 });

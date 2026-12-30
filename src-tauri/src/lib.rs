@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
-use tauri::{Builder, Runtime, State};
+use tauri::{Builder, Manager, RunEvent, Runtime, State};
 use titan_tree::{
-    Episode, Kind, SetupInput, SetupProblems, SetupState, TMDB, TitanTree, Title, TitlePage,
+    Choice, Episode, Kind, Outside, Place, SetupInput, SetupProblems, SetupState, TitanTree, Title,
+    TitlePage,
 };
 
 /// Names another settings folder, for trying the app without touching the real one.
@@ -53,6 +54,17 @@ async fn season(titan: State<'_, TitanTree>, id: u64, season: u32) -> Result<Vec
     titan.season(id, season).await.map_err(|p| p.to_string())
 }
 
+#[tauri::command]
+fn place(titan: State<'_, TitanTree>, choice: Choice) -> Option<Place> {
+    titan.place(&choice)
+}
+
+/// Answers when `mpv` has closed.
+#[tauri::command]
+async fn play(titan: State<'_, TitanTree>, choice: Choice) -> Result<(), String> {
+    titan.play(&choice).await.map_err(|p| p.to_string())
+}
+
 /// The app on any runtime, so a test drives the same commands as the window.
 pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
     builder
@@ -66,6 +78,8 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             title_page,
             saved_season,
             season,
+            place,
+            play,
         ])
 }
 
@@ -75,7 +89,15 @@ pub fn run() {
         .map(PathBuf::from)
         .or_else(|| dirs::config_dir().map(|dir| dir.join(&context.config().identifier)))
         .expect("this computer has a home folder");
-    app(Builder::default(), TitanTree::new(folder, TMDB))
-        .run(context)
-        .expect("Orochi Player could not open its window");
+    app(
+        Builder::default(),
+        TitanTree::new(folder, Outside::default()),
+    )
+    .build(context)
+    .expect("Orochi Player could not open its window")
+    .run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<TitanTree>().close();
+        }
+    });
 }

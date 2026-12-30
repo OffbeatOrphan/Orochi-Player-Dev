@@ -1,0 +1,69 @@
+//! Where the viewer stopped in each movie and episode.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::{Choice, TitanTree};
+
+/// This much of a video counts as all of it: what is left is the credits.
+const WATCHED: f64 = 0.95;
+
+/// Both in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub at: f64,
+    pub of: f64,
+}
+
+pub(crate) struct Places(Mutex<Connection>);
+
+impl Places {
+    pub fn open(folder: &Path) -> Self {
+        let ready = |db: rusqlite::Result<Connection>| -> rusqlite::Result<Connection> {
+            let db = db?;
+            db.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE IF NOT EXISTS places (name TEXT PRIMARY KEY, at REAL NOT NULL, length REAL NOT NULL, saved INTEGER NOT NULL DEFAULT (unixepoch()));",
+            )?;
+            Ok(db)
+        };
+        let db = ready(Connection::open(folder.join("places.sqlite")))
+            .or_else(|_| ready(Connection::open_in_memory()))
+            .expect("a database in memory always opens");
+        Self(Mutex::new(db))
+    }
+
+    pub fn put(&self, name: &str, place: Place) {
+        let db = self.0.lock().unwrap();
+        let _ = if place.at >= place.of * WATCHED {
+            db.execute("DELETE FROM places WHERE name = ?1", [name])
+        } else {
+            db.execute(
+                "INSERT OR REPLACE INTO places (name, at, length) VALUES (?1, ?2, ?3)",
+                (name, place.at, place.of),
+            )
+        };
+    }
+}
+
+impl TitanTree {
+    /// Nothing when it was never started, or was watched to the end.
+    pub fn place(&self, choice: &Choice) -> Option<Place> {
+        let db = self.places.0.lock().unwrap();
+        db.query_row(
+            "SELECT at, length FROM places WHERE name = ?1",
+            [choice.place_name()],
+            |row| {
+                Ok(Place {
+                    at: row.get(0)?,
+                    of: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .ok()?
+    }
+}

@@ -1,8 +1,10 @@
 //! What stands in for the world in a test: a small web server, and the app with a settings folder of its own.
 
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,8 +15,8 @@ use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, WebviewWindow, WebviewWindowBuilder};
-use titan_tree::TitanTree;
+use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
+use titan_tree::{Outside, TitanTree};
 
 /// What a working install link and key are in every test. Both hold "secret", so a leak is easy to look for.
 pub const LINK_PATH: &str = "/stremio/secret-link/manifest.json";
@@ -22,6 +24,7 @@ pub const KEY: &str = "secretkey";
 
 const KAIJU: &str = r#"{"id":"com.codenamekaiju.addon","name":"Codename: Kaiju"}"#;
 
+/// A status and a body, or for a redirect where to go.
 type Answers = Arc<Mutex<HashMap<String, (u16, String)>>>;
 
 /// A stand-in at which the link and the key work.
@@ -64,9 +67,14 @@ impl StandIn {
                     .unwrap_or((404, String::new()));
                 let time = *wait.lock().unwrap();
                 thread::sleep(time);
+                let to = if status == 302 {
+                    format!("location: {body}\r\n")
+                } else {
+                    String::new()
+                };
                 let _ = write!(
                     &stream,
-                    "HTTP/1.1 {status} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} x\r\n{to}content-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
             }
@@ -82,6 +90,10 @@ impl StandIn {
     pub fn answer(&self, path: &str, status: u16, body: &str) {
         let answer = (status, body.to_owned());
         self.answers.lock().unwrap().insert(path.to_owned(), answer);
+    }
+
+    pub fn send_on(&self, path: &str, to: &str) {
+        self.answer(path, 302, to);
     }
 
     pub fn asked(&self, path: &str, header: &str) -> bool {
@@ -135,7 +147,11 @@ impl Window {
     }
 
     fn open_in(home: Arc<tempfile::TempDir>, server: &StandIn) -> Self {
-        let titan = TitanTree::new(home.path().join("settings"), server.url("/3"));
+        let outside = Outside {
+            tmdb: server.url("/3"),
+            mpv: home.path().join("mpv"),
+        };
+        let titan = TitanTree::new(home.path().join("settings"), outside);
         let app = orochi_player::app(mock_builder(), titan)
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -147,6 +163,36 @@ impl Window {
             webview,
             _app: app,
         }
+    }
+
+    /// Puts the stand-in `mpv` in place, to do as `plan` says.
+    pub fn mpv(&self, plan: Value) {
+        fs::write(self.home.path().join("mpv.json"), plan.to_string()).unwrap();
+        let program = self.home.path().join("mpv");
+        if !program.exists() {
+            symlink(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/app/stand_in_mpv.py"),
+                program,
+            )
+            .unwrap();
+        }
+    }
+
+    /// What `mpv` was started with and told, in order.
+    pub fn told(&self) -> Vec<Value> {
+        let told = fs::read_to_string(self.home.path().join("mpv.told")).unwrap_or_default();
+        told.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    pub fn webview(&self) -> WebviewWindow<MockRuntime> {
+        self.webview.clone()
+    }
+
+    /// What the app does when its last window closes.
+    pub fn close_app(&self) {
+        self.webview.state::<TitanTree>().close();
     }
 
     pub fn folder(&self) -> PathBuf {
@@ -168,7 +214,7 @@ impl Window {
     }
 }
 
-fn call(
+pub fn call(
     webview: &WebviewWindow<MockRuntime>,
     command: &str,
     arguments: Value,

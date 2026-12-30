@@ -1,6 +1,8 @@
 //! The one place that talks to Codename: Kaiju.
 
-use reqwest::{Client, StatusCode, Url};
+use std::time::Duration;
+
+use reqwest::{Client, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
 
 use crate::{CHECK_TIME, Problem};
@@ -8,12 +10,29 @@ use crate::{CHECK_TIME, Problem};
 const ADDON_ID: &str = "com.codenamekaiju.addon";
 const MANIFEST: &str = "/manifest.json";
 
+/// A list can wait on slow searches, and one step of the wait for a video is answered within a minute.
+const LIST_TIME: Duration = Duration::from_secs(120);
+const STEP_TIME: Duration = Duration::from_secs(90);
+/// Codename: Kaiju ends a wait itself long before this many steps.
+const MOST_STEPS: usize = 600;
+
 /// An install link, checked for its form only. Its path is secret; its host is not.
 pub(crate) struct InstallLink(Url);
 
 #[derive(Deserialize)]
 struct Manifest {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct Streams {
+    streams: Vec<Stream>,
+}
+
+/// One entry of a title's list. Its address is secret: it holds the install link.
+#[derive(Deserialize)]
+pub(crate) struct Stream {
+    pub url: String,
 }
 
 impl InstallLink {
@@ -66,5 +85,64 @@ impl InstallLink {
             Ok(manifest) if manifest.id == ADDON_ID => Ok(()),
             _ => Err(Problem::LinkNotKaiju),
         }
+    }
+
+    /// What Codename: Kaiju offers for a title (`movie/tt1160419`), best first.
+    pub async fn streams(&self, http: &Client, id: &str) -> Result<Vec<Stream>, Problem> {
+        let mut url = self.0.clone();
+        let base = self.0.path().trim_end_matches(MANIFEST);
+        url.set_path(&format!("{base}/stream/{id}.json"));
+        let answer = ask(http, url, LIST_TIME).await?;
+        if !answer.status().is_success() {
+            return Err(refusal(answer.status()));
+        }
+        let list: Streams = answer.json().await.map_err(|_| Problem::KaijuSilent)?;
+        Ok(list.streams)
+    }
+
+    /// Waits until the entry has a video, and answers its address.
+    ///
+    /// While it looks, Codename: Kaiju sends the asker back to the entry every so often. A video that plays has an
+    /// address of its own (`/play/v`). Anything served by the entry itself is a video that says why nothing plays.
+    pub async fn wait_for_video(&self, http: &Client, entry: &str) -> Result<String, Problem> {
+        let mut url = self.own(self.0.join(entry).ok())?;
+        for _ in 0..MOST_STEPS {
+            if url.path().ends_with("/play/v") {
+                return Ok(url.into());
+            }
+            let answer = ask(http, url.clone(), STEP_TIME).await?;
+            if !answer.status().is_redirection() {
+                return Err(match answer.status() {
+                    status if status.is_success() => Problem::NothingPlays,
+                    status => refusal(status),
+                });
+            }
+            let next = answer
+                .headers()
+                .get(LOCATION)
+                .and_then(|to| to.to_str().ok());
+            url = self.own(next.and_then(|next| url.join(next).ok()))?;
+        }
+        Err(Problem::NothingPlays)
+    }
+
+    /// An address goes to `mpv` or is asked only when it is Codename: Kaiju's own.
+    fn own(&self, url: Option<Url>) -> Result<Url, Problem> {
+        url.filter(|url| url.origin() == self.0.origin())
+            .ok_or(Problem::NothingPlays)
+    }
+}
+
+async fn ask(http: &Client, url: Url, time: Duration) -> Result<Response, Problem> {
+    let request = http.get(url).timeout(time);
+    request.send().await.map_err(|_| Problem::KaijuSilent)
+}
+
+fn refusal(status: StatusCode) -> Problem {
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+            Problem::LinkRefused
+        }
+        _ => Problem::KaijuSilent,
     }
 }

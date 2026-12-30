@@ -13,6 +13,12 @@ pub enum Problem {
     TmdbSilent,
     SettingsUnreadable,
     SettingsNotSaved,
+    AlreadyPlaying,
+    MpvMissing,
+    MpvFailed,
+    NothingFound,
+    NothingPlays,
+    VideoFailed,
 }
 
 impl fmt::Display for Problem {
@@ -40,6 +46,12 @@ impl fmt::Display for Problem {
             Self::SettingsNotSaved => {
                 "Your settings could not be saved. Check that the disk is not full, then try again."
             }
+            Self::AlreadyPlaying => "Something is already playing. Close it first.",
+            Self::MpvMissing => "mpv is not installed. Install it, then try again.",
+            Self::MpvFailed => "mpv did not open. Check that it works by itself, then try again.",
+            Self::NothingFound => "Codename: Kaiju found nothing to play for this title.",
+            Self::NothingPlays => "Codename: Kaiju found no copy that plays.",
+            Self::VideoFailed => "The video stopped working. Press Play to try again.",
         })
     }
 }
