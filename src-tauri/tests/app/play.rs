@@ -181,7 +181,7 @@ fn a_pause_saves_the_place_at_once_and_a_playing_video_every_few_seconds() {
     }
 }
 
-fn wait_until(done: impl Fn() -> bool) {
+pub fn wait_until(done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(15), "it never came");

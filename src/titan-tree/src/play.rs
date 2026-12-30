@@ -218,11 +218,11 @@ impl TitanTree {
                         verdict => verdict == Verdict::Watched,
                     };
                     if saved.elapsed() >= SAVE_EVERY {
-                        self.keep(Now::Open);
+                        self.keep_or_warn(mpv).await;
                         saved = Instant::now();
                     }
                 }
-                Event::Paused => self.keep(Now::Open),
+                Event::Paused => self.keep_or_warn(mpv).await,
                 Event::Ended => return self.ended(Now::Ended),
                 Event::Failed => return self.ended(Now::Failed),
                 Event::Closed => {
@@ -238,6 +238,13 @@ impl TitanTree {
         match self.verdict(how) {
             Verdict::Watched => Ok(End::Watched),
             _ => Err(Problem::VideoFailed),
+        }
+    }
+
+    /// The viewer learns it while the video plays on, and not only when Resume is missing.
+    async fn keep_or_warn(&self, mpv: &mut Mpv) {
+        if !self.keep(Now::Open) {
+            mpv.warn(Problem::PlaceNotSaved).await;
         }
     }
 
@@ -289,12 +296,13 @@ impl TitanTree {
             .map_or(Verdict::Nothing, |playing| playing.course.verdict(now))
     }
 
-    fn keep(&self, now: Now) {
+    /// Whether what there is to keep of what plays is there next time.
+    fn keep(&self, now: Now) -> bool {
         let playing = self.playing.lock().unwrap();
-        if let Some(playing) = playing.as_ref() {
+        playing.as_ref().is_none_or(|playing| {
             let verdict = playing.course.verdict(now);
-            self.places.keep(&playing.choice, verdict);
-        }
+            self.places.keep(&playing.choice, verdict)
+        })
     }
 
     /// The app is closing: the place is saved and `mpv` closes with it.

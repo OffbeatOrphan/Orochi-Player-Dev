@@ -28,7 +28,11 @@ const TABLE: &str = "CREATE TABLE places (
 /// The number of this form of the table. The one before it had none.
 const FORM: u32 = 1;
 
-pub(crate) struct Places(Mutex<Connection>);
+pub(crate) struct Places {
+    db: Mutex<Connection>,
+    /// It is on the disk, so it is there next time.
+    lasts: bool,
+}
 
 /// What a title's row is found by. SQLite has no unsigned number as large as TMDB's could be.
 type Key = (&'static str, i64, u32, u32);
@@ -83,19 +87,24 @@ fn old_places(db: &Connection) -> rusqlite::Result<Vec<(String, f64, f64, i64)>>
 
 impl Places {
     pub fn open(folder: &Path) -> Self {
-        Self(Mutex::new(database::open(folder, FILE, ready)))
+        let (db, lasts) = database::open(folder, FILE, ready);
+        Self {
+            db: Mutex::new(db),
+            lasts,
+        }
     }
 
-    pub fn keep(&self, choice: &Choice, verdict: Verdict) {
+    /// Whether what there is to keep is there next time.
+    pub fn keep(&self, choice: &Choice, verdict: Verdict) -> bool {
         let place = match verdict {
             Verdict::Place(place) | Verdict::Flatline(Some(place)) => Some(place),
             Verdict::Watched => None,
-            Verdict::Nothing | Verdict::Flatline(None) | Verdict::Fail => return,
+            Verdict::Nothing | Verdict::Flatline(None) | Verdict::Fail => return true,
         };
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |time| time.as_millis() as i64);
         let (kind, tmdb, season, episode) = key(choice);
-        let _ = self.0.lock().unwrap().execute(
+        let saved = self.db.lock().unwrap().execute(
             "INSERT INTO places (kind, tmdb, season, episode, place, length, changed, watched)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT DO UPDATE SET place = excluded.place, length = excluded.length, changed = excluded.changed,
@@ -111,13 +120,14 @@ impl Places {
                 place.is_none().then_some(now),
             ),
         );
+        saved.is_ok() && self.lasts
     }
 }
 
 impl TitanTree {
     /// Nothing when it was never started, or was Watched and not started again.
     pub fn place(&self, choice: &Choice) -> Option<Place> {
-        let db = self.places.0.lock().unwrap();
+        let db = self.places.db.lock().unwrap();
         db.query_row(
             "SELECT place, length FROM places
              WHERE kind = ?1 AND tmdb = ?2 AND season = ?3 AND episode = ?4 AND place IS NOT NULL",

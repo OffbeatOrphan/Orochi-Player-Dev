@@ -191,6 +191,7 @@ pub(crate) struct Mpv {
     stopped: bool,
     /// It was sent to another spot, and has not got there yet.
     jumping: bool,
+    warned: bool,
 }
 
 impl Drop for Mpv {
@@ -291,6 +292,7 @@ impl Mpv {
             title: title.to_owned(),
             stopped: false,
             jumping: false,
+            warned: false,
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -315,6 +317,15 @@ impl Mpv {
     /// Shown over the window until a video plays.
     pub async fn say(&mut self, text: &str) {
         self.tell(json!(["show-text", text, 600_000])).await;
+    }
+
+    /// Told over the picture, once in each window.
+    pub async fn warn(&mut self, problem: Problem) {
+        if !self.warned {
+            self.warned = true;
+            self.tell(json!(["show-text", problem.to_string(), 10_000]))
+                .await;
+        }
     }
 
     pub async fn rename(&mut self, title: &str) {

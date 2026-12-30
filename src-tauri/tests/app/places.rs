@@ -1,13 +1,19 @@
 //! What is kept of what the viewer watched, through the commands and in the file beside the settings.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::play::{dune, first_episode, seasons, server, severance};
+use crate::play::{dune, first_episode, seasons, server, severance, wait_until};
 use crate::stand_in::Window;
+
+const CANNOT_SAVE: &str =
+    "Orochi Player can't save where you stop. Check that your disk is not full.";
 
 /// Runs SQL on the file from outside the app, and answers the rows of its last statement.
 fn sql(folder: &Path, text: &str) -> Value {
@@ -119,4 +125,43 @@ fn places_saved_in_the_old_form_are_brought_over_once() {
     );
     let window = window.reopen(&server);
     assert_eq!(window.call("place", dune()).unwrap()["at"], 5000.0);
+}
+
+#[test]
+fn a_place_that_cannot_be_saved_is_said_over_the_video_once_and_playing_goes_on() {
+    let server = server();
+    let spoiled_before_it_opens = || {
+        let window = Window::open_ready(&server);
+        let file = window.folder().join("places.sqlite");
+        // Links are refused.
+        fs::remove_file(&file).unwrap();
+        symlink("elsewhere", file).unwrap();
+        window.reopen(&server)
+    };
+    let spoiled_while_open = || {
+        let window = Window::open_ready(&server);
+        sql(&window.folder(), "ALTER TABLE places RENAME TO gone");
+        window
+    };
+    for window in [spoiled_before_it_opens(), spoiled_while_open()] {
+        window
+            .mpv(json!({ "length": 9000.0, "at": [10.0, "pause", 20.0, "pause"], "then": "stay" }));
+        let said = || {
+            window
+                .told()
+                .iter()
+                .filter(|told| told[1] == CANNOT_SAVE)
+                .count()
+        };
+        thread::scope(|scope| {
+            let caller = window.caller();
+            let playing = scope.spawn(move || caller.call("play", dune()));
+            wait_until(|| said() > 0);
+            // Time for the second pause to say it again.
+            thread::sleep(Duration::from_millis(200));
+            window.close_app();
+            playing.join().unwrap().unwrap();
+        });
+        assert_eq!(said(), 1);
+    }
 }
