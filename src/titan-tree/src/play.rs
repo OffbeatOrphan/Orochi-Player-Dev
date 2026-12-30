@@ -364,14 +364,16 @@ impl TitanTree {
     /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
         let of = choice.list_name();
-        let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
+        let name = format!("list:{of}");
+        let shared = self.once.fetch::<Vec<Stream>>(&name);
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
             let link = self.install_link()?;
             let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
-            if self.install_link()?.as_str() != link.as_str() {
-                // A new link was saved meanwhile. This list is for whoever still waits for it, and no other.
+            if !self.once.is_shared(&name, &shared) {
+                // The settings were saved meanwhile. This list is for whoever still waits for it, and no other: a newer
+                // one may be on the screen, and the viewer picks from that by number.
                 return Ok(streams);
             }
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
