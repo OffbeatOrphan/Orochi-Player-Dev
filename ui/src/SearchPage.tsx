@@ -1,13 +1,67 @@
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { Poster } from './Poster';
+import { savedSearch, search } from './titan';
+import { useSavedThenFresh } from './useSavedThenFresh';
+
+/** How long typing must rest before a search goes out. */
+const REST = 250;
+
 export function SearchPage() {
+  const [typed, setTyped] = useState('');
+  const words = typed.trim();
+  const { value: titles, problem } = useSavedThenFresh(
+    words || null,
+    { saved: () => savedSearch(words), fresh: () => search(words) },
+    REST,
+  );
+  const page = useRef<HTMLElement>(null);
+
+  /** Arrow keys walk the box and the results as they stand on the screen. */
+  function walk(event: KeyboardEvent) {
+    const cards = [...page.current!.querySelectorAll<HTMLElement>('.card')];
+    const at = cards.indexOf(document.activeElement as HTMLElement);
+    const inBox = at < 0;
+    if (inBox && event.key !== 'ArrowDown') return;
+    const columns = Math.max(1, cards.filter((card) => card.offsetTop === cards[0].offsetTop).length);
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: inBox ? 1 : columns }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    if (at + step < 0) page.current!.querySelector<HTMLElement>('.search-box')!.focus();
+    else cards[at + step]?.focus();
+  }
+
   return (
-    <main className="search-page">
+    <main className="search-page" ref={page} onKeyDown={walk}>
       <input
         type="search"
         className="search-box"
         aria-label="Search movies and series"
         placeholder="Search movies and series"
         autoFocus
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
       />
+      {problem && (
+        <p className="notice" role="alert">
+          {problem}
+        </p>
+      )}
+      {titles?.length === 0 && (
+        <p className="notice" role="status">
+          Nothing found for “{words}”.
+        </p>
+      )}
+      <ul className="cards">
+        {titles?.map((title) => (
+          <li key={`${title.kind}-${title.id}`}>
+            <button type="button" className="card">
+              <Poster title={title} />
+              <span className="card-name">{title.name}</span>
+              <span className="card-year">{title.year}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </main>
   );
 }

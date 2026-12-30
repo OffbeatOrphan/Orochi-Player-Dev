@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use tauri::{Builder, Runtime, State};
-use titan_tree::{SetupInput, SetupProblems, SetupState, TMDB, TitanTree};
+use titan_tree::{SetupInput, SetupProblems, SetupState, TMDB, TitanTree, Title};
 
 /// Names another settings folder, for trying the app without touching the real one.
 const FOLDER_VARIABLE: &str = "OROCHI_PLAYER_CONFIG";
@@ -21,11 +21,26 @@ async fn save_setup(
     titan.save_setup(input).await
 }
 
+#[tauri::command]
+fn saved_search(titan: State<'_, TitanTree>, words: &str) -> Option<Vec<Title>> {
+    titan.saved_search(words)
+}
+
+#[tauri::command]
+async fn search(titan: State<'_, TitanTree>, words: String) -> Result<Vec<Title>, String> {
+    titan.search(&words).await.map_err(|p| p.to_string())
+}
+
 /// The app on any runtime, so a test drives the same commands as the window.
 pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
     builder
         .manage(titan)
-        .invoke_handler(tauri::generate_handler![setup_state, save_setup])
+        .invoke_handler(tauri::generate_handler![
+            setup_state,
+            save_setup,
+            saved_search,
+            search
+        ])
 }
 
 pub fn run() {

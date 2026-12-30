@@ -1,23 +1,9 @@
-//! Setup, through the commands the setup page calls.
-
-mod stand_in;
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{Value, json};
-use stand_in::{StandIn, Window};
 
-const KAIJU: &str = r#"{"id":"com.codenamekaiju.addon","name":"Codename: Kaiju"}"#;
-const LINK_PATH: &str = "/stremio/secret-link/manifest.json";
-const KEY: &str = "secretkey";
-
-fn working() -> StandIn {
-    let server = StandIn::start();
-    server.answer(LINK_PATH, 200, KAIJU);
-    server.answer("/3/configuration?api_key=secretkey", 200, "{}");
-    server
-}
+use crate::stand_in::{KEY, LINK_PATH, Window, working};
 
 fn input(link: &str, key: &str) -> Value {
     json!({ "input": { "installLink": link, "tmdbKey": key } })
