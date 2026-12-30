@@ -1,0 +1,98 @@
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { App } from './App';
+import type { Episode, Title, TitlePage } from './titan';
+
+const MOVIE: Title = { kind: 'movie', id: 1, name: 'Dune', year: '2021', poster: null };
+const SERIES: Title = { kind: 'series', id: 1, name: 'Severance', year: '2022', poster: null };
+const PAGE: TitlePage = {
+  name: 'Dune',
+  summary: 'Sand.',
+  facts: ['2021', '2 h 35 min'],
+  backdrop: 'http://x/back.jpg',
+  logo: null,
+  seasons: [],
+};
+const SEASONS = [
+  { number: 1, name: 'Season 1' },
+  { number: 2, name: 'Season 2' },
+];
+const episode = (season: number, number: number): Episode => ({
+  season,
+  number,
+  name: `Part ${season}-${number}`,
+  summary: '',
+  length: '57 min',
+  still: null,
+});
+
+beforeEach(() => {
+  window.scrollTo = vi.fn() as typeof window.scrollTo;
+});
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+type Answers = Record<string, (args: Record<string, never>) => unknown>;
+
+/** The whole app, with a search made and `name` picked from it. */
+async function open(name: string, answers: Answers) {
+  const known: Answers = {
+    setup_state: () => ({ ready: true, kaijuHost: 'house', problem: null }),
+    saved_search: () => [MOVIE, SERIES],
+    search: () => [MOVIE, SERIES],
+    saved_title_page: () => null,
+    saved_season: () => null,
+    ...answers,
+  };
+  mockIPC((command, args) => {
+    if (!known[command]) throw new Error(`not expected: ${command}`);
+    return known[command](args as Record<string, never>);
+  });
+  render(<App />);
+  const user = userEvent.setup();
+  await user.type(await screen.findByRole('searchbox'), 'x');
+  await user.click(await screen.findByRole('button', { name: new RegExp(name) }));
+  return user;
+}
+
+test('a movie page shows its facts, its summary and Play', async () => {
+  await open('Dune', { title_page: () => PAGE });
+  expect(await screen.findByText('2021 · 2 h 35 min')).toBeTruthy();
+  expect(screen.getByText('Sand.')).toBeTruthy();
+  expect(screen.getByRole('heading').textContent).toBe('Dune');
+  expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
+  expect(screen.queryByRole('combobox')).toBeNull();
+});
+
+test('a page seen before is there while the fresh one is still coming', async () => {
+  await open('Dune', { saved_title_page: () => PAGE, title_page: () => new Promise(() => {}) });
+  expect(await screen.findByText('Sand.')).toBeTruthy();
+});
+
+test('Back returns to the search as it was left', async () => {
+  const user = await open('Dune', { title_page: () => PAGE });
+  await user.click(await screen.findByRole('button', { name: 'Back' }));
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('x');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: /Dune/ }));
+});
+
+test('picking an episode of another season sets what Play plays', async () => {
+  const user = await open('Severance', {
+    title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    season: ({ season }) => [episode(season, 1), episode(season, 2)],
+  });
+  expect(await screen.findByRole('button', { name: 'Play S1 E1' })).toBeTruthy();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Season' }), 'Season 2');
+  const list = screen.getByRole('region', { name: 'Episodes' });
+  await user.click(await within(list).findByRole('button', { name: /Part 2-2/ }));
+  expect(screen.getByRole('button', { name: 'Play S2 E2' })).toBeTruthy();
+});
+
+test('a page that cannot be fetched says why', async () => {
+  await open('Dune', { title_page: () => Promise.reject('TMDB did not answer.') });
+  expect((await screen.findByRole('alert')).textContent).toBe('TMDB did not answer.');
+});

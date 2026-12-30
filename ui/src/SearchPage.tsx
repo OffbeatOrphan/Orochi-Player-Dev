@@ -1,12 +1,12 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { Poster } from './Poster';
-import { savedSearch, search } from './titan';
+import { savedSearch, search, type Title } from './titan';
 import { useSavedThenFresh } from './useSavedThenFresh';
 
 /** How long typing must rest before a search goes out. */
 const REST = 250;
 
-export function SearchPage() {
+export function SearchPage({ onPick }: { onPick: (title: Title) => void }) {
   const [typed, setTyped] = useState('');
   const words = typed.trim();
   const { value: titles, problem } = useSavedThenFresh(
@@ -54,7 +54,7 @@ export function SearchPage() {
       <ul className="cards">
         {titles?.map((title) => (
           <li key={`${title.kind}-${title.id}`}>
-            <button type="button" className="card">
+            <button type="button" className="card" onClick={() => onPick(title)}>
               <Poster title={title} />
               <span className="card-name">{title.name}</span>
               <span className="card-year">{title.year}</span>

@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use tauri::{Builder, Runtime, State};
-use titan_tree::{SetupInput, SetupProblems, SetupState, TMDB, TitanTree, Title};
+use titan_tree::{
+    Episode, Kind, SetupInput, SetupProblems, SetupState, TMDB, TitanTree, Title, TitlePage,
+};
 
 /// Names another settings folder, for trying the app without touching the real one.
 const FOLDER_VARIABLE: &str = "OROCHI_PLAYER_CONFIG";
@@ -31,6 +33,26 @@ async fn search(titan: State<'_, TitanTree>, words: String) -> Result<Vec<Title>
     titan.search(&words).await.map_err(|p| p.to_string())
 }
 
+#[tauri::command]
+fn saved_title_page(titan: State<'_, TitanTree>, kind: Kind, id: u64) -> Option<TitlePage> {
+    titan.saved_title_page(kind, id)
+}
+
+#[tauri::command]
+async fn title_page(titan: State<'_, TitanTree>, kind: Kind, id: u64) -> Result<TitlePage, String> {
+    titan.title_page(kind, id).await.map_err(|p| p.to_string())
+}
+
+#[tauri::command]
+fn saved_season(titan: State<'_, TitanTree>, id: u64, season: u32) -> Option<Vec<Episode>> {
+    titan.saved_season(id, season)
+}
+
+#[tauri::command]
+async fn season(titan: State<'_, TitanTree>, id: u64, season: u32) -> Result<Vec<Episode>, String> {
+    titan.season(id, season).await.map_err(|p| p.to_string())
+}
+
 /// The app on any runtime, so a test drives the same commands as the window.
 pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
     builder
@@ -39,7 +61,11 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             setup_state,
             save_setup,
             saved_search,
-            search
+            search,
+            saved_title_page,
+            title_page,
+            saved_season,
+            season,
         ])
 }
 

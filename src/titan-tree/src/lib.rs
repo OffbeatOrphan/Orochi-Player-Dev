@@ -7,6 +7,7 @@ mod saved;
 mod search;
 mod settings;
 mod setup;
+mod title_page;
 mod tmdb;
 
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ use std::time::Duration;
 pub use problem::Problem;
 pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};
+pub use title_page::{Episode, Season, TitlePage};
 pub use tmdb::TMDB;
 
 use once::Once;

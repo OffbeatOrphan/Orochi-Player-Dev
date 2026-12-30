@@ -3,3 +3,4 @@
 mod search;
 mod setup;
 mod stand_in;
+mod title_page;

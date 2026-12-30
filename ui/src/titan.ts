@@ -35,3 +35,31 @@ export const savedSearch = (words: string) => invoke<Title[] | null>('saved_sear
 
 /** Rejects with a message for the viewer. */
 export const search = (words: string) => invoke<Title[]>('search', { words });
+
+export interface Season {
+  number: number;
+  name: string;
+}
+
+export interface TitlePage {
+  name: string;
+  summary: string;
+  facts: string[];
+  backdrop: string | null;
+  logo: string | null;
+  seasons: Season[];
+}
+
+export interface Episode {
+  season: number;
+  number: number;
+  name: string;
+  summary: string;
+  length: string | null;
+  still: string | null;
+}
+
+export const savedTitlePage = ({ kind, id }: Title) => invoke<TitlePage | null>('saved_title_page', { kind, id });
+export const titlePage = ({ kind, id }: Title) => invoke<TitlePage>('title_page', { kind, id });
+export const savedSeason = (id: number, season: number) => invoke<Episode[] | null>('saved_season', { id, season });
+export const season = (id: number, season: number) => invoke<Episode[]>('season', { id, season });
