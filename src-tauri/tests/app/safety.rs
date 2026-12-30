@@ -322,3 +322,57 @@ fn mpv_starts_with_safe_playlist_and_protocol_options() {
         "missing protocol_whitelist in {started:?}"
     );
 }
+
+#[test]
+fn mpv_hides_the_stream_address_while_keeping_viewer_config_and_scripts() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "eof" }));
+    window.call("play", dune()).unwrap();
+
+    let told = window.told();
+    let started = told[0]["started"].as_array().unwrap();
+    assert!(started.contains(&json!("--ytdl=no")), "{started:?}");
+    assert!(
+        started.contains(&json!("--write-filename-in-watch-later-config=no")),
+        "{started:?}"
+    );
+    for forbidden in [
+        "--no-config",
+        "--load-scripts=no",
+        "--load-auto-profiles=no",
+        "--load-console=no",
+        "--load-stats-overlay=no",
+        "--load-select=no",
+    ] {
+        assert!(
+            !started.contains(&json!(forbidden)),
+            "must keep viewer config/scripts working, found {forbidden} in {started:?}"
+        );
+    }
+
+    for expected in [
+        json!(["set_property", "save-watch-history", false]),
+        json!(["keybind", "Q", "quit"]),
+        json!(["keybind", "F8", "ignore"]),
+        json!(["keybind", "g-p", "ignore"]),
+        json!(["keybind", "g-r", "ignore"]),
+        json!(["set_property", "playlist/0/title", "Dune"]),
+    ] {
+        assert!(
+            told.contains(&expected),
+            "expected command {expected} in {told:?}"
+        );
+    }
+}

@@ -22,6 +22,7 @@ pub(crate) struct Mpv {
     child: Child,
     events: Lines<BufReader<OwnedReadHalf>>,
     socket: OwnedWriteHalf,
+    title: String,
 }
 
 pub(crate) enum Event {
@@ -63,6 +64,8 @@ impl Mpv {
             .arg(option)
             .arg(format!("--force-media-title={title}"))
             .args([
+                "--ytdl=no",
+                "--write-filename-in-watch-later-config=no",
                 "--load-unsafe-playlists=no",
                 "--demuxer-lavf-o-add=protocol_whitelist=\"http,https,tcp,tls,crypto\"",
                 "--idle=yes",
@@ -96,7 +99,18 @@ impl Mpv {
             child,
             events: BufReader::new(events).lines(),
             socket,
+            title: title.to_owned(),
         };
+        mpv.tell(json!(["set_property", "save-watch-history", false]))
+            .await;
+        for (key, action) in [
+            ("Q", "quit"),
+            ("F8", "ignore"),
+            ("g-p", "ignore"),
+            ("g-r", "ignore"),
+        ] {
+            mpv.tell(json!(["keybind", key, action])).await;
+        }
         for (number, property) in ["time-pos", "duration", "pause"].iter().enumerate() {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
@@ -113,6 +127,8 @@ impl Mpv {
                 .await;
         }
         self.tell(json!(["loadfile", address])).await;
+        self.tell(json!(["set_property", "playlist/0/title", &self.title]))
+            .await;
     }
 
     /// A socket that is gone is heard as `Closed`.
