@@ -10,7 +10,14 @@ pub(crate) const TMDB: &str = "https://api.themoviedb.org/3";
 
 /// Where a picture is, at one of the widths TMDB keeps (`w342`, `w1280`). The one place that knows.
 pub(crate) fn picture(width: &str, path: Option<String>) -> Option<String> {
-    path.map(|path| format!("https://image.tmdb.org/t/p/{width}{path}"))
+    let file = path?.strip_prefix('/')?.to_owned();
+    let safe = !file.is_empty()
+        && file != "."
+        && file != ".."
+        && file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    safe.then(|| format!("https://image.tmdb.org/t/p/{width}/{file}"))
 }
 
 /// TMDB gives two kinds of key: a short one that goes in the address and a long one that goes in a header.

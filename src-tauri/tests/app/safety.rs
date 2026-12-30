@@ -1,0 +1,208 @@
+use serde_json::{Value, json};
+
+use crate::stand_in::{Window, working};
+
+const EXTRAS: &str =
+    "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
+
+#[test]
+fn crafted_imdb_ids_are_dropped_from_tmdb_and_cached_pages_and_never_traverse_kaiju() {
+    let server = working();
+    let bad_ids = [
+        (101_u64, "tt/../../../api/escape"),
+        (102, "tt"),
+        (103, "tt123abc"),
+        (104, "tt123?x=1"),
+        (105, "tt123#frag"),
+        (106, "tt123/../other"),
+    ];
+    for (id, imdb) in bad_ids {
+        let body = json!({
+            "title": format!("Movie {id}"),
+            "external_ids": { "imdb_id": imdb }
+        });
+        server.answer(&format!("/3/movie/{id}?{EXTRAS}"), 200, &body.to_string());
+        server.answer(
+            &format!("/stremio/secret-link/stream/movie/tmdb:{id}.json"),
+            200,
+            r#"{"streams":[]}"#,
+        );
+    }
+    server.answer(
+        &format!("/3/tv/201?{EXTRAS}"),
+        200,
+        r#"{"name":"Show","external_ids":{"imdb_id":"tt99/../../other"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/series/tmdb:201:1:2.json",
+        200,
+        r#"{"streams":[]}"#,
+    );
+    server.answer("/api/escape.json", 200, r#"{"streams":[]}"#);
+    server.answer(
+        "/stremio/secret-link/api/escape.json",
+        200,
+        r#"{"streams":[]}"#,
+    );
+
+    let window = Window::open_ready(&server);
+    for (id, _) in bad_ids {
+        let page = window
+            .call("title_page", json!({ "kind": "movie", "id": id }))
+            .unwrap();
+        assert_eq!(page["imdb"], Value::Null, "movie {id} kept crafted imdb");
+        let choice =
+            json!({ "choice": { "kind": "movie", "id": id, "name": "M", "episode": null } });
+        window.call("sources", choice).unwrap();
+        assert_eq!(
+            server.times_asked(&format!("/stremio/secret-link/stream/movie/tmdb:{id}.json")),
+            1
+        );
+    }
+
+    let series_page = window
+        .call("title_page", json!({ "kind": "series", "id": 201 }))
+        .unwrap();
+    assert_eq!(series_page["imdb"], Value::Null);
+    window
+        .call(
+            "sources",
+            json!({ "choice": { "kind": "series", "id": 201, "name": "Show", "episode": { "season": 1, "number": 2 } } }),
+        )
+        .unwrap();
+    assert_eq!(
+        server.times_asked("/stremio/secret-link/stream/series/tmdb:201:1:2.json"),
+        1
+    );
+    assert_eq!(server.times_asked("/api/escape.json"), 0);
+    assert_eq!(
+        server.times_asked("/stremio/secret-link/api/escape.json"),
+        0
+    );
+
+    // A pre-existing poisoned cache row in saved.sqlite is also rejected on read.
+    let db_path = window.folder().join("saved.sqlite");
+    let poisoned = json!({
+        "name": "Cached",
+        "summary": "",
+        "facts": [],
+        "backdrop": null,
+        "logo": null,
+        "seasons": [],
+        "imdb": "tt/../../../api/escape"
+    });
+    let status = std::process::Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('INSERT OR REPLACE INTO answers (name, answer) VALUES (?, ?)', (sys.argv[2], sys.argv[3])); c.commit()",
+        ])
+        .arg(&db_path)
+        .arg("page:Movie:301")
+        .arg(poisoned.to_string())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    server.answer(
+        "/stremio/secret-link/stream/movie/tmdb:301.json",
+        200,
+        r#"{"streams":[]}"#,
+    );
+    let reopened = window.reopen(&server);
+    let cached = reopened
+        .call("saved_title_page", json!({ "kind": "movie", "id": 301 }))
+        .unwrap();
+    assert_eq!(cached["imdb"], Value::Null);
+    reopened
+        .call(
+            "sources",
+            json!({ "choice": { "kind": "movie", "id": 301, "name": "Cached", "episode": null } }),
+        )
+        .unwrap();
+    assert_eq!(
+        server.times_asked("/stremio/secret-link/stream/movie/tmdb:301.json"),
+        1
+    );
+    assert_eq!(server.times_asked("/api/escape.json"), 0);
+    assert_eq!(
+        server.times_asked("/stremio/secret-link/api/escape.json"),
+        0
+    );
+}
+
+#[test]
+fn crafted_tmdb_image_paths_are_rejected_across_search_title_page_and_season() {
+    let server = working();
+    let search = json!({
+        "results": [
+            { "id": 1, "media_type": "movie", "title": "Good", "poster_path": "/good_1-A.jpg" },
+            { "id": 2, "media_type": "movie", "title": "Empty", "poster_path": "" },
+            { "id": 3, "media_type": "movie", "title": "Slash", "poster_path": "/" },
+            { "id": 4, "media_type": "movie", "title": "Dot", "poster_path": "/." },
+            { "id": 5, "media_type": "movie", "title": "DotDot", "poster_path": "/.." },
+            { "id": 6, "media_type": "movie", "title": "Traverse", "poster_path": "/../../../other.jpg" },
+            { "id": 7, "media_type": "movie", "title": "Nested", "poster_path": "/a/b.jpg" },
+            { "id": 8, "media_type": "movie", "title": "Query", "poster_path": "/a.jpg?x=1" },
+            { "id": 9, "media_type": "movie", "title": "Frag", "poster_path": "/a.jpg#y" },
+            { "id": 10, "media_type": "movie", "title": "Scheme", "poster_path": "https://example.com/a.jpg" },
+            { "id": 11, "media_type": "movie", "title": "DoubleSlash", "poster_path": "//example.com/a.jpg" }
+        ]
+    });
+    server.answer(
+        "/3/search/multi?query=pics&include_adult=false&api_key=secretkey",
+        200,
+        &search.to_string(),
+    );
+    let movie = json!({
+        "title": "Pics",
+        "backdrop_path": "/../bad.jpg",
+        "images": {
+            "logos": [
+                { "file_path": "/../bad.png", "iso_639_1": "en" },
+                { "file_path": "/ok_logo-2.png", "iso_639_1": null }
+            ]
+        }
+    });
+    server.answer(&format!("/3/movie/1?{EXTRAS}"), 200, &movie.to_string());
+    let season = json!({
+        "episodes": [
+            { "episode_number": 1, "name": "Bad", "still_path": "/a.jpg?x=1" },
+            { "episode_number": 2, "name": "Good", "still_path": "/still-2.jpg" }
+        ]
+    });
+    server.answer(
+        "/3/tv/1/season/1?api_key=secretkey",
+        200,
+        &season.to_string(),
+    );
+
+    let window = Window::open_ready(&server);
+    let found = window.call("search", json!({ "words": "pics" })).unwrap();
+    let items = found.as_array().unwrap();
+    assert_eq!(
+        items[0]["poster"],
+        "https://image.tmdb.org/t/p/w342/good_1-A.jpg"
+    );
+    for item in &items[1..] {
+        assert_eq!(item["poster"], Value::Null, "accepted bad poster: {item}");
+    }
+
+    let page = window
+        .call("title_page", json!({ "kind": "movie", "id": 1 }))
+        .unwrap();
+    assert_eq!(page["backdrop"], Value::Null);
+    assert_eq!(
+        page["logo"],
+        "https://image.tmdb.org/t/p/w500/ok_logo-2.png"
+    );
+
+    let episodes = window
+        .call("season", json!({ "id": 1, "season": 1 }))
+        .unwrap();
+    assert_eq!(episodes[0]["still"], Value::Null);
+    assert_eq!(
+        episodes[1]["still"],
+        "https://image.tmdb.org/t/p/w300/still-2.jpg"
+    );
+}
