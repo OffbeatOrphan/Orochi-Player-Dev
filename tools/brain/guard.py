@@ -32,7 +32,10 @@ Refused, by part:
   Limits: a release or tag made through `gh api`, `gh run rerun`, a workflow named by its number, a push of a tag made in an
   earlier call.
 - Direct pushes and merges onto main once the repo is private (`mainguard.py`).
-- Every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
+- Every way around the check before a push (`.githooks/pre-push`) for any repo: `git push --no-verify` (also shortened as Git
+  allows), `KP_SKIP_FAST_GUARD` set for a push (before it, `env`, `export`), another hooks folder (`-c core.hooksPath=...`,
+  `--config-env`, `GIT_CONFIG_*` naming it, and `git config` setting anything but `.githooks` or unsetting it), and `git send-pack`;
+  plus every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
 - A stop that could reach another session's program; and what needs the owner's yes: stopping a container, closing a terminal
   session, a command whose name is only known when it runs (`stopguard.py`).
 - A full test run while the repo is public, which is GitHub's (`testguard.py`).
@@ -47,8 +50,9 @@ Env assignments, redirects and plain wrappers (`env`, `command`, `time`, `nohup`
 and the text of `bash -c` is a command line of its own. A call the guard itself fails on (too deeply nested, over SECONDS, a bug)
 is refused, and told why.
 Known limits (a guardrail against slips, not a sandbox): paths and words built at run time, `pushd`, a `cd` in a subshell taken as
-lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), and a file written
-and then run.
+lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), a push inside a
+script file or another program's code, indirect config changes (sections, includes, global config or editing `.git/config`),
+shell features like here-strings or shell-based git aliases, and a file written and then run.
 
     python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
@@ -143,15 +147,16 @@ WRAPPERS = {'env': {'-u', '--unset', '-C', '--chdir', '-S', '--split-string'}, '
 SHELL_C = appguard.SHELLS  # `<shell> -c '<cmd>'` runs <cmd>
 
 
-def _command(words):
-    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
-    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
-    i = 0
+def _split_command(words):
+    """(the command words from the program name on, {var: value} from leading and `env` assignments)."""
+    i, env = 0, {}
     while i < len(words):
         redirect = REDIRECT.match(words[i])
         if redirect:
             i += 1 if redirect.end() < len(words[i]) else 2
         elif ASSIGNMENT.match(words[i]):
+            name, _, value = words[i].partition('=')
+            env[name] = value
             i += 1
         elif words[i] in WRAPPERS:
             options, i = WRAPPERS[words[i]], i + 1
@@ -159,7 +164,13 @@ def _command(words):
                 i += 2 if words[i] in options else 1
         else:
             break
-    return words[i:]
+    return words[i:], env
+
+
+def _command(words):
+    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
+    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
+    return _split_command(words)[0]
 
 
 def _shell_command(words):
@@ -487,10 +498,18 @@ class _Judge:
         self.tagged, self.passed, self.app = False, set(), appguard.App()
         self.stop = stopguard.Stop(self.app, own or stopguard.Own())
 
+    def _with_env(self, env, fn):
+        saved = dict(self.app.set)
+        self.app.set.update(env)
+        try:
+            return fn()
+        finally:
+            self.app.set = saved
+
     def line(self, text, cwd, whole=True):
         """The sentence that refuses the command line `text` run from `cwd`, or None. `whole`: lines that are commands only if
         the reader misread `text` are judged too, each alone."""
-        key = (text, cwd, whole, self.tagged)
+        key = (text, cwd, whole, self.tagged, tuple(sorted(self.app.set.items())))
         if key in self.passed:  # text inside text inside text is judged once, not once per way to it
             return None
         self.passed.add(key)
@@ -512,21 +531,22 @@ class _Judge:
         return None
 
     def heredocs(self, command, cwd):
+        _, outer_env = _split_command(_words(command.text))
         for heredoc in command.heredocs:
             kind = _heredoc_kind(command, heredoc)
             if kind == 'script' and _names_test_folder(heredoc.body, ''):
                 return REFUSE_SECRET
             refused = ((heredoc.bare and self.commands(shellread.body_commands(heredoc.body), cwd))
-                       or (kind == 'judge' and self.line(shellread.shell_text(heredoc), cwd)))
+                       or (kind == 'judge' and self._with_env(outer_env, lambda: self.line(shellread.shell_text(heredoc), cwd))))
             if refused:
                 return refused
         return None
 
     def command(self, segment, cwd):
         """Judges one simple command, without its heredocs and the substitutions in it."""
-        words = _command(_words(segment))
+        words, outer_env = _split_command(_words(segment))
         inner = _shell_command(words)
-        refused = self.line(inner, cwd) if inner is not None else None
+        refused = self._with_env(outer_env, lambda: self.line(inner, cwd)) if inner is not None else None
         if refused:
             return refused
         git = _git(words)
