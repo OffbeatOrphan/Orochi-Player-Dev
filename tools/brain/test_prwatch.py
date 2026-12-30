@@ -35,7 +35,7 @@ cat "$KP_ANSWERS/git_$n"
 '''
 
 
-def answer(commit=NEW, state='OPEN', mergeable='MERGEABLE', branch='feature-x', other=(), **ends):
+def answer(commit=NEW, state='OPEN', mergeable='MERGEABLE', branch='feature-x', cross=False, head_repo=prwatch.REPO, other=(), **ends):
     """What `gh pr view --json` gives: every required check passed but those in `ends` (app='FAILURE', brain=None: running,
     release='absent')."""
     checks = list(other)
@@ -44,12 +44,16 @@ def answer(commit=NEW, state='OPEN', mergeable='MERGEABLE', branch='feature-x', 
         if end != 'absent':
             checks.append({'name': name, 'status': 'COMPLETED' if end else 'IN_PROGRESS', 'conclusion': end or '',
                            'startedAt': '2026-12-30T12:00:00Z', 'completedAt': '2026-12-30T12:05:00Z' if end else None})
+    owner, _, repo_name = (head_repo or '').partition('/')
     return {'number': 14, 'title': 'A title', 'state': state, 'isDraft': False, 'mergeable': mergeable,
+            'isCrossRepository': cross,
+            'headRepository': {'name': repo_name, 'nameWithOwner': head_repo} if head_repo else None,
+            'headRepositoryOwner': {'login': owner} if owner else None,
             'headRefName': branch, 'headRefOid': commit, 'statusCheckRollup': checks}
 
 
 class PrwatchTest(unittest.TestCase):
-    def run_it(self, answers, *args, remote=(NEW,)):
+    def run_it(self, answers, *args, remote=(NEW,), branch='feature-x', repo=prwatch.REPO):
         """(the exit code, the lines printed, what `gh` was asked) with `answers` and `remote` branch commits given in turn."""
         with tempfile.TemporaryDirectory(prefix='kp-prwatch-') as top:
             for i, given in enumerate(answers, 1):
@@ -63,7 +67,7 @@ class PrwatchTest(unittest.TestCase):
                             f.write('1')
                     else:
                         with open(os.path.join(top, f'git_{name}'), 'w', encoding='utf-8') as f:
-                            f.write(f'{sha}\trefs/heads/feature-x\n' if sha else '')
+                            f.write(f'{sha}\trefs/heads/{branch}\n' if sha else '')
             for prog, body in (('gh', STAND_IN), ('git', STAND_IN_GIT)):
                 path = os.path.join(top, prog)
                 with open(path, 'w', encoding='utf-8') as f:
@@ -81,12 +85,11 @@ class PrwatchTest(unittest.TestCase):
             else:
                 git_asked = []
         self.assertTrue(all(a.startswith('pr view 14 -R OffbeatOrphan/Orochi-Player-Dev --json ') for a in asked), asked)
-        self.assertTrue(all(a.startswith('ls-remote -- https://github.com/OffbeatOrphan/Orochi-Player-Dev.git refs/heads/')
-                            for a in git_asked), git_asked)
+        self.assertTrue(all(a == f'ls-remote -- https://github.com/{repo}.git refs/heads/{branch}' for a in git_asked), git_asked)
         return done.returncode, done.stdout.splitlines(), asked
 
-    def now(self, given, remote=(NEW,)):
-        code, lines, _ = self.run_it([given], '--now', remote=remote)
+    def now(self, given, remote=(NEW,), branch='feature-x', repo=prwatch.REPO):
+        code, lines, _ = self.run_it([given], '--now', remote=remote, branch=branch, repo=repo)
         self.assertEqual(len(lines), 1)
         return code, lines[0]
 
@@ -176,14 +179,37 @@ class PrwatchTest(unittest.TestCase):
             with self.subTest(state):
                 code, lines, asked = self.run_it([answer(state=state, app='absent', all='absent')],
                                                  '--watch', '--minutes', '0.02', '--every', '0.05', remote=('',))
-                self.assertEqual((code, len(asked)), (0, 1), lines)
+                self.assertEqual((code, len(asked)), (2, 1), lines)
+                self.assertTrue(lines[-1].startswith('CANNOT TELL: '), lines)
                 self.assertIn(state.lower(), lines[-1])
+                self.assertNotIn('waiting for', lines[-1])
                 self.assertNotIn('stopped looking after', lines[-1])
+        code, lines, asked = self.run_it([answer(state='CLOSED', app='FAILURE', all='absent')],
+                                         '--watch', '--minutes', '0.02', '--every', '0.05', remote=('',))
+        self.assertEqual((code, len(asked)), (1, 1), lines)
+        self.assertTrue(lines[-1].startswith('FAILED: ') and 'closed' in lines[-1], lines)
         code, lines, asked = self.run_it([answer(state='OPEN', all=None), answer(state='CLOSED', all='absent')],
                                          '--watch', '--minutes', '0.02', '--every', '0.01', remote=(NEW, ''))
-        self.assertEqual((code, len(asked)), (0, 2), lines)
-        self.assertIn('closed', lines[-1])
+        self.assertEqual((code, len(asked)), (2, 2), lines)
+        self.assertTrue(lines[-1].startswith('CANNOT TELL: ') and 'closed' in lines[-1], lines)
         self.assertNotIn('stopped looking after', lines[-1])
+
+    def test_fork_pull_request_asks_the_forks_repo(self):
+        fork = 'someone/Orochi-Player-Dev'
+        code, line = self.now(answer(NEW, branch='main', cross=True, head_repo=fork), remote=(NEW,), branch='main', repo=fork)
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith('PASSED: ') and NEW[:10] in line, line)
+        code, line = self.now(answer(OLD, branch='main', cross=True, head_repo=fork), remote=(NEW,), branch='main', repo=fork)
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith('STILL RUNNING: ') and NEW[:10] in line and OLD[:10] in line, line)
+        code, line = self.now(answer(NEW, branch='fork-fix', cross=True, head_repo=None), remote=(NEW,), branch='fork-fix', repo=fork)
+        self.assertEqual(code, 2, line)
+        self.assertTrue(line.startswith('CANNOT TELL: '), line)
+
+    def test_null_state_stays_cannot_tell(self):
+        code, line = self.now(answer(state=None))
+        self.assertEqual(code, 2, line)
+        self.assertTrue(line.startswith('CANNOT TELL: '), line)
 
 
 if __name__ == '__main__':

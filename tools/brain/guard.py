@@ -51,7 +51,8 @@ and the text of `bash -c` is a command line of its own. A call the guard itself 
 is refused, and told why.
 Known limits (a guardrail against slips, not a sandbox): paths and words built at run time, `pushd`, a `cd` in a subshell taken as
 lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), a push inside a
-script file (or a program's code for another repo than the app's), a `.git/config` edited directly, and a file written and then run.
+script file or another program's code, indirect config changes (sections, includes, global config or editing `.git/config`),
+shell features like here-strings or shell-based git aliases, and a file written and then run.
 
     python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
@@ -146,15 +147,16 @@ WRAPPERS = {'env': {'-u', '--unset', '-C', '--chdir', '-S', '--split-string'}, '
 SHELL_C = appguard.SHELLS  # `<shell> -c '<cmd>'` runs <cmd>
 
 
-def _command(words):
-    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
-    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
-    i = 0
+def _split_command(words):
+    """(the command words from the program name on, {var: value} from leading and `env` assignments)."""
+    i, env = 0, {}
     while i < len(words):
         redirect = REDIRECT.match(words[i])
         if redirect:
             i += 1 if redirect.end() < len(words[i]) else 2
         elif ASSIGNMENT.match(words[i]):
+            name, _, value = words[i].partition('=')
+            env[name] = value
             i += 1
         elif words[i] in WRAPPERS:
             options, i = WRAPPERS[words[i]], i + 1
@@ -162,7 +164,13 @@ def _command(words):
                 i += 2 if words[i] in options else 1
         else:
             break
-    return words[i:]
+    return words[i:], env
+
+
+def _command(words):
+    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
+    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
+    return _split_command(words)[0]
 
 
 def _shell_command(words):
@@ -490,10 +498,18 @@ class _Judge:
         self.tagged, self.passed, self.app = False, set(), appguard.App()
         self.stop = stopguard.Stop(self.app, own or stopguard.Own())
 
+    def _with_env(self, env, fn):
+        saved = dict(self.app.set)
+        self.app.set.update(env)
+        try:
+            return fn()
+        finally:
+            self.app.set = saved
+
     def line(self, text, cwd, whole=True):
         """The sentence that refuses the command line `text` run from `cwd`, or None. `whole`: lines that are commands only if
         the reader misread `text` are judged too, each alone."""
-        key = (text, cwd, whole, self.tagged)
+        key = (text, cwd, whole, self.tagged, tuple(sorted(self.app.set.items())))
         if key in self.passed:  # text inside text inside text is judged once, not once per way to it
             return None
         self.passed.add(key)
@@ -515,21 +531,22 @@ class _Judge:
         return None
 
     def heredocs(self, command, cwd):
+        _, outer_env = _split_command(_words(command.text))
         for heredoc in command.heredocs:
             kind = _heredoc_kind(command, heredoc)
             if kind == 'script' and _names_test_folder(heredoc.body, ''):
                 return REFUSE_SECRET
             refused = ((heredoc.bare and self.commands(shellread.body_commands(heredoc.body), cwd))
-                       or (kind == 'judge' and self.line(shellread.shell_text(heredoc), cwd)))
+                       or (kind == 'judge' and self._with_env(outer_env, lambda: self.line(shellread.shell_text(heredoc), cwd))))
             if refused:
                 return refused
         return None
 
     def command(self, segment, cwd):
         """Judges one simple command, without its heredocs and the substitutions in it."""
-        words = _command(_words(segment))
+        words, outer_env = _split_command(_words(segment))
         inner = _shell_command(words)
-        refused = self.line(inner, cwd) if inner is not None else None
+        refused = self._with_env(outer_env, lambda: self.line(inner, cwd)) if inner is not None else None
         if refused:
             return refused
         git = _git(words)

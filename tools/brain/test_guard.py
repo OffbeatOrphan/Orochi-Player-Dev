@@ -67,6 +67,9 @@ REFUSED = [
     ('python3 -m askallow windo? req-1', 'Allow answers'),
     # skipping the check before a push (.githooks/pre-push)
     ('git push --no-verify origin feature-x', 'tell the lead'),
+    ('git push --no-verify -o -h origin feature-x', 'tell the lead'),
+    ('git push --no-verify -o --help origin feature-x', 'tell the lead'),
+    ('git push --no-verify -- -h', 'tell the lead'),
     ('git push --no-verif origin feature-x', 'tell the lead'),
     ('git push --no-veri origin feature-x', 'tell the lead'),
     ('git push --no-v origin feature-x', 'tell the lead'),
@@ -74,13 +77,17 @@ REFUSED = [
     ("bash -c 'git push --no-verify origin feature-x'", 'tell the lead'),
     ('git -c alias.p="push --no-verify" p origin feature-x', 'tell the lead'),
     ('KP_SKIP_FAST_GUARD=1 git push origin feature-x', 'tell the lead'),
+    ('KP_SKIP_FAST_GUARD=1 git push -o -h origin feature-x', 'tell the lead'),
     ('env KP_SKIP_FAST_GUARD=1 git push origin feature-x', 'tell the lead'),
     ('export KP_SKIP_FAST_GUARD=1 && git push origin feature-x', 'tell the lead'),
     ('KP_SKIP_FAST_GUARD=1; export KP_SKIP_FAST_GUARD; git push origin feature-x', 'tell the lead'),
     ("KP_SKIP_FAST_GUARD=1 bash -c 'git push origin feature-x'", 'tell the lead'),
+    ("KP_SKIP_FAST_GUARD=1 /bin/bash -c 'git push origin feature-x'", 'tell the lead'),
+    ("KP_SKIP_FAST_GUARD=1 bash <<'EOF'\ngit push origin feature-x\nEOF", 'tell the lead'),
     ("env KP_SKIP_FAST_GUARD=1 bash -c 'git push origin feature-x'", 'tell the lead'),
     ('env -S "KP_SKIP_FAST_GUARD=1 git push origin feature-x"', 'tell the lead'),
     ('git -c core.hooksPath=/dev/null push origin feature-x', 'tell the lead'),
+    ('git -c core.hooksPath=/dev/null push -o --help origin feature-x', 'tell the lead'),
     ('git -c core.hooksPath= push origin feature-x', 'tell the lead'),
     ('git -c CORE.HOOKSPATH=/tmp/empty push origin feature-x', 'tell the lead'),
     ('git --config-env=core.hooksPath=H push origin feature-x', 'tell the lead'),
@@ -90,6 +97,9 @@ REFUSED = [
     ("export GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" && git push origin feature-x", 'tell the lead'),
     ('env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin feature-x', 'tell the lead'),
     ('git config core.hooksPath /dev/null', 'tell the lead'),
+    ('git config core.hooksPath -h', 'tell the lead'),
+    ('git config core.hooksPath --help', 'tell the lead'),
+    ('git config --comment -h core.hooksPath /dev/null', 'tell the lead'),
     ('git config --local core.hooksPath ""', 'tell the lead'),
     ('git config --global core.hooksPath /tmp/hooks', 'tell the lead'),
     ('git config -f .git/config core.hooksPath /dev/null', 'tell the lead'),
@@ -141,7 +151,14 @@ ALLOWED = [
     'git push origin feature-x',
     'git push -u origin HEAD',
     'git push --no-verbose origin feature-x',
+    'git push --help',
+    'git send-pack -h',
+    'git config --help',
     'git config core.hooksPath .githooks',
+    'git config core.hooksPath .githooks/',
+    'git config core.hooksPath ./.githooks',
+    'git -c core.hooksPath=.githooks/ push origin feature-x',
+    'git -c core.hooksPath=./.githooks push origin feature-x',
     'git config --local core.hooksPath .githooks',
     'git config set core.hooksPath .githooks',
     'git config core.hooksPath',
@@ -151,6 +168,9 @@ ALLOWED = [
     'git config --unset user.name',
     'KP_SKIP_FAST_GUARD=1 git status',
     'export KP_SKIP_FAST_GUARD=1 && git commit -m "ok"',
+    'env FOO=bar git commit -m "git push --no-verify"',
+    'env FOO=bar gh pr create --draft --base main --title "x" --body "git config --unset core.hooksPath"',
+    "bash -c 'export KP_SKIP_FAST_GUARD=1; git status' && git push origin feature-x",
     'git tag -l',
     'git fetch origin',
     'gh pr view 14',
@@ -344,6 +364,14 @@ class GuardTest(unittest.TestCase):
                     self.assertIn('tell the lead', out.get('reason', ''))
                 else:
                     self.assertEqual(out, {}, out)
+
+    def test_honest_env_bash_cd_push_from_outside_repo_passes(self):
+        for cmd in (
+            f"FOO=bar bash -c 'cd {REPO} && git push origin feature-x'",
+            f"env FOO=bar bash -c 'cd {REPO} && git push origin feature-x'",
+        ):
+            with self.subTest(cmd):
+                self.assertEqual(self.bench.ask('Bash', {'command': cmd}, cwd='/tmp'), (0, ''))
 
     def test_main_is_closed_once_the_repo_is_private(self):
         bench = Bench()

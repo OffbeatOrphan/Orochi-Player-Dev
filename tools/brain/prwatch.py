@@ -9,8 +9,8 @@ GitHub (`git ls-remote`) it answers STILL RUNNING. `--watch` ends at once on a p
 line says how it stands, and the exit code says the same:
 
     0  PASSED, or STILL RUNNING (also when the time is up): read the line, no exit code calls running tests a failure
-    1  FAILED: every required check has ended, and one or more did not pass
-    2  CANNOT TELL: GitHub did not answer, or there is no such pull request
+    1  FAILED: one or more required checks did not pass (once the rest have ended, or the pull request closed/merged)
+    2  CANNOT TELL: GitHub did not answer, there is no such pull request, or it closed/merged before checks finished
 """
 import argparse
 import json
@@ -21,9 +21,8 @@ import sys
 import time
 
 REPO = 'OffbeatOrphan/Orochi-Player-Dev'
-REPO_URL = f'https://github.com/{REPO}.git'
 REQUIRED = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), '.github', 'required-checks.txt')
-FIELDS = 'number,title,state,isDraft,mergeable,headRefName,headRefOid,statusCheckRollup'
+FIELDS = 'number,title,state,isDraft,mergeable,isCrossRepository,headRepository,headRepositoryOwner,headRefName,headRefOid,statusCheckRollup'
 PASSED, RUNNING, FAILED, CANNOT_TELL = 'PASSED', 'STILL RUNNING', 'FAILED', 'CANNOT TELL'
 EXITS = {PASSED: 0, RUNNING: 0, FAILED: 1, CANNOT_TELL: 2}
 ZERO_TIME = '0001-01-01T00:00:00Z'  # Go's zero time, which gh prints when a field is unset
@@ -55,10 +54,25 @@ def standing(name, checks):
     return 'passed' if ended == 'success' else ended
 
 
-def branch_commit(branch):
-    """The commit SHA of `branch` on GitHub, '' when the branch is gone, or raises when GitHub did not answer."""
+def branch_repo(pr):
+    """owner/name of the repo holding the pull request's branch, or raises when it cannot be known."""
+    cross = pr['isCrossRepository']
+    if not isinstance(cross, bool):
+        raise ValueError('bad isCrossRepository')
+    if not cross:
+        return REPO
+    head_repo = pr.get('headRepository') or {}
+    owner = (pr.get('headRepositoryOwner') or {}).get('login')
+    slug = head_repo.get('nameWithOwner') or (f"{owner}/{head_repo['name']}" if owner and head_repo.get('name') else '')
+    if not isinstance(slug, str) or not re.fullmatch(r'[\w.-]+/[\w.-]+', slug):
+        raise RuntimeError("cannot tell which repo the pull request's branch is in")
+    return slug
+
+
+def branch_commit(repo, branch):
+    """The commit SHA of `branch` in `repo` on GitHub, '' when the branch is gone, or raises when GitHub did not answer."""
     ref = f'refs/heads/{branch}'
-    done = subprocess.run(['git', 'ls-remote', '--', REPO_URL, ref], capture_output=True, text=True, timeout=60,
+    done = subprocess.run(['git', 'ls-remote', '--', f'https://github.com/{repo}.git', ref], capture_output=True, text=True, timeout=60,
                           stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
     if done.returncode:
         reason = (done.stderr.strip() or 'GitHub gave no reason').splitlines()[-1]
@@ -82,14 +96,14 @@ def _look(number):
             return CANNOT_TELL, f"pull request {number}: {(done.stderr.strip() or 'GitHub gave no reason').splitlines()[-1]}", False
         pr = json.loads(done.stdout)
         state, head = pr['state'], pr['headRefOid']
-        if not head:
-            raise ValueError('missing commit')
+        if not isinstance(state, str) or not state or not isinstance(head, str) or not head:
+            raise ValueError('missing state or commit')
         ended = state != 'OPEN'
         if not ended:
             branch = pr['headRefName']
-            if not branch:
+            if not isinstance(branch, str) or not branch:
                 raise ValueError('missing branch')
-            newest = branch_commit(branch)
+            newest = branch_commit(branch_repo(pr), branch)
             if newest and newest != head.lower():
                 return (RUNNING,
                         f"pull request {number} ({pr['title']}), branch {branch} is at {newest[:10]}, "
@@ -108,6 +122,10 @@ def _look(number):
     waiting = [f'{name} ({how})' for name, how in found.items() if how in ('running', 'not started')]
     bad = [f'{name} ({how})' for name, how in found.items() if how not in ('passed', 'running', 'not started')]
     if waiting:
+        if ended:
+            if bad:
+                return FAILED, f"{about}: {', '.join(bad)}; did not finish: {', '.join(waiting)}", ended
+            return CANNOT_TELL, f"{about}: did not finish: {', '.join(waiting)}", ended
         more = f"; already ended without passing: {', '.join(bad)}" if bad else ''
         if pr.get('mergeable') == 'CONFLICTING':
             more += '; it has conflicts with main, and GitHub starts no tests until they are solved'

@@ -38,7 +38,8 @@ Everything else passes unseen, and reads always do. GitHub is never asked. When 
 could be the app's is refused.
 
 Known limits (each one an agent's way around doors 1 and 2 on purpose; door 1, door 3 and the lookout stay):
-- a push inside a script file (`bash script.sh`, `python3 x.py`, `make`), through a pipe (`... | bash`), or by words it builds (`'pu' + 'sh'`), or `.git/config` edited directly;
+- a push inside a script file (`bash script.sh`, `python3 x.py`, `make`), through a pipe (`... | bash`), by words it builds (`'pu' + 'sh'`),
+  or through indirect config or shell features (config sections or includes, global config, editing `.git/config`, here-strings, shell-based git aliases);
 - a push on another computer (ssh), a command in an array or a shell function's arguments, another program called git;
 - a function, alias or variable a shell's start-up file gives git, and curl's own ~/.curlrc;
 - a text changed through graphql by its number, text in a project, another name GitHub forwards to the app's repo;
@@ -130,7 +131,7 @@ WRAPPER_VALUES = {name: set(options.split()) for name, options in {
                    '--working-directory --on-active --on-boot --on-startup --on-unit-active --on-unit-inactive --on-calendar '
                    '--on-clock-change --on-timezone-change --timer-property --path-property --socket-property --service-type --capsule',
     'systemd-inhibit': '--what --who --why --mode'}.items()}
-TAKES_TEXT = {'env', 'eval', 'watch', 'flock', 'script', 'parallel', *SHELLS}  # a command line as one word
+TAKES_TEXT = {'eval', 'watch', 'flock', 'script', 'parallel', *SHELLS}  # a command line as one word
 OWNERS_KEY = re.compile(r'(?<![\w.-])ck-owner(?![\w.-])')
 RELEASE = re.compile(r'(?<![\w.-])release\.py(?![\w.-])')
 RELEASE_WORD = r'(?:open|ship|sign|finish|withdraw)'
@@ -206,35 +207,63 @@ def no_verify(args):
     return any(len(opt) > 5 and '--no-verify'.startswith(opt) for w in args for opt in (w.partition('=')[0],))
 
 
+def _is_githooks(path):
+    """Whether `path` names `.githooks` (allowing `.githooks/`, `./.githooks`, etc.)."""
+    return bool(path) and posixpath.normpath(path) == '.githooks'
+
+
+def _has_help(args, values):
+    """Whether `-h` or `--help` is an option (not after `--` or another option's value)."""
+    it = iter(args)
+    for w in it:
+        if w == '--':
+            return False
+        if w in ('-h', '--help'):
+            return True
+        if w in values:
+            next(it, None)
+    return False
+
+
+def _env_split_texts(words):
+    """The `-S` / `--split-string` text(s) of `env`, before the wrapped command."""
+    out, it = [], iter(words)
+    for w in it:
+        if w in ('-S', '--split-string'):
+            if v := next(it, ''):
+                out.append(v)
+        elif w.startswith('-'):
+            if takes_value('env', w):
+                next(it, None)
+        elif not ASSIGNMENT.fullmatch(w):
+            break
+    return out
+
+
 def skips_hooks_config(args):
     """Whether `git config <args>` unsets `core.hooksPath` or sets it to anything other than `.githooks`."""
-    if {'--help', '-h'} & set(args):
-        return False
-    sub = args[0] if args and args[0] in ('set', 'unset', 'get', 'list') else ''
+    sub = args[0] if args[:1] and args[0] in ('set', 'unset', 'get', 'list') else ''
     if sub in ('get', 'list'):
         return False
-    options, words, rest = set(), [], list(args[1:] if sub else args)
-    while rest:
-        word = rest.pop(0)
+    options, words, it = set(), [], iter(args[1:] if sub else args)
+    for word in it:
         if word == '--':
-            words.extend(rest)
+            words.extend(it)
             break
-        if word.startswith('-') and word != '-':
+        if word.startswith('-') and word != '-' and not (words and word in ('-h', '--help')):
             name, eq, _ = word.partition('=')
             options.add(name)
-            if not eq and name in CONFIG_VALUES and rest:
-                rest.pop(0)
+            if not eq and name in CONFIG_VALUES:
+                next(it, None)
         else:
             words.append(word)
-    if not words or words[0].lower() != 'core.hookspath':
+    if options & {'--help', '-h'} or not words or words[0].lower() != 'core.hookspath':
         return False
     if sub == 'unset' or options & {'--unset', '--unset-all'}:
         return True
     if not sub and options & CONFIG_READS:
         return False
-    if sub == 'set':
-        return len(words) < 2 or words[1] != '.githooks'
-    return len(words) >= 2 and words[1] != '.githooks'
+    return (len(words) < 2 or not _is_githooks(words[1])) if sub == 'set' else (len(words) >= 2 and not _is_githooks(words[1]))
 
 
 def ask(folder, *command, env=None):
@@ -560,10 +589,6 @@ class App:
                 self.set[k] = None if v is None or k in call.appends and old is None else (old if k in call.appends else '') + self.expand(v)
             for k in call.env:
                 self.said[k] = self.said.get(k, ()) + (call.raw or call.text,)
-        if name == 'unset':
-            for w in call.words[1:]:
-                if not w.startswith('-'):
-                    self.set.pop(w, None)
         if name in ('cd', 'pushd', 'popd') and not call.writes:
             self.go(call, whole)
             return None
@@ -594,16 +619,6 @@ class App:
             return None if self.practised else REFUSE_RELEASE
         if name in WRAPPERS:
             return self.wrapper(call, whole, depth)
-        if name in SHELLS and call.env:
-            kind, text = shell_input(call.words)
-            if kind == 'text' and text:
-                for command in shellread.commands(text)[0]:
-                    inner = _Call(command.text, text[command.start:command.end] if command.reader.text == text else command.text, call.cwd)
-                    inner.env = {**call.env, **inner.env}
-                    inner.wrapped = True
-                    refused = self.judge(inner, whole, depth + 1)
-                    if refused:
-                        return refused
         if name.startswith('git-'):
             call.words[:1] = ['git', name[4:]]
             name = 'git'
@@ -808,12 +823,12 @@ class App:
         words = call.words[1:]
         if call.name == 'find':
             words = next((words[i + 1:] for i, w in enumerate(words) if w in ('-exec', '-execdir', '-ok', '-okdir')), [])
-        texts = [' '.join(words)] if call.name == 'eval' else [w for w in words if re.search(r'\s', w)] if TAKES_TEXT & {call.name, *map(os.path.basename, words)} else []
-        extra_env = {**call.env, **{m[1]: m[2] for m in map(ASSIGNMENT.fullmatch, words) if m}}
+        texts = ([' '.join(words)] if call.name == 'eval'
+                 else _env_split_texts(words) if call.name == 'env'
+                 else [w for w in words if re.search(r'\s', w)] if TAKES_TEXT & {call.name, *map(os.path.basename, words)} else [])
         for text in texts:
             for command in shellread.commands(text)[0]:
                 inner = _Call(command.text, text[command.start:command.end] if command.reader.text == text else command.text, call.cwd)
-                inner.env = {**extra_env, **inner.env}
                 inner.wrapped = True
                 refused = self.judge(inner, whole, depth + 1)
                 if refused:
@@ -961,7 +976,7 @@ class App:
 
     def skips_push_check(self, call, command, args, given):
         """Why a push skips `.githooks/pre-push` (for every repo), or None."""
-        if {'--help', '-h'} & set(args):
+        if _has_help(args, mainguard.PUSH_VALUES):
             return None
         if command not in ('push', 'subtree'):
             return REFUSE_PUSH_CHECK.format(f'`git {command}` runs no check')
@@ -977,7 +992,7 @@ class App:
                 return REFUSE_PUSH_CHECK.format('`--config-env` may change `core.hooksPath` and skip the check')
             if option == '-c':
                 key, eq, setting = value.partition('=')
-                if key.strip().lower() == 'core.hookspath' and (not eq or setting.strip() != '.githooks'):
+                if key.strip().lower() == 'core.hookspath' and (not eq or not _is_githooks(setting.strip())):
                     return REFUSE_PUSH_CHECK.format('`-c core.hooksPath=...` sets another hooks folder')
         for key, value in env.items():
             if not key.startswith('GIT_CONFIG_'):
