@@ -150,17 +150,21 @@ impl InstallLink {
         Err(Problem::NothingPlays)
     }
 
-    /// An address goes to `mpv` or is asked only when it stays under Codename: Kaiju's own link.
-    fn own(&self, url: Option<Url>) -> Result<Url, Problem> {
+    /// The address at this link's own host for what Codename: Kaiju names, which can have another address set for
+    /// itself. It goes to `mpv` or is asked only when it stays under the link.
+    fn own(&self, named: Option<Url>) -> Result<Url, Problem> {
+        let named = named
+            .filter(|named| named.username().is_empty() && named.password().is_none())
+            .ok_or(Problem::NothingPlays)?;
+        let mut url = self.0.clone();
+        url.set_path(named.path());
+        url.set_query(named.query());
         let base = self.0.path().trim_end_matches(MANIFEST);
-        let prefix = format!("{base}/");
-        url.filter(|url| {
-            url.origin() == self.0.origin()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.path().starts_with(&prefix)
-        })
-        .ok_or(Problem::NothingPlays)
+        if url.path().starts_with(&format!("{base}/")) {
+            Ok(url)
+        } else {
+            Err(Problem::NothingPlays)
+        }
     }
 }
 

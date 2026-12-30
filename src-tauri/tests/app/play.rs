@@ -73,6 +73,25 @@ fn play_waits_for_a_video_and_the_place_is_there_after_a_restart() {
 }
 
 #[test]
+fn only_the_address_of_the_link_is_asked_whatever_address_kaiju_names() {
+    let server = server();
+    let other = StandIn::start();
+    let list = json!({ "streams": [{ "url": other.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    server.redirect(ENTRY, 302, &other.url(LATER));
+    server.redirect(LATER, 302, &other.url(VIDEO));
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+    assert!(
+        window
+            .told()
+            .contains(&json!(["loadfile", server.url(VIDEO)]))
+    );
+    assert_eq!(other.request_count(), 0);
+}
+
+#[test]
 fn an_episode_is_asked_for_by_season_and_number_and_has_its_own_place() {
     let window = Window::open_ready(&server());
     window.mpv(json!({ "length": 3000.0, "at": [600.0], "then": "close" }));

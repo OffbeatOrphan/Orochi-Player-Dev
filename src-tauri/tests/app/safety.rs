@@ -237,6 +237,8 @@ fn kaiju_entries_and_redirects_stay_within_install_path_without_credentials() {
         ),
         format!("http://user@{}/stremio/secret-link/play/v", server.host()),
         format!("http://:pass@{}/stremio/secret-link/play/v", server.host()),
+        // Only in a web address does a backslash part a path, so this one leaves the link when it becomes one.
+        r"other:/stremio/secret-link/..\..\other-app/play/v".to_owned(),
     ];
     for url in bad_entries {
         server.answer(
