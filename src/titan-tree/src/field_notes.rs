@@ -126,6 +126,13 @@ impl FieldNotes {
         memory.secrets.sort_by(|a, b| b.len().cmp(&a.len()));
     }
 
+    /// What `mpv` told about itself holds only while that `mpv` is open.
+    pub fn forget_mpv(&self) {
+        let mut memory = self.memory.lock().unwrap();
+        memory.version = None;
+        memory.paused = false;
+    }
+
     /// A problem outside a showing: what was asked for, and of what.
     /// While a video plays, it waits in memory until the showing ends.
     pub fn problem(&self, asked: &'static str, of: Option<&str>, problem: Problem) {

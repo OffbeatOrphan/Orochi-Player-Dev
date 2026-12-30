@@ -680,3 +680,80 @@ fn a_problem_while_playing_waits_for_the_showing_to_end() {
     assert_eq!(notes[1]["season"], 1);
     assert_eq!(notes[1]["episode"], 1);
 }
+
+#[test]
+fn mpv_version_and_paused_are_forgotten_between_runs() {
+    let server = server();
+    let window = Window::open_ready_with_freeze(&server, Duration::from_millis(10));
+    let mpv_path = window.folder().with_file_name("mpv");
+
+    // Run 1 reports a version and exits while paused.
+    let first_mpv = r#"#!/usr/bin/env python3
+import json, os, socket, sys
+client = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--input-ipc-client='))
+fd = int(client.removeprefix('fd://'))
+sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+os.close(fd)
+def say(**event):
+    sock.sendall((json.dumps(event) + '\n').encode())
+for line in sock.makefile():
+    cmd = json.loads(line)['command']
+    if cmd[0] == 'observe_property' and cmd[2] == 'mpv-version':
+        say(event='property-change', name='mpv-version', data='mpv v0.42.0')
+    if cmd[0] == 'loadfile':
+        say(event='start-file')
+        say(event='property-change', name='duration', data=9000.0)
+        say(event='playback-restart')
+        say(event='property-change', name='time-pos', data=9.8)
+        say(event='property-change', name='time-pos', data=10.0)
+        say(event='property-change', name='pause', data=True)
+        say(event='end-file', reason='quit')
+        os._exit(0)
+"#;
+    fs::write(&mpv_path, first_mpv).unwrap();
+    fs::set_permissions(&mpv_path, fs::Permissions::from_mode(0o755)).unwrap();
+    window.call("play", dune()).unwrap();
+
+    // Run 2 fails before mpv opens (unknown list for another title).
+    let mut bad = severance();
+    bad["source"] = json!(1);
+    window.call("play", bad).unwrap_err();
+
+    // Run 3 opens a new mpv that reports neither version nor pause=false, then freezes.
+    let second_mpv = r#"#!/usr/bin/env python3
+import json, os, socket, sys, time
+client = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--input-ipc-client='))
+fd = int(client.removeprefix('fd://'))
+sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+os.close(fd)
+def say(**event):
+    sock.sendall((json.dumps(event) + '\n').encode())
+for line in sock.makefile():
+    cmd = json.loads(line)['command']
+    if cmd[0] == 'loadfile':
+        say(event='start-file')
+        say(event='property-change', name='duration', data=9000.0)
+        say(event='playback-restart')
+        say(event='property-change', name='time-pos', data=9.8)
+        say(event='property-change', name='time-pos', data=10.0)
+        say(event='property-change', name='paused-for-cache', data=True)
+        time.sleep(0.03)
+        say(event='property-change', name='paused-for-cache', data=False)
+        say(event='property-change', name='time-pos', data=20.0)
+        say(event='end-file', reason='quit')
+        os._exit(0)
+"#;
+    fs::write(&mpv_path, second_mpv).unwrap();
+    fs::set_permissions(&mpv_path, fs::Permissions::from_mode(0o755)).unwrap();
+    window.call("play", dune()).unwrap();
+
+    let showings: Vec<_> = notes(&window)
+        .into_iter()
+        .filter(|n| n["note"] == "showing")
+        .collect();
+    assert_eq!(showings.len(), 3, "{showings:?}");
+    assert_eq!(showings[0]["mpv"], "mpv v0.42.0");
+    assert_eq!(showings[1]["mpv"], Value::Null);
+    assert_eq!(showings[2]["mpv"], Value::Null);
+    assert_eq!(showings[2]["freeze_count"], 1);
+}

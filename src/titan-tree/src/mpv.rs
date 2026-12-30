@@ -197,6 +197,7 @@ pub(crate) struct Mpv {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
+        self.notes.forget_mpv();
         self.running.clear(&self.active);
         if !self.active.reap_if_exited() {
             self.active.stop(DROP_WAIT);
@@ -301,6 +302,7 @@ impl Mpv {
             return Err(Problem::MpvFailed);
         }
         let (events, socket) = stream.into_split();
+        notes.forget_mpv();
         let mut mpv = Self {
             running: running.clone(),
             active,
