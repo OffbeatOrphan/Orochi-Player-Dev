@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use tauri::{Builder, Manager, RunEvent, Runtime, State};
 use titan_tree::{
-    Choice, Episode, Kind, Outside, Place, SetupInput, SetupProblems, SetupState, TitanTree, Title,
-    TitlePage,
+    Choice, Episode, Kind, Outside, Place, SetupInput, SetupProblems, SetupState, Source,
+    TitanTree, Title, TitlePage,
 };
 
 /// Names another settings folder, for trying the app without touching the real one.
@@ -59,10 +59,19 @@ fn place(titan: State<'_, TitanTree>, choice: Choice) -> Option<Place> {
     titan.place(&choice)
 }
 
+#[tauri::command]
+async fn sources(titan: State<'_, TitanTree>, choice: Choice) -> Result<Vec<Source>, String> {
+    titan.sources(&choice).await.map_err(|p| p.to_string())
+}
+
 /// Answers when `mpv` has closed.
 #[tauri::command]
-async fn play(titan: State<'_, TitanTree>, choice: Choice) -> Result<(), String> {
-    titan.play(&choice).await.map_err(|p| p.to_string())
+async fn play(
+    titan: State<'_, TitanTree>,
+    choice: Choice,
+    source: Option<usize>,
+) -> Result<(), String> {
+    titan.play(&choice, source).await.map_err(|p| p.to_string())
 }
 
 /// The app on any runtime, so a test drives the same commands as the window.
@@ -79,6 +88,7 @@ pub fn app<R: Runtime>(builder: Builder<R>, titan: TitanTree) -> Builder<R> {
             saved_season,
             season,
             place,
+            sources,
             play,
         ])
 }

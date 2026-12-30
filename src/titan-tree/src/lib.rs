@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub use places::Place;
-pub use play::{Choice, EpisodeNumber};
+pub use play::{Choice, EpisodeNumber, Source};
 pub use problem::Problem;
 pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};
@@ -28,7 +28,7 @@ use tmdb::TMDB;
 use kaiju::InstallLink;
 use once::Once;
 use places::Places;
-use play::Playing;
+use play::{Listed, Playing};
 use saved::Saved;
 use settings::{Settings, SettingsFile};
 
@@ -47,6 +47,7 @@ pub struct TitanTree {
     places: Places,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
+    listed: Mutex<Option<Listed>>,
 }
 
 /// What Titan Tree reaches outside itself, so a test can put a stand-in there.
@@ -82,6 +83,7 @@ impl TitanTree {
             once: Once::default(),
             one_at_a_time: tokio::sync::Mutex::default(),
             playing: Mutex::default(),
+            listed: Mutex::default(),
             settings: Mutex::new(file.read()),
             file,
             folder,

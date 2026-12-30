@@ -33,6 +33,10 @@ struct Streams {
 #[derive(Deserialize)]
 pub(crate) struct Stream {
     pub url: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
 }
 
 impl InstallLink {

@@ -81,4 +81,12 @@ export interface Place {
 export const place = (choice: Choice) => invoke<Place | null>('place', { choice });
 
 /** Answers when `mpv` has closed. Rejects with a message for the viewer. */
-export const play = (choice: Choice) => invoke<void>('play', { choice });
+export const play = (choice: Choice, source?: number) => invoke<void>('play', { choice, source });
+
+export interface Source {
+  name: string;
+  details: string;
+}
+
+/** Everything there is to play, best first. Play one by its number in this list. */
+export const sources = (choice: Choice) => invoke<Source[]>('sources', { choice });

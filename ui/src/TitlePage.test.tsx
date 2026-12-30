@@ -30,6 +30,10 @@ const episode = (season: number, number: number): Episode => ({
 
 beforeEach(() => {
   window.scrollTo = vi.fn() as typeof window.scrollTo;
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.open = true;
+  };
 });
 afterEach(() => {
   cleanup();
@@ -125,4 +129,39 @@ test('what stops a play is said beside the button, which works again', async () 
   await user.click(await screen.findByRole('button', { name: 'Play' }));
   expect((await screen.findByRole('alert')).textContent).toBe('mpv is not installed.');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
+});
+
+test('Sources lists what there is over the page, and picking one plays it', async () => {
+  const played: unknown[] = [];
+  const user = await open('Dune', {
+    title_page: () => PAGE,
+    sources: () => [
+      { name: 'Pulse Hunt', details: 'The first that plays' },
+      { name: '4K', details: 'Remux' },
+    ],
+    play: ({ source }) => void played.push(source),
+  });
+  await user.click(await screen.findByRole('button', { name: 'Sources' }));
+  await user.click(await screen.findByRole('button', { name: /4K.*Remux/ }));
+  expect(played).toEqual([1]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Play' }));
+  expect(played).toEqual([1, undefined]);
+});
+
+test('an empty list and a failed one are said in the sheet, and closing it leaves the page', async () => {
+  let answer: () => unknown = () => [];
+  const user = await open('Dune', { title_page: () => PAGE, sources: () => answer() });
+  await user.click(await screen.findByRole('button', { name: 'Sources' }));
+  expect(await screen.findByText(/found nothing to play/)).toBeTruthy();
+  // A real window moves the focus into the sheet by itself.
+  const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
+  close.focus();
+  await user.keyboard('{Escape}');
+  expect(screen.getByText('Sand.')).toBeTruthy();
+  await user.click(close);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  answer = () => Promise.reject('Codename: Kaiju did not answer.');
+  await user.click(screen.getByRole('button', { name: 'Sources' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Codename: Kaiju did not answer.');
 });

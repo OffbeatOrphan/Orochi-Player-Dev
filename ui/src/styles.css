@@ -431,6 +431,90 @@ h1 {
   color: var(--text-soft);
 }
 
+.second-button {
+  height: 44px;
+  margin-left: 12px;
+  padding: 0 20px;
+  border: 1px solid var(--glass-border);
+  border-radius: 22px;
+  background: rgb(255 255 255 / 0.14);
+  font-weight: 600;
+}
+
+.second-button:hover:enabled {
+  background: rgb(255 255 255 / 0.22);
+}
+
+.second-button:disabled {
+  opacity: 0.6;
+}
+
+.sheet {
+  width: min(760px, calc(100vw - 40px));
+  max-height: 80vh;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--raised);
+  color: inherit;
+}
+
+.sheet::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.sheet-inside {
+  position: relative;
+  padding: 24px;
+}
+
+.sheet-inside > .second-button {
+  position: absolute;
+  top: 18px;
+  right: 24px;
+}
+
+.sheet h2 {
+  margin: 0 0 20px;
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.sheet ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 16px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+  white-space: pre-line;
+}
+
+.source:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.source-name {
+  font-weight: 600;
+}
+
+.source-details {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

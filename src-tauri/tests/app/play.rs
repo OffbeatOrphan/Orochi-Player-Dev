@@ -195,3 +195,39 @@ fn the_link_is_never_among_the_words_mpv_is_started_with() {
     assert!(started.contains("--force-media-title=Dune"), "{started}");
     assert!(!started.contains("secret"), "{started}");
 }
+
+#[test]
+fn a_source_chosen_from_the_list_plays_and_keeps_the_same_place() {
+    let server = server();
+    let entry = "/stremio/secret-link/play/stream/big?t=c";
+    let video = "/stremio/secret-link/play/v?path=big";
+    let list = json!({ "streams": [
+        { "name": "Pulse Hunt", "title": "The first that plays", "url": server.url(ENTRY) },
+        { "name": "4K", "title": "Remux\n80 GB", "url": server.url(entry) }
+    ] });
+    server.answer(LIST, 200, &list.to_string());
+    server.send_on(entry, &server.url(video));
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [500.0], "then": "close" }));
+
+    let listed = window.call("sources", dune()).unwrap();
+    let shown = json!([
+        { "name": "Pulse Hunt", "details": "The first that plays" }, { "name": "4K", "details": "Remux\n80 GB" }
+    ]);
+    assert_eq!(listed, shown);
+    let mut second = dune();
+    second["source"] = json!(1);
+    window.call("play", second).unwrap();
+    assert!(
+        window
+            .told()
+            .contains(&json!(["loadfile", server.url(video)]))
+    );
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 500.0);
+
+    // The list was another title's, so its numbers mean nothing here.
+    let mut other = severance();
+    other["source"] = json!(1);
+    let problem = window.call("play", other).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("found nothing to play"));
+}

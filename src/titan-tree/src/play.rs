@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::kaiju::Stream;
 use crate::mpv::{self, Event, Mpv};
 use crate::places::Place;
 use crate::{Kind, Problem, TitanTree, TitlePage};
@@ -46,6 +47,19 @@ impl Choice {
     }
 }
 
+/// One entry of the list the viewer can choose from, in Codename: Kaiju's own words and order.
+#[derive(Clone, Debug, Serialize)]
+pub struct Source {
+    pub name: String,
+    pub details: String,
+}
+
+/// The list the viewer last asked for. The addresses stay here: they are secret.
+pub(crate) struct Listed {
+    of: String,
+    addresses: Vec<String>,
+}
+
 /// What plays now, kept up to date in memory.
 pub(crate) struct Playing {
     name: String,
@@ -54,14 +68,31 @@ pub(crate) struct Playing {
 }
 
 impl TitanTree {
+    /// Everything Codename: Kaiju offers for it.
+    pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
+        let streams = self.streams(choice).await?;
+        let addresses = streams.iter().map(|stream| stream.url.clone()).collect();
+        *self.listed.lock().unwrap() = Some(Listed {
+            of: choice.place_name(),
+            addresses,
+        });
+        let source = |stream: Stream| Source {
+            name: stream.name,
+            details: stream.title,
+        };
+        Ok(streams.into_iter().map(source).collect())
+    }
+
     /// Plays it in `mpv` and answers when the window has closed. The place is saved along the way.
-    pub async fn play(&self, choice: &Choice) -> Result<(), Problem> {
+    ///
+    /// `source` is an entry of the last list by its number; without one, Codename: Kaiju picks.
+    pub async fn play(&self, choice: &Choice, source: Option<usize>) -> Result<(), Problem> {
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
             return Err(Problem::AlreadyPlaying);
         };
         let mut mpv = Mpv::open(&self.mpv, &self.folder, &choice.window_title()).await?;
         let address = tokio::select! {
-            address = self.address_to_play(choice) => address,
+            address = self.address_to_play(choice, source) => address,
             () = mpv.closed() => return Ok(()),
         };
         let address = match address {
@@ -149,14 +180,37 @@ impl TitanTree {
         }
     }
 
-    /// The first entry of the title's list, Pulse Hunt, once it has found a copy that plays.
-    async fn address_to_play(&self, choice: &Choice) -> Result<String, Problem> {
-        let link = self.install_link()?;
-        let streams = link
-            .streams(&self.http, &self.stream_id(choice).await?)
-            .await?;
-        let first = streams.into_iter().next().ok_or(Problem::NothingFound)?;
-        link.wait_for_video(&self.http, &first.url).await
+    async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
+        let id = self.stream_id(choice).await?;
+        self.install_link()?.streams(&self.http, &id).await
+    }
+
+    fn listed(&self, choice: &Choice, source: usize) -> Option<String> {
+        let listed = self.listed.lock().unwrap();
+        let listed = listed.as_ref()?;
+        let same = listed.of == choice.place_name();
+        same.then(|| listed.addresses.get(source).cloned())?
+    }
+
+    /// Where the entry's video is, once it has one. The first entry of a list is Pulse Hunt.
+    async fn address_to_play(
+        &self,
+        choice: &Choice,
+        source: Option<usize>,
+    ) -> Result<String, Problem> {
+        let entry = match source {
+            Some(source) => self.listed(choice, source),
+            None => self
+                .streams(choice)
+                .await?
+                .into_iter()
+                .next()
+                .map(|first| first.url),
+        };
+        let entry = entry.ok_or(Problem::NothingFound)?;
+        self.install_link()?
+            .wait_for_video(&self.http, &entry)
+            .await
     }
 
     /// How Codename: Kaiju knows the title: by its IMDb number when it has one.
