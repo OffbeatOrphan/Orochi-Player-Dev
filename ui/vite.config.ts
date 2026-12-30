@@ -6,5 +6,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 5173, strictPort: true },
   build: { outDir: 'dist', emptyOutDir: true },
-  test: { environment: 'jsdom' },
+  // `calls.test-d.ts` holds types only: the compiler tests it.
+  test: { environment: 'jsdom', typecheck: { enabled: true, tsconfig: '../tsconfig.json' } },
 });

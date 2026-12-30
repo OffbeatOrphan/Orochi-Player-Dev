@@ -16,7 +16,7 @@ const SEASON: &str = r#"{"episodes":[
     {"episode_number":1,"name":"Good News","overview":"Mark leads.","runtime":57,"still_path":"/still.jpg"},
     {"episode_number":2,"name":"Half Loop","overview":"","runtime":null,"still_path":null}]}"#;
 
-fn server() -> StandIn {
+pub fn server() -> StandIn {
     let server = working();
     server.answer(&format!("/3/movie/1?{EXTRAS}"), 200, MOVIE);
     server.answer(&format!("/3/tv/1?{EXTRAS}"), 200, SERIES);
