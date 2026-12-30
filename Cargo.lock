@@ -2112,6 +2112,7 @@ name = "orochi-player"
 version = "0.0.1"
 dependencies = [
  "dirs 6.0.0",
+ "rusqlite",
  "serde_json",
  "tauri",
  "tauri-build",
