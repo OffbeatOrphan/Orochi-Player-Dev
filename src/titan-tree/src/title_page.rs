@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 
 use serde::{Deserialize, Serialize};
 
+use crate::imdb::ImdbId;
 use crate::search::year;
 use crate::{Kind, Problem, TitanTree, tmdb};
 
@@ -15,8 +16,8 @@ pub struct TitlePage {
     pub logo: Option<String>,
     /// Empty for a movie. Specials come last.
     pub seasons: Vec<Season>,
-    /// Its IMDb number (`tt1160419`), when it has one.
-    pub imdb: Option<String>,
+    #[serde(default, deserialize_with = "ImdbId::if_sound")]
+    pub(crate) imdb: Option<ImdbId>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,7 +66,8 @@ struct Genre {
 
 #[derive(Deserialize)]
 struct OtherIds {
-    imdb_id: Option<String>,
+    #[serde(default, deserialize_with = "ImdbId::if_sound")]
+    imdb_id: Option<ImdbId>,
 }
 
 #[derive(Deserialize)]
@@ -138,17 +140,9 @@ impl Details {
             backdrop: tmdb::picture("w1280", self.backdrop_path),
             logo,
             seasons,
-            imdb: self
-                .external_ids
-                .and_then(|ids| ids.imdb_id)
-                .filter(|id| is_imdb_id(id)),
+            imdb: self.external_ids.and_then(|ids| ids.imdb_id),
         }
     }
-}
-
-pub(crate) fn is_imdb_id(id: &str) -> bool {
-    id.strip_prefix("tt")
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn length(minutes: Option<u32>) -> Option<String> {
@@ -171,9 +165,7 @@ fn season_name(id: u64, season: u32) -> String {
 impl TitanTree {
     /// The page as it was last time.
     pub fn saved_title_page(&self, kind: Kind, id: u64) -> Option<TitlePage> {
-        let mut page: TitlePage = self.saved.get(&page_name(kind, id))?;
-        page.imdb = page.imdb.filter(|imdb| is_imdb_id(imdb));
-        Some(page)
+        self.saved.get(&page_name(kind, id))
     }
 
     pub async fn title_page(&self, kind: Kind, id: u64) -> Result<TitlePage, Problem> {

@@ -92,9 +92,15 @@ export const sameChoice = (a: Choice, b: Choice) =>
   a.episode?.season === b.episode?.season &&
   a.episode?.number === b.episode?.number;
 
+/** What went wrong, and with which title or episode: a series may have gone on since Play was pressed. */
+export interface PlayProblem {
+  last: Choice;
+  problem: string;
+}
+
 /**
  * Answers when `mpv` has closed, with what was playing last: a series goes on by itself. No answer means `choice`.
- * Rejects with a message for the viewer.
+ * Rejects with a `PlayProblem`.
  */
 export const play = (choice: Choice, source?: number) => invoke<Choice | null>('play', { choice, source });
 

@@ -37,6 +37,7 @@ struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
+    chunked: bool,
 }
 
 type Answers = Arc<Mutex<HashMap<String, Reply>>>;
@@ -97,19 +98,40 @@ impl StandIn {
                         status: 404,
                         headers: Vec::new(),
                         body: String::new(),
+                        chunked: false,
                     });
                     let extra: String = reply
                         .headers
                         .iter()
                         .map(|(k, v)| format!("{k}: {v}\r\n"))
                         .collect();
-                    let _ = write!(
-                        &stream,
-                        "HTTP/1.1 {} x\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{}",
-                        reply.status,
-                        reply.body.len(),
-                        reply.body
-                    );
+                    if reply.chunked {
+                        if write!(
+                            &stream,
+                            "HTTP/1.1 {} x\r\n{extra}transfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+                            reply.status,
+                        )
+                        .is_ok()
+                        {
+                            for part in reply.body.as_bytes().chunks(64 * 1024) {
+                                if write!(&stream, "{:x}\r\n", part.len()).is_err()
+                                    || (&stream).write_all(part).is_err()
+                                    || (&stream).write_all(b"\r\n").is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            let _ = (&stream).write_all(b"0\r\n\r\n");
+                        }
+                    } else {
+                        let _ = write!(
+                            &stream,
+                            "HTTP/1.1 {} x\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{}",
+                            reply.status,
+                            reply.body.len(),
+                            reply.body
+                        );
+                    }
                 });
             }
         });
@@ -127,6 +149,17 @@ impl StandIn {
             status,
             headers: Vec::new(),
             body: body.to_owned(),
+            chunked: false,
+        };
+        self.answers.lock().unwrap().insert(path.to_owned(), reply);
+    }
+
+    pub fn chunked(&self, path: &str, status: u16, body: &str) {
+        let reply = Reply {
+            status,
+            headers: Vec::new(),
+            body: body.to_owned(),
+            chunked: true,
         };
         self.answers.lock().unwrap().insert(path.to_owned(), reply);
     }
@@ -136,6 +169,7 @@ impl StandIn {
             status,
             headers: vec![("location".to_owned(), location.to_owned())],
             body: String::new(),
+            chunked: false,
         };
         self.answers.lock().unwrap().insert(path.to_owned(), reply);
     }

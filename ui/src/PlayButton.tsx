@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { SourcesSheet } from './SourcesSheet';
-import { place, prepare, sameChoice, type Choice, type Place } from './titan';
+import { place, prepare, sameChoice, type Choice, type Place, type PlayProblem } from './titan';
 
 /** The one thing that plays at a time, whichever page is open. */
 export interface Player {
   playing?: Choice;
-  failed?: { choice: Choice; problem: string };
+  failed?: PlayProblem;
   start: (choice: Choice, source?: number) => void;
 }
 
@@ -35,7 +35,7 @@ export function PlayButton({ choice, player }: { choice: Choice; player: Player 
     player.start(choice, source);
   }
 
-  const problem = player.failed && sameChoice(player.failed.choice, choice) && player.failed.problem;
+  const problem = player.failed && sameChoice(player.failed.last, choice) && player.failed.problem;
   const episode = choice.episode && ` S${choice.episode.season} E${choice.episode.number}`;
   function label() {
     if (player.playing) return sameChoice(player.playing, choice) ? 'Playing…' : 'Something else is playing';

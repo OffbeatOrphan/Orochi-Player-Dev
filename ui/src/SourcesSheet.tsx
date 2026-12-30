@@ -42,7 +42,6 @@ export function SourcesSheet({ choice, onPick, onClose }: Props) {
           Close
         </button>
         {!found && !problem && <p role="status">Looking for sources…</p>}
-        {found?.length === 0 && <p role="status">Codename: Kaiju found nothing to play for this title.</p>}
         {problem && (
           <p className="problem" role="alert">
             {problem}

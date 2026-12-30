@@ -2,16 +2,19 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::kaiju::Stream;
+use crate::kaiju::{Stream, TitleId, Wanted};
 use crate::mpv::{Event, Mpv};
 use crate::places::Place;
-use crate::{Kind, Problem, TitanTree, TitlePage};
+use crate::{Kind, Problem, TitanTree};
 
 /// How often the place goes to the disk while a video plays.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// With this many seconds left, the next episode is prepared.
 const NEAR_THE_END: f64 = 4.0 * 60.0;
+
+/// A copy with less than this much of the length known before is only a piece of the title.
+const WHOLE: f64 = 0.75;
 
 /// How long a list is good for a press of Play.
 const LIST_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -70,12 +73,30 @@ pub(crate) struct Playing {
     name: String,
     at: Option<f64>,
     length: Option<f64>,
+    /// The place it started from.
+    before: Option<Place>,
 }
 
 impl Playing {
+    /// Nothing for a piece of the title: `mpv` starts it at its end, which would pass for watched.
     fn place(&self) -> Option<Place> {
         let (at, of) = (self.at?, self.length?);
-        Some(Place { at, of })
+        let piece = |before: Place| of < before.of * WHOLE;
+        (!self.before.is_some_and(piece)).then_some(Place { at, of })
+    }
+}
+
+/// What went wrong, and with which title or episode: a series may have gone on since Play was pressed.
+#[derive(Debug, Serialize)]
+pub struct PlayProblem {
+    pub last: Choice,
+    pub problem: String,
+}
+
+impl PlayProblem {
+    fn new(last: Choice, problem: Problem) -> Self {
+        let problem = problem.to_string();
+        Self { last, problem }
     }
 }
 
@@ -100,6 +121,9 @@ impl TitanTree {
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
+        if streams.is_empty() {
+            return Err(Problem::NothingFound);
+        }
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -111,11 +135,17 @@ impl TitanTree {
     /// closed. The place is saved along the way.
     ///
     /// `source` is an entry of the last list by its number; without one, Codename: Kaiju picks.
-    pub async fn play(&self, choice: &Choice, source: Option<usize>) -> Result<Choice, Problem> {
+    pub async fn play(
+        &self,
+        choice: &Choice,
+        source: Option<usize>,
+    ) -> Result<Choice, PlayProblem> {
+        let failed = |problem| PlayProblem::new(choice.clone(), problem);
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
-            return Err(Problem::AlreadyPlaying);
+            return Err(failed(Problem::AlreadyPlaying));
         };
-        let mut mpv = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await?;
+        let opened = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await;
+        let mut mpv = opened.map_err(failed)?;
         let mut now = choice.clone();
         let mut end = self.play_one(&mut mpv, &now, source).await;
         while let Ok(End::Finished) = end {
@@ -125,15 +155,19 @@ impl TitanTree {
             };
             let Some(next) = next else { break };
             mpv.rename(&next.window_title()).await;
-            end = match self.play_one(&mut mpv, &next, None).await {
-                // An episode nobody has yet is no problem of the one just watched.
-                Err(Problem::NothingFound | Problem::NothingPlays | Problem::NeverPlays) => break,
-                end => end,
-            };
+            end = self.play_one(&mut mpv, &next, None).await;
+            // An episode nobody has yet is no problem: the series ends with the one before.
+            if let Err(Problem::NothingFound | Problem::NothingPlays | Problem::NeverPlays) = end {
+                end = Ok(End::Finished);
+                break;
+            }
             now = next;
         }
         mpv.close().await;
-        end.map(|_| now)
+        match end {
+            Ok(_) => Ok(now),
+            Err(problem) => Err(PlayProblem::new(now, problem)),
+        }
     }
 
     /// Plays one title. When its copy breaks, its place is saved and the viewer is told.
@@ -149,24 +183,20 @@ impl TitanTree {
             () = mpv.closed() => return Ok(End::Closed),
         };
         let address = address.inspect_err(|_| self.forget_list(choice))?;
-        let from = self.place(choice).map(|place| place.at);
+        let before = self.place(choice);
         *self.playing.lock().unwrap() = Some(Playing {
             name: choice.place_name(),
             at: None,
             length: None,
+            before,
         });
-        mpv.play(&address, from).await;
-        let end = self.follow(mpv, choice, from).await;
+        mpv.play(&address, before.map(|place| place.at)).await;
+        let end = self.follow(mpv, choice).await;
         self.playing.lock().unwrap().take();
         end.inspect_err(|_| self.forget_list(choice))
     }
 
-    async fn follow(
-        &self,
-        mpv: &mut Mpv,
-        choice: &Choice,
-        from: Option<f64>,
-    ) -> Result<End, Problem> {
+    async fn follow(&self, mpv: &mut Mpv, choice: &Choice) -> Result<End, Problem> {
         let mut saved = Instant::now();
         // The next episode is asked for once, near the end, while this one plays on.
         let next = self.prepare_next(choice);
@@ -194,20 +224,25 @@ impl TitanTree {
                     }
                 }
                 Event::Paused => self.save_place(),
-                ended @ (Event::Ended | Event::Failed) => {
-                    if matches!(ended, Event::Ended) {
-                        // A shorter copy can end before the saved place, with no picture shown.
-                        self.now_playing(|playing| playing.at = playing.at.or(from));
-                    }
+                Event::Ended => {
+                    // A shorter copy can end before the saved place, with no picture shown.
+                    self.now_playing(|playing| {
+                        playing.at = playing.at.or(playing.before.map(|place| place.at));
+                    });
                     self.save_place();
-                    let place = self.now_playing(|playing| playing.place()).flatten();
-                    let watched = place.is_some_and(|place| place.watched());
                     // Before its end the copy broke.
-                    return if watched {
+                    return if self.watched() {
                         Ok(End::Finished)
                     } else {
                         Err(Problem::VideoFailed)
                     };
+                }
+                Event::Failed => {
+                    // `mpv` can stand at the end of what there is of it. That is not watched.
+                    if !self.watched() {
+                        self.save_place();
+                    }
+                    return Err(Problem::VideoFailed);
                 }
                 Event::Closed => {
                     self.save_place();
@@ -256,6 +291,11 @@ impl TitanTree {
         self.playing.lock().unwrap().as_mut().map(with)
     }
 
+    fn watched(&self) -> bool {
+        let place = self.now_playing(|playing| playing.place()).flatten();
+        place.is_some_and(|place| place.watched())
+    }
+
     fn save_place(&self) {
         let now = self.now_playing(|playing| Some((playing.name.clone(), playing.place()?)));
         if let Some((name, place)) = now.flatten() {
@@ -274,8 +314,9 @@ impl TitanTree {
         let of = choice.place_name();
         let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
         let streams = shared.get_or_init(|| async {
-            let id = self.stream_id(choice).await?;
-            let streams = self.install_link()?.streams(&self.http, &id).await?;
+            let wanted = self.wanted(choice).await?;
+            let link = self.install_link()?;
+            let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
             let list = Listed {
@@ -320,16 +361,14 @@ impl TitanTree {
             .await
     }
 
-    /// How Codename: Kaiju knows the title: by its IMDb number when it has one.
-    async fn stream_id(&self, choice: &Choice) -> Result<String, Problem> {
-        let page: TitlePage = match self.saved_title_page(choice.kind, choice.id) {
+    async fn wanted(&self, choice: &Choice) -> Result<Wanted, Problem> {
+        let page = match self.saved_title_page(choice.kind, choice.id) {
             Some(page) => page,
             None => self.title_page(choice.kind, choice.id).await?,
         };
-        let id = page.imdb.unwrap_or_else(|| format!("tmdb:{}", choice.id));
-        Ok(match choice.episode {
-            Some(EpisodeNumber { season, number }) => format!("series/{id}:{season}:{number}"),
-            None => format!("movie/{id}"),
+        Ok(Wanted {
+            title: page.imdb.map_or(TitleId::Tmdb(choice.id), TitleId::Imdb),
+            episode: choice.episode,
         })
     }
 }

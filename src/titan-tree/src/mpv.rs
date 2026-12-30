@@ -155,6 +155,17 @@ impl ActiveProcess {
     }
 }
 
+/// Moves a descriptor past standard input, output and error (`0..=2`), which `spawn` replaces with `/dev/null`.
+fn above_stdio(mut stream: StdUnixStream) -> io::Result<StdUnixStream> {
+    let mut low = Vec::new();
+    while stream.as_raw_fd() < 3 {
+        let next = stream.try_clone()?;
+        low.push(stream);
+        stream = next;
+    }
+    Ok(stream)
+}
+
 /// Clears `FD_CLOEXEC` on one file descriptor after `fork` and before `exec`.
 fn clear_cloexec(fd: RawFd) -> io::Result<()> {
     // `F_SETFD` is 2 across Linux and POSIX (`<fcntl.h>`).
@@ -176,6 +187,8 @@ pub(crate) struct Mpv {
     events: Lines<BufReader<OwnedReadHalf>>,
     socket: OwnedWriteHalf,
     title: String,
+    /// The video was stopped. A script that loads it anew does that too, and then `mpv` is not idle after it.
+    stopped: bool,
 }
 
 impl Drop for Mpv {
@@ -197,7 +210,7 @@ pub(crate) enum Event {
     Ended,
     /// `mpv` could not go on with it.
     Failed,
-    /// The viewer closed the window.
+    /// The viewer closed the window, or stopped the video.
     Closed,
 }
 
@@ -220,6 +233,12 @@ impl Mpv {
             return Err(Problem::MpvFailed);
         }
         let (ours, theirs) = StdUnixStream::pair().map_err(|_| Problem::MpvFailed)?;
+        let ours = above_stdio(ours).map_err(|_| Problem::MpvFailed)?;
+        let quit = above_stdio(ours.try_clone().map_err(|_| Problem::MpvFailed)?)
+            .map_err(|_| Problem::MpvFailed)?;
+        let theirs = above_stdio(theirs).map_err(|_| Problem::MpvFailed)?;
+        ours.set_nonblocking(true).map_err(|_| Problem::MpvFailed)?;
+        let stream = UnixStream::from_std(ours).map_err(|_| Problem::MpvFailed)?;
         let child_fd = theirs.as_raw_fd();
         let mut command = Command::new(program);
         // The address is never an argument: every user of the computer can read those.
@@ -251,7 +270,6 @@ impl Mpv {
         let child = command.spawn().map_err(|_| Problem::MpvMissing)?;
         drop(theirs);
 
-        let quit = ours.try_clone().map_err(|_| Problem::MpvFailed)?;
         let active = Arc::new(ActiveProcess {
             quit: Mutex::new(quit),
             child: Mutex::new(Some(child)),
@@ -260,19 +278,6 @@ impl Mpv {
             active.stop(CLOSE_TIME);
             return Err(Problem::MpvFailed);
         }
-        if ours.set_nonblocking(true).is_err() {
-            running.clear(&active);
-            active.stop(CLOSE_TIME);
-            return Err(Problem::MpvFailed);
-        }
-        let stream = match UnixStream::from_std(ours) {
-            Ok(stream) => stream,
-            Err(_) => {
-                running.clear(&active);
-                active.stop(CLOSE_TIME);
-                return Err(Problem::MpvFailed);
-            }
-        };
         let (events, socket) = stream.into_split();
         let mut mpv = Self {
             running: running.clone(),
@@ -280,6 +285,7 @@ impl Mpv {
             events: BufReader::new(events).lines(),
             socket,
             title: title.to_owned(),
+            stopped: false,
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -291,7 +297,10 @@ impl Mpv {
         ] {
             mpv.tell(json!(["keybind", key, action])).await;
         }
-        for (number, property) in ["time-pos", "duration", "pause"].iter().enumerate() {
+        for (number, property) in ["time-pos", "duration", "pause", "idle-active"]
+            .iter()
+            .enumerate()
+        {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
         }
@@ -339,9 +348,16 @@ impl Mpv {
                 (Some("property-change"), Some("pause"), _) if line.data == Some(true.into()) => {
                     return Event::Paused;
                 }
+                (Some("property-change"), Some("idle-active"), _)
+                    if self.stopped && line.data == Some(true.into()) =>
+                {
+                    return Event::Closed;
+                }
+                (Some("start-file"), ..) => self.stopped = false,
                 (Some("end-file"), ..) => match line.reason.as_deref() {
                     Some("eof") => return Event::Ended,
                     Some("error") => return Event::Failed,
+                    Some("stop") => self.stopped = true,
                     _ => {}
                 },
                 _ => {}

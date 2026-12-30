@@ -132,8 +132,11 @@ test('Play becomes Resume with the time left when mpv closes', async () => {
   expect(played).toEqual([{ kind: 'series', id: 1, name: 'Severance', episode: { season: 1, number: 1 } }]);
 });
 
-test('what stops a play is said beside the button, which works again', async () => {
-  const user = await open('Dune', { title_page: () => PAGE, play: () => Promise.reject('mpv is not installed.') });
+test.each([
+  ['the core', (choice: unknown) => ({ last: choice, problem: 'mpv is not installed.' })],
+  ['the window', () => 'mpv is not installed.'],
+])('what stops a play is said beside the button, which works again: from %s', async (_, failure) => {
+  const user = await open('Dune', { title_page: () => PAGE, play: ({ choice }) => Promise.reject(failure(choice)) });
   await user.click(await screen.findByRole('button', { name: 'Play' }));
   expect((await screen.findByRole('alert')).textContent).toBe('mpv is not installed.');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
@@ -168,8 +171,8 @@ test('Escape closes the sheet and not the page, and Sources opens it again', asy
   expect(screen.getByRole('dialog')).toBeTruthy();
 });
 
-test('an empty list and a failed one are said in the sheet, and closing it leaves the page', async () => {
-  let answer: () => unknown = () => [];
+test('what goes wrong is said in the sheet, and closing it leaves the page', async () => {
+  let answer = () => Promise.reject('Codename: Kaiju found nothing to play for this title.');
   const user = await open('Dune', { title_page: () => PAGE, sources: () => answer() });
   await user.click(await screen.findByRole('button', { name: 'Sources' }));
   expect(await screen.findByText(/found nothing to play/)).toBeTruthy();
@@ -252,6 +255,15 @@ test('a series that went on by itself moves its open page to the episode that wa
   expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' }).value).toBe('2');
   const row = await screen.findByRole('button', { name: /Part 2-2/ });
   expect(row.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('an episode that failed after a series went on is the one that says so', async () => {
+  const last = { kind: 'series', id: 1, name: 'Severance', episode: { season: 1, number: 2 } };
+  const play = () => Promise.reject({ last, problem: 'The video stopped working.' });
+  const user = await open('Severance', { ...SEVERANCE, play });
+  await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The video stopped working.');
+  expect(screen.getByRole('button', { name: 'Play S1 E2' })).toBeTruthy();
 });
 
 test('a series that went on leaves the page of another title alone', async () => {

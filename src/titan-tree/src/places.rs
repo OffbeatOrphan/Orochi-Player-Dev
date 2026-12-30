@@ -6,8 +6,7 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{prepare_private_db, tighten_private_db};
-use crate::{Choice, TitanTree};
+use crate::{Choice, TitanTree, database};
 
 /// This much of a video counts as all of it: what is left is the credits.
 const WATCHED: f64 = 0.95;
@@ -30,23 +29,12 @@ pub(crate) struct Places(Mutex<Connection>);
 
 impl Places {
     pub fn open(folder: &Path) -> Self {
-        let ready = |db: rusqlite::Result<Connection>| -> rusqlite::Result<Connection> {
-            let db = db?;
+        Self(Mutex::new(database::open(folder, FILE, |db| {
             db.execute_batch(
                 "PRAGMA journal_mode = WAL;
                  CREATE TABLE IF NOT EXISTS places (name TEXT PRIMARY KEY, at REAL NOT NULL, length REAL NOT NULL, saved INTEGER NOT NULL DEFAULT (unixepoch()));",
-            )?;
-            Ok(db)
-        };
-        let on_disk = prepare_private_db(folder, FILE).ok().and_then(|path| {
-            let db = ready(Connection::open(path)).ok()?;
-            tighten_private_db(folder, FILE);
-            Some(db)
-        });
-        let db = on_disk.unwrap_or_else(|| {
-            ready(Connection::open_in_memory()).expect("a database in memory always opens")
-        });
-        Self(Mutex::new(db))
+            )
+        })))
     }
 
     pub fn put(&self, name: &str, place: Place) {
