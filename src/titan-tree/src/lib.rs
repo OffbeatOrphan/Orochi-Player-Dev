@@ -75,7 +75,7 @@ pub struct TitanTree {
     places: Places,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
-    /// The newest list of each title, by its place's name.
+    /// The newest list of each title, by its name.
     listed: Mutex<HashMap<String, Listed>>,
     /// Keeps overlapping saves in order so disk and memory stay in step.
     saving: tokio::sync::Mutex<()>,

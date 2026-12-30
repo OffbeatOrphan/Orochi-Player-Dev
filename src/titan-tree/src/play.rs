@@ -32,8 +32,8 @@ pub struct EpisodeNumber {
 }
 
 impl Choice {
-    /// What its place is saved under. TMDB's numbers, so it means the same on another screen.
-    pub(crate) fn place_name(&self) -> String {
+    /// What its list is kept under.
+    fn list_name(&self) -> String {
         match self.episode {
             Some(EpisodeNumber { season, number }) => {
                 format!("{:?}:{}:{season}:{number}", self.kind, self.id)
@@ -305,7 +305,7 @@ impl TitanTree {
 
     /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
-        let of = choice.place_name();
+        let of = choice.list_name();
         let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
@@ -326,13 +326,13 @@ impl TitanTree {
 
     fn listed(&self, choice: &Choice) -> Option<Vec<Stream>> {
         let listed = self.listed.lock().unwrap();
-        let list = listed.get(&choice.place_name())?;
+        let list = listed.get(&choice.list_name())?;
         (list.at.elapsed() < LIST_KEPT).then(|| list.streams.clone())
     }
 
     /// The next press asks for a new one.
     fn forget_list(&self, choice: &Choice) {
-        self.listed.lock().unwrap().remove(&choice.place_name());
+        self.listed.lock().unwrap().remove(&choice.list_name());
     }
 
     /// The entry to play, or nothing when the list must be asked for first.
