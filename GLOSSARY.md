@@ -26,5 +26,8 @@ A video that was playing stops before the last 5%, whatever the reason; the view
 **Fail**
 No video, or one far too short to be the title. The Hub's word, where fails are counted in its checks. In the player: too short is under three quarters of the length known before, and the viewer reads why nothing plays. It never counts as Watched and never changes a Place.
 
+**Field Notes**
+The log that tells later what happened. In the player: one line for each movie or episode played and for each problem, with what led to it when it went wrong (`field_notes.rs`). It is always on, stays on this computer and holds no address or key. At the Hub: its detailed log, the one with names in it, which the Status page switches on.
+
 **Pulse Hunt**
 Codename: Kaiju's default first stream entry, which health-checks candidates and plays the first source with a pulse.

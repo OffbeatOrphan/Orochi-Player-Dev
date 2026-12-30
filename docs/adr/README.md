@@ -8,3 +8,4 @@ What was decided, why, and what follows. Read the ones your work touches; how to
 - [0004](0004-the-player-does-not-replace-a-broken-video.md): the player does not replace a video that breaks; repairing it is Codename: Kaiju's part.
 - [0005](0005-places-are-saved-on-the-computer-first.md): places are saved on the computer first, and later passed on in the background.
 - [0006](0006-only-the-install-links-own-address-is-asked.md): for streams, the player asks only the address of its own install link.
+- [0007](0007-the-player-keeps-field-notes-as-a-flight-recorder.md): the player's own log writes down what led to a problem only once there is one, and is sent nowhere.
