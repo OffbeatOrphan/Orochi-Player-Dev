@@ -47,6 +47,8 @@ jobs:
     if: github.repository_owner == 'OffbeatOrphan'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      TAURI_APT_PACKAGES: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -59,22 +61,33 @@ jobs:
         run: |
           mv .lair "$RUNNER_TEMP/lair"
           python3 -I "$RUNNER_TEMP/lair/tools/brain/copyproof.py" make . --tree "$TREE"
-      - name: App checks (Frontend and Tauri Rust when present)
+      - name: Linux packages Tauri builds with
+        timeout-minutes: 5
         run: |
-          if [ -f package.json ]; then
-            npm ci --ignore-scripts --no-audit --no-fund
-            npm test --if-present
-            npm run build --if-present
-          fi
-          if [ -f src-tauri/Cargo.toml ]; then
-            cargo fmt --manifest-path src-tauri/Cargo.toml --check
-            cargo clippy --manifest-path src-tauri/Cargo.toml --tests --locked -- -D warnings
-            cargo test --manifest-path src-tauri/Cargo.toml --locked
-          elif [ -f Cargo.toml ]; then
-            cargo fmt --check
-            cargo clippy --workspace --tests --locked -- -D warnings
-            cargo test --workspace --locked
-          fi
+          apt_opts=(
+            -o "Acquire::http::Timeout=30"
+            -o "Acquire::https::Timeout=30"
+            -o "Acquire::Retries=1"
+          )
+          read -r -a pkgs <<< "$TAURI_APT_PACKAGES"
+          for attempt in 1 2; do
+            if sudo apt-get "${apt_opts[@]}" update \
+              && sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${pkgs[@]}"; then
+              exit 0
+            fi
+            [ "$attempt" -eq 2 ] && exit 1
+            sleep 5
+          done
+      - name: The screens
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Titan Tree and the window
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --tests --locked -- -D warnings
+          cargo test --workspace --locked
       - name: Working tree is clean after build and tests
         run: |
           git status --porcelain
