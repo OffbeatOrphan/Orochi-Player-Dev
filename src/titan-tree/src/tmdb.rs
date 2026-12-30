@@ -14,17 +14,21 @@ pub(crate) fn picture(width: &str, path: Option<String>) -> Option<String> {
 }
 
 /// TMDB gives two kinds of key: a short one that goes in the address and a long one that goes in a header.
-fn signed(request: RequestBuilder, key: &str) -> RequestBuilder {
+fn signed(request: RequestBuilder, key: &str) -> Result<RequestBuilder, Problem> {
     if key.starts_with("eyJ") {
-        request.bearer_auth(key)
+        // Header values reject control and non-ASCII bytes before a request is sent.
+        if !key.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Problem::KeyRefused);
+        }
+        Ok(request.bearer_auth(key))
     } else {
-        request.query(&[("api_key", key)])
+        Ok(request.query(&[("api_key", key)]))
     }
 }
 
 pub(crate) async fn check(http: &Client, tmdb: &str, key: &str) -> Result<(), Problem> {
     let request = http.get(format!("{tmdb}/configuration"));
-    answer(signed(request, key)).await.map(|_| ())
+    answer(signed(request, key)?).await.map(|_| ())
 }
 
 async fn answer(request: RequestBuilder) -> Result<Response, Problem> {
@@ -49,7 +53,7 @@ impl TitanTree {
         let settings = self.settings.lock().unwrap().clone()?;
         let key = settings.ok_or(Problem::KeyMissing)?.tmdb_key;
         let request = self.http.get(format!("{}{path}", self.tmdb)).query(query);
-        answer(signed(request, &key))
+        answer(signed(request, &key)?)
             .await?
             .json()
             .await

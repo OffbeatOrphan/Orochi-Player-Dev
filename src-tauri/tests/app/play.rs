@@ -33,8 +33,8 @@ fn server() -> StandIn {
         200,
         &list.to_string(),
     );
-    server.send_on(ENTRY, &server.url(LATER));
-    server.send_on(LATER, &server.url(VIDEO));
+    server.redirect(ENTRY, 302, &server.url(LATER));
+    server.redirect(LATER, 302, &server.url(VIDEO));
     server
 }
 
@@ -132,8 +132,8 @@ fn closing_the_app_saves_the_place_and_closes_mpv() {
     let window = Window::open_ready(&server);
     window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "pause" }));
     thread::scope(|scope| {
-        let webview = window.webview();
-        let playing = scope.spawn(move || crate::stand_in::call(&webview, "play", dune()));
+        let caller = window.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
         let start = Instant::now();
         while window.call("place", dune()).unwrap() == Value::Null {
             assert!(
@@ -174,7 +174,7 @@ fn what_goes_wrong_is_said_without_the_link_and_mpv_closes() {
     // What the entry serves itself is the video that says why nothing plays.
     server.answer(LATER, 200, "a video of three hours");
     says("no copy that plays");
-    server.send_on(LATER, "http://127.0.0.1:1/play/v");
+    server.redirect(LATER, 302, "http://127.0.0.1:1/play/v");
     says("no copy that plays");
     server.answer(LIST, 200, r#"{"streams":[]}"#);
     says("found nothing to play");
@@ -206,7 +206,7 @@ fn a_source_chosen_from_the_list_plays_and_keeps_the_same_place() {
         { "name": "4K", "title": "Remux\n80 GB", "url": server.url(entry) }
     ] });
     server.answer(LIST, 200, &list.to_string());
-    server.send_on(entry, &server.url(video));
+    server.redirect(entry, 302, &server.url(video));
     let window = Window::open_ready(&server);
     window.mpv(json!({ "length": 9000.0, "at": [500.0], "then": "close" }));
 
@@ -252,7 +252,7 @@ fn a_play_that_failed_asks_for_a_new_list_next_time() {
     window.call("prepare", dune()).unwrap();
     server.answer(ENTRY, 200, "a video of three hours");
     window.call("play", dune()).unwrap_err();
-    server.send_on(ENTRY, &server.url(VIDEO));
+    server.redirect(ENTRY, 302, &server.url(VIDEO));
     window.call("play", dune()).unwrap();
     assert_eq!(server.times_asked(LIST), 2);
 }

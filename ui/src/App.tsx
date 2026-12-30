@@ -5,6 +5,12 @@ import { setupState, type SetupState, type Title } from './titan';
 import { TitlePage } from './TitlePage';
 import { TopBar } from './TopBar';
 
+const READ_FAILED: SetupState = {
+  ready: false,
+  kaijuHost: null,
+  problem: "Your saved settings can't be read. Fill them in again.",
+};
+
 export function App() {
   const [setup, setSetup] = useState<SetupState>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -13,7 +19,17 @@ export function App() {
   const left = useRef({ scroll: 0, focus: null as HTMLElement | null });
 
   useEffect(() => {
-    void setupState().then(setSetup);
+    let active = true;
+    void setupState()
+      .then((state) => {
+        if (active) setSetup(state);
+      })
+      .catch(() => {
+        if (active) setSetup(READ_FAILED);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {

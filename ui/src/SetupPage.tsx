@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { saveSetup, type SetupProblems, type SetupState } from './titan';
 
 interface Props {
@@ -7,22 +7,48 @@ interface Props {
 }
 
 const NO_PROBLEMS: SetupProblems = { installLink: null, tmdbKey: null, other: null };
+const SAVE_FAILED = 'Your settings could not be saved. Try again.';
+
+function readProblems(caught: unknown): SetupProblems {
+  if (caught && typeof caught === 'object') {
+    const record = caught as Record<string, unknown>;
+    const installLink = typeof record.installLink === 'string' ? record.installLink : null;
+    const tmdbKey = typeof record.tmdbKey === 'string' ? record.tmdbKey : null;
+    const other = typeof record.other === 'string' ? record.other : null;
+    if (installLink || tmdbKey || other) {
+      return { installLink, tmdbKey, other };
+    }
+  }
+  return { ...NO_PROBLEMS, other: SAVE_FAILED };
+}
 
 export function SetupPage({ setup, onSaved }: Props) {
   const [installLink, setInstallLink] = useState('');
   const [tmdbKey, setTmdbKey] = useState('');
   const [problems, setProblems] = useState<SetupProblems>({ ...NO_PROBLEMS, other: setup.problem });
   const [checking, setChecking] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (checking) return;
     setChecking(true);
     setProblems(NO_PROBLEMS);
     try {
-      onSaved(await saveSetup({ installLink, tmdbKey }));
-    } catch (problems) {
-      setProblems(problems as SetupProblems);
-      setChecking(false);
+      const saved = await saveSetup({ installLink, tmdbKey });
+      if (mounted.current) onSaved(saved);
+    } catch (caught) {
+      if (mounted.current) {
+        setProblems(readProblems(caught));
+        setChecking(false);
+      }
     }
   }
 
@@ -89,7 +115,7 @@ function Field({ id, label, hint, value, onChange, problem }: FieldProps) {
         spellCheck={false}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        aria-invalid={problem !== null}
+        aria-invalid={Boolean(problem)}
         aria-describedby={problem ? `${id}-problem ${id}-hint` : `${id}-hint`}
       />
       {problem && (

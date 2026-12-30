@@ -51,6 +51,7 @@ impl TitanTree {
 
     /// Tests both at once and saves them only when both work.
     pub async fn save_setup(&self, input: SetupInput) -> Result<SetupState, SetupProblems> {
+        let _saving = self.saving.lock().await;
         let saved = self.settings.lock().unwrap().clone().ok().flatten();
         let (old_link, old_key) = saved.map(|s| (s.install_link, s.tmdb_key)).unzip();
         let link_text = typed_or(input.install_link, old_link);

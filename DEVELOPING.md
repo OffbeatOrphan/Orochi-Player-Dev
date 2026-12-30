@@ -14,7 +14,7 @@ On Ubuntu, install what [Tauri needs](https://v2.tauri.app/start/prerequisites/)
 
 ```bash
 npm ci
-OROCHI_PLAYER_CONFIG=/tmp/orochi-try npm run app   # tries the app with settings of its own
+OROCHI_PLAYER_CONFIG="$(mktemp -d)" npm run app   # tries the app with settings of its own
 ```
 
 ## Checks

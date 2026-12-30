@@ -48,6 +48,8 @@ pub struct TitanTree {
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
     listed: Mutex<Option<Listed>>,
+    /// Keeps overlapping saves in order so disk and memory stay in step.
+    saving: tokio::sync::Mutex<()>,
 }
 
 /// What Titan Tree reaches outside itself, so a test can put a stand-in there.
@@ -84,6 +86,7 @@ impl TitanTree {
             one_at_a_time: tokio::sync::Mutex::default(),
             playing: Mutex::default(),
             listed: Mutex::default(),
+            saving: tokio::sync::Mutex::default(),
             settings: Mutex::new(file.read()),
             file,
             folder,

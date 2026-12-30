@@ -72,3 +72,51 @@ test('a first start has no way past setup', async () => {
   expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   expect(screen.queryByRole('searchbox')).toBeNull();
 });
+
+test('an unexpected save error shows a plain alert without marking fields invalid', async () => {
+  const user = userEvent.setup();
+  start(NEW, () => Promise.reject(new Error('unexpected failure')));
+  await user.click(await screen.findByRole('button', { name: 'Save' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('could not be saved');
+  expect(screen.getByLabelText('Install link').getAttribute('aria-invalid')).toBe('false');
+  expect(screen.getByLabelText('TMDB key').getAttribute('aria-invalid')).toBe('false');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false);
+});
+
+test('a startup read failure still shows setup with a message', async () => {
+  mockIPC((command) => {
+    if (command === 'setup_state') return Promise.reject('startup failed');
+    throw new Error(`not expected: ${command}`);
+  });
+  render(<App />);
+  expect((await screen.findByRole('alert')).textContent).toContain("can't be read");
+  expect(screen.getByLabelText('Install link')).toBeTruthy();
+});
+
+test('leaving Settings while checking ignores the old save when Settings is reopened', async () => {
+  const user = userEvent.setup();
+  let finishFirst!: (state: SetupState) => void;
+  start(
+    READY,
+    () =>
+      new Promise<SetupState>((resolve) => {
+        finishFirst = resolve;
+      }),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Settings' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Checking…' }).disabled).toBe(true);
+
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('searchbox')).toBeTruthy();
+
+  await user.click(screen.getByRole('button', { name: 'Settings' }));
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+
+  finishFirst({ ...READY, kaijuHost: 'other:1337' });
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+});

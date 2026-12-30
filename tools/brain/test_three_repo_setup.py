@@ -109,6 +109,25 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
                     if key == 'name' and value[:1] not in ('"', "'"):
                         self.assertNotIn(': ', value, f'{file}:{n} needs quotes')
 
+    def test_clean_copy_proof_matches_ci_app_checks_without_cache(self):
+        with open(os.path.join(REPO, '.github', 'workflows', 'ci.yml'), encoding='utf-8') as f:
+            ci = f.read()
+        with open(os.path.join(REPO, '.github', 'workflows', 'clean-copy-proof.yml'), encoding='utf-8') as f:
+            proof = f.read()
+        # Both workflows run the exact same app check commands and Linux package list.
+        for block in (
+            'TAURI_APT_PACKAGES: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev',
+            '      - name: The screens\n        run: |\n          npm ci --ignore-scripts --no-audit --no-fund\n          npm test\n          npm run build\n',
+            '      - name: Titan Tree and the window\n        run: |\n          cargo fmt --all --check\n          cargo clippy --workspace --tests --locked -- -D warnings\n          cargo test --workspace --locked\n',
+        ):
+            self.assertIn(block, ci)
+            self.assertIn(block, proof)
+        # CI pins actions/cache by 40-char commit SHA; proof never reuses a branch's build cache.
+        self.assertRegex(ci, r'uses: actions/cache@[0-9a-f]{40}\b')
+        self.assertNotIn('actions/cache', proof)
+        self.assertIn('permissions:\n  contents: read\n', ci)
+        self.assertIn('permissions:\n  contents: read\n', proof)
+
 
 if __name__ == '__main__':
     unittest.main()

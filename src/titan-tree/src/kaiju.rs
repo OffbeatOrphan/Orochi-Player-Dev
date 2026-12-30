@@ -52,7 +52,9 @@ impl InstallLink {
         url.set_query(None);
         url.set_fragment(None);
         let path = url.path().trim_end_matches('/').to_owned();
-        if !path.ends_with(MANIFEST) {
+        if path.ends_with(MANIFEST) {
+            url.set_path(&path);
+        } else {
             url.set_path(&format!("{path}{MANIFEST}"));
         }
         Ok(Self(url))
@@ -83,6 +85,7 @@ impl InstallLink {
                 return Err(Problem::LinkRefused);
             }
             status if status.is_server_error() => return Err(Problem::KaijuSilent),
+            status if !status.is_success() => return Err(Problem::LinkNotKaiju),
             _ => {}
         }
         match answer.json::<Manifest>().await {
