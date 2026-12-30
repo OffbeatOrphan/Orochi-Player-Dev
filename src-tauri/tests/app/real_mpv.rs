@@ -46,19 +46,27 @@ fn film(seconds: usize) -> Vec<u8> {
     film
 }
 
+/// What is wrong with a film from this second on.
+#[derive(Clone, Copy)]
+enum Trouble {
+    /// The connection closes there, and what is asked from there on is an error.
+    Breaks(usize),
+    /// What comes from there on is only sent after `SILENCE`.
+    Silent(usize),
+}
+
+const SILENCE: Duration = Duration::from_secs(5);
+
 /// Stands in for Codename: Kaiju with one film for every title, and answers a `Range` as a real one does.
-///
-/// With `breaks_at`, in seconds, the connection closes there, and what is asked from there on is an error.
-fn kaiju(seconds: usize, breaks_at: Option<usize>) -> SocketAddr {
+fn kaiju(seconds: usize, trouble: Option<Trouble>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     thread::spawn(move || {
         let film = film(seconds);
-        let there = breaks_at.map_or(film.len(), |at| at * BYTES_A_SECOND);
         for stream in listener.incoming().flatten() {
             let film = film.clone();
             // `mpv` closes a connection whenever it likes.
-            thread::spawn(move || answer(stream, address, &film, there).ok());
+            thread::spawn(move || answer(stream, address, &film, trouble).ok());
         }
     });
     address
@@ -68,7 +76,7 @@ fn answer(
     mut stream: TcpStream,
     address: SocketAddr,
     film: &[u8],
-    there: usize,
+    trouble: Option<Trouble>,
 ) -> std::io::Result<()> {
     let mut lines = BufReader::new(stream.try_clone()?)
         .lines()
@@ -93,6 +101,10 @@ fn answer(
         );
     }
     let from = range.expect("`mpv` always asks for a range");
+    let there = match trouble {
+        Some(Trouble::Breaks(at)) => at * BYTES_A_SECOND,
+        _ => film.len(),
+    };
     if from >= there {
         let status = if there < film.len() { 503 } else { 416 };
         return write!(
@@ -106,6 +118,13 @@ fn answer(
         "HTTP/1.1 206 x\r\naccept-ranges: bytes\r\ncontent-range: bytes {from}-{}/{all}\r\ncontent-length: {left}\r\nconnection: close\r\n\r\n",
         all - 1
     )?;
+    let mut from = from;
+    if let Some(Trouble::Silent(at)) = trouble {
+        let silent = from.max(at * BYTES_A_SECOND);
+        stream.write_all(&film[from..silent])?;
+        thread::sleep(SILENCE);
+        from = silent;
+    }
     stream.write_all(&film[from..there])
 }
 
@@ -128,7 +147,7 @@ impl Drop for Real {
 
 impl Real {
     /// Nothing when this computer has no `mpv`. On GitHub that is a failure.
-    fn open(seconds: usize, breaks_at: Option<usize>) -> Option<Self> {
+    fn open(seconds: usize, trouble: Option<Trouble>) -> Option<Self> {
         let mut look = Command::new("mpv");
         look.arg("--version").stdout(Stdio::null());
         if !look.status().is_ok_and(|status| status.success()) {
@@ -158,7 +177,7 @@ impl Real {
             r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#,
         );
         let window = Window::open(&tmdb);
-        let link = format!("http://{}/link/manifest.json", kaiju(seconds, breaks_at));
+        let link = format!("http://{}/link/manifest.json", kaiju(seconds, trouble));
         let input = json!({ "installLink": link, "tmdbKey": KEY });
         window
             .call("save_setup", json!({ "input": input }))
@@ -372,7 +391,7 @@ fn closing_the_app_keeps_the_place_and_leaves_no_mpv_behind() {
 
 #[test]
 fn a_connection_that_breaks_and_then_answers_an_error_ends_the_video_and_keeps_the_place() {
-    let Some(real) = Real::open(60, Some(3)) else {
+    let Some(real) = Real::open(60, Some(Trouble::Breaks(3))) else {
         return;
     };
     let playing = real.press_play(&dune());
@@ -403,4 +422,42 @@ fn a_jump_while_paused_makes_nothing_watched() {
     real.answer(&playing).unwrap();
     let at = real.place(&dune())["at"].as_f64().unwrap();
     assert!((1.0..10.0).contains(&at), "{at}");
+}
+
+/// The one freeze in the Field Notes of a film that has nothing from its 20th second on for a while, after a jump.
+fn freeze_after_a_jump_to(to: f64) -> Option<(f64, f64)> {
+    let real = Real::open(60, Some(Trouble::Silent(20)))?;
+    let playing = real.press_play(&dune());
+    // Only once it plays on does a jump count.
+    real.wait_for(1, 0.5);
+    real.jump(1, to);
+    real.wait_for(1, to.max(20.0) + 1.0);
+    real.tell(json!(["stop"]));
+    real.answer(&playing).unwrap();
+
+    let notes = fs::read_to_string(real.window.folder().join("field-notes.jsonl")).unwrap();
+    let showing: Value = serde_json::from_str(notes.lines().next().unwrap()).unwrap();
+    assert!(showing["mpv"].as_str().unwrap().starts_with("mpv "));
+    assert_eq!(showing["jumps"], 1, "{showing}");
+    assert_eq!(showing["freezes"].as_array().unwrap().len(), 1, "{showing}");
+    let freeze = &showing["freezes"][0];
+    Some((freeze["at"].as_f64()?, freeze["seconds"].as_f64()?))
+}
+
+#[test]
+fn a_film_that_has_nothing_left_to_show_is_a_freeze_in_the_field_notes() {
+    let Some((at, seconds)) = freeze_after_a_jump_to(19.0) else {
+        return;
+    };
+    assert!((19.5..20.5).contains(&at), "{at}");
+    assert!((1.0..6.0).contains(&seconds), "{seconds}");
+}
+
+#[test]
+fn a_jump_to_where_nothing_comes_from_is_a_freeze_in_the_field_notes() {
+    let Some((at, seconds)) = freeze_after_a_jump_to(40.0) else {
+        return;
+    };
+    assert!((39.5..40.5).contains(&at), "{at}");
+    assert!((1.0..6.0).contains(&seconds), "{seconds}");
 }

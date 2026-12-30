@@ -38,15 +38,19 @@ def obey(viewer):
         say(event='property-change', name=name, data=data)
 
     def end(reason):
-        say(event='end-file', reason=reason)
+        why = {'file_error': plan['file_error']} if 'file_error' in plan else {}
+        say(event='end-file', reason=reason, **why)
         see('time-pos', None)
         see('duration', None)
+        see('paused-for-cache', None)
 
-    def jump(to, length):
+    def jump(to, length, silence=0):
         """The real one tells the new spot before it has a picture from there, and when none ever comes."""
         say(event='seek')
         # Never past the end. A broken copy can say it is 0 seconds long.
         see('time-pos', min(to, length or to))
+        # When nothing comes for a while, the real one does not call that `paused-for-cache`.
+        time.sleep(silence)
 
     def play(plan):
         say(event='start-file')
@@ -56,12 +60,17 @@ def obey(viewer):
         else:
             jump(start, plan['length'])
         see('duration', plan['length'])
+        see('paused-for-cache', False)
         say(event='playback-restart')
         paused = arrived = False
         for at in plan['at']:
             if at == 'pause':
                 paused = True
                 see('pause', True)
+            elif isinstance(at, dict) and 'freeze' in at:
+                see('paused-for-cache', True)
+                time.sleep(at['freeze'])
+                see('paused-for-cache', False)
             elif isinstance(at, dict):
                 if 'picture' in at:
                     # The one picture shown while paused, or the last one there is of a copy that stops before the spot.
@@ -71,7 +80,7 @@ def obey(viewer):
                     see('time-pos', at['jump'])
                     see('time-pos', at['picture'])
                 else:
-                    jump(at['jump'], plan['length'])
+                    jump(at['jump'], plan['length'], at.get('silence', 0))
                     say(event='playback-restart')
                 arrived = False
             else:
@@ -108,7 +117,7 @@ def obey(viewer):
         if plan.get('closed_while_waiting'):
             os._exit(0)
         if command[0] == 'observe_property':
-            see(command[2], {'idle-active': True, 'pause': False}.get(command[2]))
+            see(command[2], {'idle-active': True, 'pause': False, 'mpv-version': 'mpv v0.42.0'}.get(command[2]))
         if command[:2] == ['set_property', 'start']:
             start = None if command[2] == 'none' else float(command[2])
         if command[0] == 'loadfile':

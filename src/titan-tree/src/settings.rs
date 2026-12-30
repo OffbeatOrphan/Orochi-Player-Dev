@@ -16,6 +16,14 @@ pub(crate) struct Settings {
     pub tmdb_key: String,
 }
 
+impl Settings {
+    pub fn secrets(&self) -> Vec<String> {
+        let mut secrets = InstallLink::secrets_of(&self.install_link);
+        secrets.push(self.tmdb_key.clone());
+        secrets
+    }
+}
+
 pub(crate) struct SettingsFile {
     folder: PathBuf,
 }

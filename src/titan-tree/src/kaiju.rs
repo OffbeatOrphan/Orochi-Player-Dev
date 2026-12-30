@@ -1,11 +1,12 @@
 //! The one place that talks to Codename: Kaiju.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
 
+use crate::field_notes::FieldNotes;
 use crate::imdb::ImdbId;
 use crate::{CHECK_TIME, EpisodeNumber, Problem, read_json};
 
@@ -91,39 +92,77 @@ impl InstallLink {
         }
     }
 
-    pub async fn check(&self, http: &Client) -> Result<(), Problem> {
-        let answer = http
-            .get(self.0.clone())
-            .timeout(CHECK_TIME)
-            .send()
-            .await
-            .map_err(|_| Problem::KaijuSilent)?;
+    /// What the Field Notes must never hold: where it is, its login, its path, and each part of it.
+    /// Accepts unvalidated text too, so a refused link's parts are still hidden; parts shorter than
+    /// 4 characters are left out unless they are the host, so everyday words are not hidden.
+    pub fn secrets_of(raw: &str) -> Vec<String> {
+        let long_enough = |part: &&str| part.chars().count() >= 4;
+        let raw = raw.trim();
+        let Ok(url) = Url::parse(raw) else {
+            let trimmed = raw.trim_end_matches(MANIFEST);
+            return trimmed
+                .split('/')
+                .chain([trimmed])
+                .filter(long_enough)
+                .map(str::to_owned)
+                .collect();
+        };
+        let base = url.path().trim_end_matches(MANIFEST);
+        let host = url.host_str().unwrap_or_default();
+        let mut secrets: Vec<_> = (!host.is_empty())
+            .then(|| host.to_owned())
+            .into_iter()
+            .collect();
+        if let Some(port) = url.port() {
+            secrets.push(format!("{host}:{port}"));
+        }
+        secrets.extend(
+            [base, url.username()]
+                .into_iter()
+                .chain(url.password())
+                .chain(base.split('/'))
+                .filter(long_enough)
+                .map(str::to_owned),
+        );
+        secrets
+    }
+
+    pub async fn check(&self, http: &Client, notes: &FieldNotes) -> Result<(), Problem> {
+        let answer = ask(http, notes, "the install link", self.0.clone(), CHECK_TIME).await?;
+        let code = Some(answer.status().as_u16());
         match answer.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-                return Err(Problem::LinkRefused);
+                return Err(Problem::LinkRefused(code));
             }
-            status if status.is_server_error() => return Err(Problem::KaijuSilent),
-            status if !status.is_success() => return Err(Problem::LinkNotKaiju),
+            status if status.is_server_error() => return Err(Problem::KaijuSilent(code)),
+            status if !status.is_success() => return Err(Problem::LinkNotKaiju(code)),
             _ => {}
         }
         match read_json::<Manifest>(answer, MANIFEST_LIMIT).await {
             Some(manifest) if manifest.id == ADDON_ID => Ok(()),
-            _ => Err(Problem::LinkNotKaiju),
+            _ => Err(Problem::LinkNotKaiju(code)),
         }
     }
 
     /// What Codename: Kaiju offers for it, best first.
-    pub async fn streams(&self, http: &Client, wanted: &Wanted) -> Result<Vec<Stream>, Problem> {
+    pub async fn streams(
+        &self,
+        http: &Client,
+        notes: &FieldNotes,
+        wanted: &Wanted,
+    ) -> Result<Vec<Stream>, Problem> {
         let mut url = self.0.clone();
         let base = self.0.path().trim_end_matches(MANIFEST);
         url.set_path(&format!("{base}/stream/{wanted}.json"));
-        let answer = ask(http, url, LIST_TIME).await?;
+        let step = format!("the list of {wanted}");
+        let answer = ask(http, notes, &step, url, LIST_TIME).await?;
         if !answer.status().is_success() {
             return Err(refusal(answer.status()));
         }
+        let code = Some(answer.status().as_u16());
         let list: Streams = read_json(answer, LIST_LIMIT)
             .await
-            .ok_or(Problem::KaijuSilent)?;
+            .ok_or(Problem::KaijuSilent(code))?;
         Ok(list.streams)
     }
 
@@ -131,13 +170,18 @@ impl InstallLink {
     ///
     /// While it looks, Codename: Kaiju sends the asker back to the entry every so often. A video that plays has an
     /// address of its own (`/play/v`). Anything served by the entry itself is a video that says why nothing plays.
-    pub async fn wait_for_video(&self, http: &Client, entry: &str) -> Result<String, Problem> {
+    pub async fn wait_for_video(
+        &self,
+        http: &Client,
+        notes: &FieldNotes,
+        entry: &str,
+    ) -> Result<String, Problem> {
         let mut url = self.own(self.0.join(entry).ok())?;
         for _ in 0..MOST_STEPS {
             if url.path().ends_with("/play/v") {
                 return Ok(url.into());
             }
-            let answer = ask(http, url.clone(), STEP_TIME).await?;
+            let answer = ask(http, notes, "a video", url.clone(), STEP_TIME).await?;
             if !answer.status().is_redirection() {
                 return Err(match answer.status() {
                     status if status.is_success() => Problem::NothingPlays,
@@ -171,17 +215,27 @@ impl InstallLink {
     }
 }
 
-async fn ask(http: &Client, url: Url, time: Duration) -> Result<Response, Problem> {
-    let request = http.get(url).timeout(time);
-    request.send().await.map_err(|_| Problem::KaijuSilent)
+async fn ask(
+    http: &Client,
+    notes: &FieldNotes,
+    step: &str,
+    url: Url,
+    time: Duration,
+) -> Result<Response, Problem> {
+    let start = Instant::now();
+    let answer = http.get(url).timeout(time).send().await;
+    let status = answer.as_ref().ok().map(|answer| answer.status().as_u16());
+    notes.kaiju(step, status, start.elapsed());
+    answer.map_err(|_| Problem::KaijuSilent(None))
 }
 
 fn refusal(status: StatusCode) -> Problem {
+    let code = Some(status.as_u16());
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-            Problem::LinkRefused
+            Problem::LinkRefused(code)
         }
-        _ => Problem::KaijuSilent,
+        _ => Problem::KaijuSilent(code),
     }
 }
 

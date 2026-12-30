@@ -1,6 +1,7 @@
 //! The app through the commands its screens call.
 
 mod calls;
+mod field_notes;
 mod limit;
 mod places;
 mod play;

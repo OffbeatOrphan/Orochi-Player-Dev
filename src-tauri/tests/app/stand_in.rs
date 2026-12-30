@@ -276,6 +276,18 @@ impl Window {
         window
     }
 
+    /// The app with a working link, key, and shorter freeze threshold for counting many freezes.
+    pub fn open_ready_with_freeze(server: &StandIn, freeze: Duration) -> Self {
+        let home = Arc::new(tempfile::tempdir().unwrap());
+        let folder = home.path().join("settings");
+        let window = Self::open_with(Some(home), folder, server, freeze);
+        let input = json!({ "installLink": server.url(LINK_PATH), "tmdbKey": KEY });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        window
+    }
+
     pub fn open_folder(folder: PathBuf, server: &StandIn) -> Self {
         Self::open_in(None, folder, server)
     }
@@ -286,9 +298,19 @@ impl Window {
     }
 
     fn open_in(home: Option<Arc<tempfile::TempDir>>, folder: PathBuf, server: &StandIn) -> Self {
+        Self::open_with(home, folder, server, Outside::default().freeze)
+    }
+
+    fn open_with(
+        home: Option<Arc<tempfile::TempDir>>,
+        folder: PathBuf,
+        server: &StandIn,
+        freeze: Duration,
+    ) -> Self {
         let outside = Outside {
             tmdb: server.url("/3"),
             mpv: folder.with_file_name("mpv"),
+            freeze,
         };
         let titan = TitanTree::new(folder.clone(), outside);
         let app = orochi_player::app(mock_builder(), titan)

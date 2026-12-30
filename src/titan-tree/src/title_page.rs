@@ -181,6 +181,10 @@ impl TitanTree {
             Ok(self.ask_tmdb::<Details>(&path, &query).await?.page())
         })
         .await
+        .inspect_err(|problem| {
+            let of = format!("{kind:?} {id}");
+            self.notes.problem("title page", Some(&of), *problem);
+        })
     }
 
     pub fn saved_season(&self, id: u64, season: u32) -> Option<Vec<Episode>> {
@@ -202,5 +206,9 @@ impl TitanTree {
             Ok(episodes.collect())
         })
         .await
+        .inspect_err(|problem| {
+            let of = format!("season {season} of Series {id}");
+            self.notes.problem("season", Some(&of), *problem);
+        })
     }
 }

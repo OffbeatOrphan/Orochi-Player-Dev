@@ -1,6 +1,7 @@
 //! The part of Orochi Player with no screens in it. It knows nothing of the window that shows its answers.
 
 mod database;
+mod field_notes;
 mod imdb;
 mod kaiju;
 mod mpv;
@@ -32,6 +33,7 @@ pub use title_page::{Episode, Season, TitlePage};
 use tmdb::TMDB;
 pub use verdict::Place;
 
+use field_notes::FieldNotes;
 use kaiju::InstallLink;
 use once::Once;
 use places::Places;
@@ -73,6 +75,7 @@ pub struct TitanTree {
     mpv: PathBuf,
     running_mpv: Arc<mpv::Running>,
     places: Places,
+    notes: Arc<FieldNotes>,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
     /// The newest list of each title, by its name.
@@ -85,6 +88,7 @@ pub struct TitanTree {
 pub struct Outside {
     pub tmdb: String,
     pub mpv: PathBuf,
+    pub freeze: Duration,
 }
 
 impl Default for Outside {
@@ -92,6 +96,7 @@ impl Default for Outside {
         Self {
             tmdb: TMDB.to_owned(),
             mpv: "mpv".into(),
+            freeze: Duration::from_secs(1),
         }
     }
 }
@@ -100,6 +105,13 @@ impl TitanTree {
     /// `folder` holds the settings and what is saved.
     pub fn new(folder: PathBuf, outside: Outside) -> Self {
         let file = SettingsFile::new(folder.clone());
+        let settings = file.read();
+        let notes = FieldNotes::new(folder.clone(), outside.freeze);
+        match &settings {
+            Ok(Some(settings)) => notes.hide(settings.secrets()),
+            Ok(None) => {}
+            Err(problem) => notes.problem("setup", Some("saved settings"), *problem),
+        }
         Self {
             // Codename: Kaiju's redirects are read here, and nobody else has a reason to send one.
             http: reqwest::Client::builder()
@@ -113,12 +125,13 @@ impl TitanTree {
             running_mpv: Arc::default(),
             saved: Saved::open(&folder),
             places: Places::open(&folder),
+            notes: Arc::new(notes),
             once: Once::default(),
             one_at_a_time: tokio::sync::Mutex::default(),
             playing: Mutex::default(),
             listed: Mutex::default(),
             saving: tokio::sync::Mutex::default(),
-            settings: Mutex::new(file.read()),
+            settings: Mutex::new(settings),
             file,
         }
     }
