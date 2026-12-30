@@ -12,6 +12,9 @@ To the app's repo (APP, by any address, remote, setting or alias that leads to i
   readable here: text from a pipe, `$( )` or a variable is refused, and the command stands alone in its call.
 For every repo: a push or a `gh` write whose repo or folder cannot be read (`git push "$url"`) is refused, with the way to write it. A
 variable set on the same line is read. So are `gh api graphql` changes to code, which name their repo by a number only.
+Also for every repo, no push skips `.githooks/pre-push` (`tools/brain/fast_guard.py`): `git push --no-verify` (also shortened),
+`KP_SKIP_FAST_GUARD` set for a push, another `core.hooksPath` (`-c`, `--config-env`, `GIT_CONFIG_*` naming it, or `git config`
+setting anything but `.githooks` or unsetting it), and `git send-pack` / `http-push` / `remote-*` are refused.
 Since #761 also: any repo but the app's made public or made anew as public, and another repo renamed, made from a template or moved
 to the app's name; an option that runs other programs once the hook has passed (--exec-path, --receive-pack); a text from a file that
 is a pipe or a link to stdin; and the account's own page and gists go through the clean test. Since #718's review also: a push by
@@ -35,7 +38,7 @@ Everything else passes unseen, and reads always do. GitHub is never asked. When 
 could be the app's is refused.
 
 Known limits (each one an agent's way around doors 1 and 2 on purpose; door 1, door 3 and the lookout stay):
-- a program that pushes from a file (`python3 x.py`, `make`), through a pipe (`... | bash`), or by words it builds (`'pu' + 'sh'`);
+- a push inside a script file (`bash script.sh`, `python3 x.py`, `make`), through a pipe (`... | bash`), or by words it builds (`'pu' + 'sh'`), or `.git/config` edited directly;
 - a push on another computer (ssh), a command in an array or a shell function's arguments, another program called git;
 - a function, alias or variable a shell's start-up file gives git, and curl's own ~/.curlrc;
 - a text changed through graphql by its number, text in a project, another name GitHub forwards to the app's repo;
@@ -83,6 +86,8 @@ REFUSE_RELEASE = ("Only the owner types the commands of `tools/brain/release.py`
                   '`ck-owner python3 -I ~/code/Orochi-Player-Dev/tools/brain/release.py <word> <number>`. An agent may only practise, which changes nothing, with exactly '
                   'this line in a call of its own: `python3 -I tools/brain/release.py <word> <number> --practice`.')
 REFUSE_PUSH = 'This push to the app\'s public repo is refused: {}. ' + ONE_WAY
+REFUSE_PUSH_CHECK = ('Every push runs the check before a push (.githooks/pre-push, which runs tools/brain/fast_guard.py): {}. '
+                     'Push normally without skipping it; when the check itself is wrong, tell the lead.')
 REFUSE_CODE = 'This would change code or move things in the app\'s public repo without the check before a push. ' + ONE_WAY
 REFUSE_TEXT = ("The clean test says no to this text for the app's public repo or its account: {}. Nothing old or private goes there: write it without that. "
                'A text that could not be read goes in a file (the Write tool), given with --body-file, --notes-file or --input, the command alone in its call.')
@@ -145,6 +150,9 @@ AFTER = {'tail', 'head', 'cat', 'grep', 'echo', 'true', 'cd'}  # what may stand 
 
 GIT_VALUES = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--attr-source'}
 PUSHES = {'push', 'send-pack', 'http-push'}
+HOOKS_PATH = re.compile(r'core\.hookspath', re.I)
+CONFIG_VALUES = {'-f', '--file', '--blob', '--type', '--default', '--value', '--url', '--comment'}
+CONFIG_READS = {'--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l', '--get-color', '--get-colorbool'}
 # Git's own commands that push nothing. Any other word may be an alias.
 QUIET = set('''add am apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick clean clone commit commit-tree config
     count-objects describe diff diff-index diff-tree fetch for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree
@@ -191,6 +199,42 @@ PLAIN_CAT_HEREDOC = re.compile(r"^cat\s+<<-?\s*'[^'\s]+'$")
 
 def is_app(address):
     return bool(APP.search(urllib.parse.unquote(address or '')))
+
+
+def no_verify(args):
+    """Whether `args` passes `--no-verify` (also shortened as Git allows, down to `--no-v`)."""
+    return any(len(opt) > 5 and '--no-verify'.startswith(opt) for w in args for opt in (w.partition('=')[0],))
+
+
+def skips_hooks_config(args):
+    """Whether `git config <args>` unsets `core.hooksPath` or sets it to anything other than `.githooks`."""
+    if {'--help', '-h'} & set(args):
+        return False
+    sub = args[0] if args and args[0] in ('set', 'unset', 'get', 'list') else ''
+    if sub in ('get', 'list'):
+        return False
+    options, words, rest = set(), [], list(args[1:] if sub else args)
+    while rest:
+        word = rest.pop(0)
+        if word == '--':
+            words.extend(rest)
+            break
+        if word.startswith('-') and word != '-':
+            name, eq, _ = word.partition('=')
+            options.add(name)
+            if not eq and name in CONFIG_VALUES and rest:
+                rest.pop(0)
+        else:
+            words.append(word)
+    if not words or words[0].lower() != 'core.hookspath':
+        return False
+    if sub == 'unset' or options & {'--unset', '--unset-all'}:
+        return True
+    if not sub and options & CONFIG_READS:
+        return False
+    if sub == 'set':
+        return len(words) < 2 or words[1] != '.githooks'
+    return len(words) >= 2 and words[1] != '.githooks'
 
 
 def ask(folder, *command, env=None):
@@ -516,6 +560,10 @@ class App:
                 self.set[k] = None if v is None or k in call.appends and old is None else (old if k in call.appends else '') + self.expand(v)
             for k in call.env:
                 self.said[k] = self.said.get(k, ()) + (call.raw or call.text,)
+        if name == 'unset':
+            for w in call.words[1:]:
+                if not w.startswith('-'):
+                    self.set.pop(w, None)
         if name in ('cd', 'pushd', 'popd') and not call.writes:
             self.go(call, whole)
             return None
@@ -546,6 +594,16 @@ class App:
             return None if self.practised else REFUSE_RELEASE
         if name in WRAPPERS:
             return self.wrapper(call, whole, depth)
+        if name in SHELLS and call.env:
+            kind, text = shell_input(call.words)
+            if kind == 'text' and text:
+                for command in shellread.commands(text)[0]:
+                    inner = _Call(command.text, text[command.start:command.end] if command.reader.text == text else command.text, call.cwd)
+                    inner.env = {**call.env, **inner.env}
+                    inner.wrapped = True
+                    refused = self.judge(inner, whole, depth + 1)
+                    if refused:
+                        return refused
         if name.startswith('git-'):
             call.words[:1] = ['git', name[4:]]
             name = 'git'
@@ -751,9 +809,11 @@ class App:
         if call.name == 'find':
             words = next((words[i + 1:] for i, w in enumerate(words) if w in ('-exec', '-execdir', '-ok', '-okdir')), [])
         texts = [' '.join(words)] if call.name == 'eval' else [w for w in words if re.search(r'\s', w)] if TAKES_TEXT & {call.name, *map(os.path.basename, words)} else []
+        extra_env = {**call.env, **{m[1]: m[2] for m in map(ASSIGNMENT.fullmatch, words) if m}}
         for text in texts:
             for command in shellread.commands(text)[0]:
                 inner = _Call(command.text, text[command.start:command.end] if command.reader.text == text else command.text, call.cwd)
+                inner.env = {**extra_env, **inner.env}
                 inner.wrapped = True
                 refused = self.judge(inner, whole, depth + 1)
                 if refused:
@@ -806,13 +866,16 @@ class App:
                 given += [option, value] if eq else (args[:2] + [''])[:2]
             args = args[n:]
         command, args = (args[0], args[1:]) if args else ('', [])
-        if command == 'config' and any(w.lower().startswith('alias.') for w in args):
-            if 'ck-owner' in ' '.join([*args, call.raw]):
-                return REFUSE_OWNERS_KEY
-            if RELEASE.search(' '.join([*args, call.raw])):
-                return REFUSE_RELEASE
-            if re.search(r'push|send-pack', ' '.join(args)):
-                return REFUSE_UNSEEN
+        if command == 'config':
+            if skips_hooks_config(args):
+                return REFUSE_PUSH_CHECK.format('changing or unsetting `core.hooksPath` skips the check')
+            if any(w.lower().startswith('alias.') for w in args):
+                if 'ck-owner' in ' '.join([*args, call.raw]):
+                    return REFUSE_OWNERS_KEY
+                if RELEASE.search(' '.join([*args, call.raw])):
+                    return REFUSE_RELEASE
+                if re.search(r'push|send-pack', ' '.join(args)):
+                    return REFUSE_UNSEEN
         if command in ('rebase', 'submodule', 'bisect'):  # each runs a command for every commit or folder
             texts = [re.sub(r'^--exec=', '', w) for w in args if re.search(r'\bpush\b', w) and ' ' in w or OWNERS_KEY.search(w) or RELEASE.search(w)]
             for text in [' '.join(args[1:])] if args[:1] == ['run'] else texts:
@@ -850,6 +913,9 @@ class App:
         places = [self.reaches(call, f, given, args) for f in folders]
         if THEIRS in places:
             return self.to_the_app(call, command, args, given, folders[places.index(THEIRS)])
+        refused = self.skips_push_check(call, command, args, given)
+        if refused:
+            return refused
         blind = call.blind or BLIND.search(' '.join([call.cwd, *given])) or '--config-env' in given
         if places[0] is OTHER and not (self.lost and not own):
             return None
@@ -893,13 +959,42 @@ class App:
         plain = re.match(r'[\w+]+://|(?:[\w.-]+@)?[\w-]+(?:\.[\w-]+)+:(?!:)|[/~.]', to) or os.path.isdir(os.path.join(folder, to))
         return OTHER if plain and '::' not in to and not BLIND.search(to) else UNSEEN
 
+    def skips_push_check(self, call, command, args, given):
+        """Why a push skips `.githooks/pre-push` (for every repo), or None."""
+        if {'--help', '-h'} & set(args):
+            return None
+        if command not in ('push', 'subtree'):
+            return REFUSE_PUSH_CHECK.format(f'`git {command}` runs no check')
+        if no_verify(args):
+            return REFUSE_PUSH_CHECK.format('`--no-verify` skips the check')
+        env = {**self.set, **call.env}
+        if 'KP_SKIP_FAST_GUARD' in env:
+            skip = None if env['KP_SKIP_FAST_GUARD'] is None else self.expand(env['KP_SKIP_FAST_GUARD'], call.env)
+            if skip not in ('', '0'):
+                return REFUSE_PUSH_CHECK.format('`KP_SKIP_FAST_GUARD` skips the check')
+        for option, value in zip(given[::2], given[1::2]):
+            if option == '--config-env':
+                return REFUSE_PUSH_CHECK.format('`--config-env` may change `core.hooksPath` and skip the check')
+            if option == '-c':
+                key, eq, setting = value.partition('=')
+                if key.strip().lower() == 'core.hookspath' and (not eq or setting.strip() != '.githooks'):
+                    return REFUSE_PUSH_CHECK.format('`-c core.hooksPath=...` sets another hooks folder')
+        for key, value in env.items():
+            if not key.startswith('GIT_CONFIG_'):
+                continue
+            expanded = None if value is None else self.expand(value, call.env)
+            if (expanded is None or HOOKS_PATH.search(expanded)
+                    or (key == 'GIT_CONFIG_PARAMETERS' or key.startswith('GIT_CONFIG_KEY_')) and BLIND.search(expanded)):
+                return REFUSE_PUSH_CHECK.format(f'`{key}` may change `core.hooksPath` and skip the check')
+        return None
+
     def to_the_app(self, call, command, args, given, folder):
         """Why a push to the app's repo is refused: REFUSE_OWNER for the one way, which only the owner takes."""
         self.sent = True
         why = None
         if command != 'push':
             why = f'`git {command}` runs no check'
-        elif any(len(w) > 5 and '--no-verify'.startswith(w.partition('=')[0]) for w in args):
+        elif no_verify(args):
             why = '--no-verify skips the check'
         elif self.before:
             why = 'another command stands before it in this call'

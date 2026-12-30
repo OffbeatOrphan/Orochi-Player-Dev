@@ -32,7 +32,10 @@ Refused, by part:
   Limits: a release or tag made through `gh api`, `gh run rerun`, a workflow named by its number, a push of a tag made in an
   earlier call.
 - Direct pushes and merges onto main once the repo is private (`mainguard.py`).
-- Every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
+- Every way around the check before a push (`.githooks/pre-push`) for any repo: `git push --no-verify` (also shortened as Git
+  allows), `KP_SKIP_FAST_GUARD` set for a push (before it, `env`, `export`), another hooks folder (`-c core.hooksPath=...`,
+  `--config-env`, `GIT_CONFIG_*` naming it, and `git config` setting anything but `.githooks` or unsetting it), and `git send-pack`;
+  plus every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
 - A stop that could reach another session's program; and what needs the owner's yes: stopping a container, closing a terminal
   session, a command whose name is only known when it runs (`stopguard.py`).
 - A full test run while the repo is public, which is GitHub's (`testguard.py`).
@@ -47,8 +50,8 @@ Env assignments, redirects and plain wrappers (`env`, `command`, `time`, `nohup`
 and the text of `bash -c` is a command line of its own. A call the guard itself fails on (too deeply nested, over SECONDS, a bug)
 is refused, and told why.
 Known limits (a guardrail against slips, not a sandbox): paths and words built at run time, `pushd`, a `cd` in a subshell taken as
-lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), and a file written
-and then run.
+lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), a push inside a
+script file (or a program's code for another repo than the app's), a `.git/config` edited directly, and a file written and then run.
 
     python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
