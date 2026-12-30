@@ -431,7 +431,6 @@ fn window_only_allows_the_apps_own_origins() {
         "tauri://localhost/index.html",
         "http://tauri.localhost/",
         "http://tauri.localhost/index.html",
-        "http://localhost:5173/",
     ] {
         let url: tauri::Url = allowed.parse().unwrap();
         assert!(
@@ -439,6 +438,12 @@ fn window_only_allows_the_apps_own_origins() {
             "should allow {allowed}"
         );
     }
+    // Where the screens come from while they are being made, and only then.
+    let making: tauri::Url = "http://localhost:5173/".parse().unwrap();
+    assert_eq!(
+        orochi_player::allows_navigation(&making),
+        cfg!(debug_assertions)
+    );
     for blocked in [
         "https://example.com/",
         "http://localhost:1337/stremio/x/manifest.json",

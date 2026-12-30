@@ -248,6 +248,10 @@ fn a_source_chosen_from_the_list_plays_and_keeps_the_same_place() {
     );
     assert_eq!(window.call("place", dune()).unwrap()["at"], 500.0);
 
+    server.answer(LIST, 200, r#"{"streams":[]}"#);
+    let problem = window.call("sources", dune()).unwrap_err();
+    assert!(problem.as_str().unwrap().contains("found nothing to play"));
+
     // The list was another title's, so its numbers mean nothing here.
     let mut other = severance();
     other["source"] = json!(1);

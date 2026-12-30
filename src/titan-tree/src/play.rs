@@ -2,10 +2,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::kaiju::Stream;
+use crate::kaiju::{Stream, TitleId, Wanted};
 use crate::mpv::{Event, Mpv};
 use crate::places::Place;
-use crate::{Kind, Problem, TitanTree, TitlePage};
+use crate::{Kind, Problem, TitanTree};
 
 /// How often the place goes to the disk while a video plays.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
@@ -100,6 +100,9 @@ impl TitanTree {
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
+        if streams.is_empty() {
+            return Err(Problem::NothingFound);
+        }
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -274,8 +277,9 @@ impl TitanTree {
         let of = choice.place_name();
         let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
         let streams = shared.get_or_init(|| async {
-            let id = self.stream_id(choice).await?;
-            let streams = self.install_link()?.streams(&self.http, &id).await?;
+            let wanted = self.wanted(choice).await?;
+            let link = self.install_link()?;
+            let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
             let list = Listed {
@@ -320,16 +324,14 @@ impl TitanTree {
             .await
     }
 
-    /// How Codename: Kaiju knows the title: by its IMDb number when it has one.
-    async fn stream_id(&self, choice: &Choice) -> Result<String, Problem> {
-        let page: TitlePage = match self.saved_title_page(choice.kind, choice.id) {
+    async fn wanted(&self, choice: &Choice) -> Result<Wanted, Problem> {
+        let page = match self.saved_title_page(choice.kind, choice.id) {
             Some(page) => page,
             None => self.title_page(choice.kind, choice.id).await?,
         };
-        let id = page.imdb.unwrap_or_else(|| format!("tmdb:{}", choice.id));
-        Ok(match choice.episode {
-            Some(EpisodeNumber { season, number }) => format!("series/{id}:{season}:{number}"),
-            None => format!("movie/{id}"),
+        Ok(Wanted {
+            title: page.imdb.map_or(TitleId::Tmdb(choice.id), TitleId::Imdb),
+            episode: choice.episode,
         })
     }
 }

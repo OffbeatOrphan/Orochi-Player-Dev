@@ -1,10 +1,13 @@
 //! The part of Orochi Player with no screens in it. It knows nothing of the window that shows its answers.
 
+mod database;
+mod imdb;
 mod kaiju;
 mod mpv;
 mod once;
 mod places;
 mod play;
+mod private;
 mod problem;
 mod saved;
 mod search;

@@ -11,6 +11,9 @@ use crate::stand_in::{Window, working};
 const EXTRAS: &str =
     "append_to_response=external_ids%2Cimages&include_image_language=en%2Cnull&api_key=secretkey";
 
+/// A list with one entry.
+const ONE: &str = r#"{"streams":[{"url":"/play"}]}"#;
+
 #[test]
 fn crafted_imdb_ids_are_dropped_from_tmdb_and_cached_pages_and_never_traverse_kaiju() {
     let server = working();
@@ -31,7 +34,7 @@ fn crafted_imdb_ids_are_dropped_from_tmdb_and_cached_pages_and_never_traverse_ka
         server.answer(
             &format!("/stremio/secret-link/stream/movie/tmdb:{id}.json"),
             200,
-            r#"{"streams":[]}"#,
+            ONE,
         );
     }
     server.answer(
@@ -42,14 +45,10 @@ fn crafted_imdb_ids_are_dropped_from_tmdb_and_cached_pages_and_never_traverse_ka
     server.answer(
         "/stremio/secret-link/stream/series/tmdb:201:1:2.json",
         200,
-        r#"{"streams":[]}"#,
+        ONE,
     );
-    server.answer("/api/escape.json", 200, r#"{"streams":[]}"#);
-    server.answer(
-        "/stremio/secret-link/api/escape.json",
-        200,
-        r#"{"streams":[]}"#,
-    );
+    server.answer("/api/escape.json", 200, ONE);
+    server.answer("/stremio/secret-link/api/escape.json", 200, ONE);
 
     let window = Window::open_ready(&server);
     for (id, _) in bad_ids {
@@ -110,11 +109,7 @@ fn crafted_imdb_ids_are_dropped_from_tmdb_and_cached_pages_and_never_traverse_ka
         .unwrap();
     assert!(status.success());
 
-    server.answer(
-        "/stremio/secret-link/stream/movie/tmdb:301.json",
-        200,
-        r#"{"streams":[]}"#,
-    );
+    server.answer("/stremio/secret-link/stream/movie/tmdb:301.json", 200, ONE);
     let reopened = window.reopen(&server);
     let cached = reopened
         .call("saved_title_page", json!({ "kind": "movie", "id": 301 }))

@@ -1,12 +1,13 @@
 //! The one place that talks to Codename: Kaiju.
 
+use std::fmt;
 use std::time::Duration;
 
 use reqwest::{Client, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
 
-use crate::title_page::is_imdb_id;
-use crate::{CHECK_TIME, Problem};
+use crate::imdb::ImdbId;
+use crate::{CHECK_TIME, EpisodeNumber, Problem};
 
 const ADDON_ID: &str = "com.codenamekaiju.addon";
 const MANIFEST: &str = "/manifest.json";
@@ -98,12 +99,11 @@ impl InstallLink {
         }
     }
 
-    /// What Codename: Kaiju offers for a title (`movie/tt1160419`), best first.
-    pub async fn streams(&self, http: &Client, id: &str) -> Result<Vec<Stream>, Problem> {
-        let target = StreamTarget::parse(id).ok_or(Problem::NothingFound)?;
+    /// What Codename: Kaiju offers for it, best first.
+    pub async fn streams(&self, http: &Client, wanted: &Wanted) -> Result<Vec<Stream>, Problem> {
         let mut url = self.0.clone();
         let base = self.0.path().trim_end_matches(MANIFEST);
-        url.set_path(&format!("{base}/stream/{}.json", target.path_segment()));
+        url.set_path(&format!("{base}/stream/{wanted}.json"));
         let answer = ask(http, url, LIST_TIME).await?;
         if !answer.status().is_success() {
             return Err(refusal(answer.status()));
@@ -169,109 +169,33 @@ fn refusal(status: StatusCode) -> Problem {
     }
 }
 
-enum TitleId {
-    Imdb(String),
+/// How Codename: Kaiju knows a title: by its IMDb number when it has one.
+pub(crate) enum TitleId {
+    Imdb(ImdbId),
     Tmdb(u64),
 }
 
-impl TitleId {
-    fn parse(raw: &str) -> Option<Self> {
-        if is_imdb_id(raw) {
-            return Some(Self::Imdb(raw.to_owned()));
-        }
-        let digits = raw.strip_prefix("tmdb:")?;
-        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-            return digits.parse::<u64>().ok().map(Self::Tmdb);
-        }
-        None
-    }
-
-    fn as_segment(&self) -> String {
+impl fmt::Display for TitleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Imdb(id) => id.clone(),
-            Self::Tmdb(id) => format!("tmdb:{id}"),
+            Self::Imdb(id) => write!(f, "{id}"),
+            Self::Tmdb(id) => write!(f, "tmdb:{id}"),
         }
     }
 }
 
-enum StreamTarget {
-    Movie(TitleId),
-    Series {
-        title: TitleId,
-        season: u32,
-        number: u32,
-    },
+/// What a list is asked for: a movie, or one episode of a series. Written as the address has it.
+pub(crate) struct Wanted {
+    pub title: TitleId,
+    pub episode: Option<EpisodeNumber>,
 }
 
-impl StreamTarget {
-    fn parse(raw: &str) -> Option<Self> {
-        if let Some(rest) = raw.strip_prefix("movie/") {
-            return TitleId::parse(rest).map(Self::Movie);
-        }
-        if let Some(rest) = raw.strip_prefix("series/") {
-            let (before_ep, ep_str) = rest.rsplit_once(':')?;
-            let (title_str, season_str) = before_ep.rsplit_once(':')?;
-            let title = TitleId::parse(title_str)?;
-            if !season_str.bytes().all(|b| b.is_ascii_digit())
-                || !ep_str.bytes().all(|b| b.is_ascii_digit())
-            {
-                return None;
-            }
-            let season = season_str.parse::<u32>().ok()?;
-            let number = ep_str.parse::<u32>().ok()?;
-            return Some(Self::Series {
-                title,
-                season,
-                number,
-            });
-        }
-        None
-    }
-
-    fn path_segment(&self) -> String {
-        match self {
-            Self::Movie(title) => format!("movie/{}", title.as_segment()),
-            Self::Series {
-                title,
-                season,
-                number,
-            } => format!("series/{}:{season}:{number}", title.as_segment()),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::StreamTarget;
-
-    #[test]
-    fn stream_target_accepts_only_validated_movie_and_series_ids() {
-        assert_eq!(
-            StreamTarget::parse("movie/tt1160419").map(|t| t.path_segment()),
-            Some("movie/tt1160419".to_owned())
-        );
-        assert_eq!(
-            StreamTarget::parse("movie/tmdb:42").map(|t| t.path_segment()),
-            Some("movie/tmdb:42".to_owned())
-        );
-        assert_eq!(
-            StreamTarget::parse("series/tt1160419:2:3").map(|t| t.path_segment()),
-            Some("series/tt1160419:2:3".to_owned())
-        );
-        assert_eq!(
-            StreamTarget::parse("series/tmdb:1:2:3").map(|t| t.path_segment()),
-            Some("series/tmdb:1:2:3".to_owned())
-        );
-        for bad in [
-            "movie/tt/../../../api/escape",
-            "movie/tt",
-            "movie/tt123abc",
-            "movie/tmdb:+1",
-            "series/tt1160419:1:2/../x",
-            "series/tt/../../x:1:2",
-            "other/tt1160419",
-        ] {
-            assert!(StreamTarget::parse(bad).is_none(), "accepted {bad}");
+impl fmt::Display for Wanted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let title = &self.title;
+        match self.episode {
+            Some(EpisodeNumber { season, number }) => write!(f, "series/{title}:{season}:{number}"),
+            None => write!(f, "movie/{title}"),
         }
     }
 }

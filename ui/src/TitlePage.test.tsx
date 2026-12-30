@@ -168,8 +168,8 @@ test('Escape closes the sheet and not the page, and Sources opens it again', asy
   expect(screen.getByRole('dialog')).toBeTruthy();
 });
 
-test('an empty list and a failed one are said in the sheet, and closing it leaves the page', async () => {
-  let answer: () => unknown = () => [];
+test('what goes wrong is said in the sheet, and closing it leaves the page', async () => {
+  let answer = () => Promise.reject('Codename: Kaiju found nothing to play for this title.');
   const user = await open('Dune', { title_page: () => PAGE, sources: () => answer() });
   await user.click(await screen.findByRole('button', { name: 'Sources' }));
   expect(await screen.findByText(/found nothing to play/)).toBeTruthy();
