@@ -24,17 +24,25 @@ pub struct TitanTree {
     tmdb: String,
     file: SettingsFile,
     settings: Mutex<Result<Option<Settings>, Problem>>,
+    /// Keeps overlapping saves in order so disk and memory stay in step.
+    saving: tokio::sync::Mutex<()>,
 }
 
 impl TitanTree {
     /// `folder` holds the settings; `tmdb` is the address TMDB answers at ([`TMDB`], or a stand-in in a test).
     pub fn new(folder: PathBuf, tmdb: impl Into<String>) -> Self {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .build()
+            .expect("HTTP client builds");
         let file = SettingsFile::new(folder);
         Self {
-            http: reqwest::Client::new(),
+            http,
             tmdb: tmdb.into(),
             settings: Mutex::new(file.read()),
             file,
+            saving: tokio::sync::Mutex::new(()),
         }
     }
 }
