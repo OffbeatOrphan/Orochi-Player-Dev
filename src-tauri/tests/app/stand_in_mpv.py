@@ -42,7 +42,15 @@ def obey(viewer):
             see('idle-active', False)
             see('duration', plan['length'])
             for at in plan['at']:
-                see('time-pos', at)
+                if at == 'pause':
+                    see('pause', True)
+                elif isinstance(at, dict):
+                    # `mpv` tells all of this for a broken copy too. Only a picture tells another spot after it.
+                    say(event='seek')
+                    see('time-pos', at['jump'])
+                    say(event='playback-restart')
+                else:
+                    see('time-pos', at)
                 time.sleep(plan.get('seconds_between', 0))
             if plan['then'] == 'close':
                 os._exit(0)

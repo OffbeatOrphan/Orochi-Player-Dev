@@ -4,26 +4,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
 
+use crate::verdict::{Place, Verdict};
 use crate::{Choice, TitanTree, database};
 
-/// This much of a video counts as all of it: what is left is the credits.
-const WATCHED: f64 = 0.95;
 const FILE: &str = "places.sqlite";
-
-/// Both in seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Place {
-    pub at: f64,
-    pub of: f64,
-}
-
-impl Place {
-    pub(crate) fn watched(&self) -> bool {
-        self.at >= self.of * WATCHED
-    }
-}
 
 pub(crate) struct Places(Mutex<Connection>);
 
@@ -37,21 +22,22 @@ impl Places {
         })))
     }
 
-    pub fn put(&self, name: &str, place: Place) {
+    pub fn keep(&self, choice: &Choice, verdict: Verdict) {
+        let name = choice.place_name();
         let db = self.0.lock().unwrap();
-        let _ = if place.watched() {
-            db.execute("DELETE FROM places WHERE name = ?1", [name])
-        } else {
-            db.execute(
+        let _ = match verdict {
+            Verdict::Place(place) | Verdict::Flatline(Some(place)) => db.execute(
                 "INSERT OR REPLACE INTO places (name, at, length) VALUES (?1, ?2, ?3)",
                 (name, place.at, place.of),
-            )
+            ),
+            Verdict::Watched => db.execute("DELETE FROM places WHERE name = ?1", [name]),
+            Verdict::Nothing | Verdict::Flatline(None) | Verdict::Fail => Ok(0),
         };
     }
 }
 
 impl TitanTree {
-    /// Nothing when it was never started, or was watched to the end.
+    /// Nothing when it was never started, or was Watched.
     pub fn place(&self, choice: &Choice) -> Option<Place> {
         let db = self.places.0.lock().unwrap();
         db.query_row(

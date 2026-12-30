@@ -189,6 +189,8 @@ pub(crate) struct Mpv {
     title: String,
     /// The video was stopped. A script that loads it anew does that too, and then `mpv` is not idle after it.
     stopped: bool,
+    /// It was sent to another spot, and has not got there yet.
+    jumping: bool,
 }
 
 impl Drop for Mpv {
@@ -201,8 +203,10 @@ impl Drop for Mpv {
 }
 
 pub(crate) enum Event {
-    /// Where it is, in seconds.
+    /// The picture shown is from here, in seconds.
     At(f64),
+    /// It was sent here, in seconds. `mpv` tells it before there is a picture, and when none ever comes.
+    Jump(f64),
     /// How long the video is, in seconds.
     Length(f64),
     Paused,
@@ -286,6 +290,7 @@ impl Mpv {
             socket,
             title: title.to_owned(),
             stopped: false,
+            jumping: false,
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -340,7 +345,16 @@ impl Mpv {
             };
             let number = line.data.as_ref().and_then(Value::as_f64);
             match (line.event.as_deref(), line.name.as_deref(), number) {
-                (Some("property-change"), Some("time-pos"), Some(at)) => return Event::At(at),
+                (Some("property-change"), Some("time-pos"), Some(at)) => {
+                    return if self.jumping {
+                        Event::Jump(at)
+                    } else {
+                        Event::At(at)
+                    };
+                }
+                (Some("seek"), ..) => self.jumping = true,
+                // It comes for a broken copy too, but then no other spot is told after it.
+                (Some("playback-restart"), ..) => self.jumping = false,
                 // A broken copy can say it is 0 seconds long.
                 (Some("property-change"), Some("duration"), Some(of)) if of > 0.0 => {
                     return Event::Length(of);
@@ -353,7 +367,7 @@ impl Mpv {
                 {
                     return Event::Closed;
                 }
-                (Some("start-file"), ..) => self.stopped = false,
+                (Some("start-file"), ..) => (self.stopped, self.jumping) = (false, false),
                 (Some("end-file"), ..) => match line.reason.as_deref() {
                     Some("eof") => return Event::Ended,
                     Some("error") => return Event::Failed,

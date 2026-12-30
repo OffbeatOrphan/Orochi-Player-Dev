@@ -13,7 +13,7 @@ const LATER: &str = "/stremio/secret-link/play/stream/play-entry?t=b";
 const VIDEO: &str = "/stremio/secret-link/play/v?path=x";
 
 /// Codename: Kaiju finds a copy after sending the asker round once.
-fn server() -> StandIn {
+pub fn server() -> StandIn {
     let server = working();
     server.answer(
         &format!("/3/movie/1?{EXTRAS}"),
@@ -38,11 +38,11 @@ fn server() -> StandIn {
     server
 }
 
-fn dune() -> Value {
+pub fn dune() -> Value {
     json!({ "choice": { "kind": "movie", "id": 1, "name": "Dune", "episode": null } })
 }
 
-fn severance() -> Value {
+pub fn severance() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 2, "number": 3 } } })
 }
 
@@ -469,7 +469,7 @@ fn the_app_says_its_name() {
 }
 
 /// Severance with two episodes in its first season and one in its second. Each plays from an address of its own.
-fn seasons() -> StandIn {
+pub fn seasons() -> StandIn {
     let server = server();
     let page = r#"{"name":"Severance","seasons":[{"season_number":0,"name":"Specials"},{"season_number":1,"name":"1"},
         {"season_number":2,"name":"2"}],"external_ids":{"imdb_id":"tt11280740"}}"#;
@@ -498,7 +498,7 @@ fn list_of(episode: &str) -> String {
     format!("/stremio/secret-link/stream/series/tt11280740:{episode}.json")
 }
 
-fn first_episode() -> Value {
+pub fn first_episode() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 1, "number": 1 } } })
 }
 

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::kaiju::{Stream, TitleId, Wanted};
 use crate::mpv::{Event, Mpv};
-use crate::places::Place;
+use crate::verdict::{Course, Now, Verdict};
 use crate::{Kind, Problem, TitanTree};
 
 /// How often the place goes to the disk while a video plays.
@@ -12,9 +12,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// With this many seconds left, the next episode is prepared.
 const NEAR_THE_END: f64 = 4.0 * 60.0;
-
-/// A copy with less than this much of the length known before is only a piece of the title.
-const WHOLE: f64 = 0.75;
 
 /// How long a list is good for a press of Play.
 const LIST_KEPT: Duration = Duration::from_secs(10 * 60);
@@ -68,22 +65,10 @@ pub(crate) struct Listed {
     at: Instant,
 }
 
-/// What plays now, kept up to date in memory. Both times are in seconds.
+/// What plays now, kept up to date in memory.
 pub(crate) struct Playing {
-    name: String,
-    at: Option<f64>,
-    length: Option<f64>,
-    /// The place it started from.
-    before: Option<Place>,
-}
-
-impl Playing {
-    /// Nothing for a piece of the title: `mpv` starts it at its end, which would pass for watched.
-    fn place(&self) -> Option<Place> {
-        let (at, of) = (self.at?, self.length?);
-        let piece = |before: Place| of < before.of * WHOLE;
-        (!self.before.is_some_and(piece)).then_some(Place { at, of })
-    }
+    choice: Choice,
+    course: Course,
 }
 
 /// What went wrong, and with which title or episode: a series may have gone on since Play was pressed.
@@ -104,8 +89,8 @@ impl PlayProblem {
 enum End {
     /// The viewer closed the window.
     Closed,
-    /// It was watched to its end.
-    Finished,
+    /// It was Watched to its end.
+    Watched,
 }
 
 /// The entry the viewer chose, or the first one, which is Pulse Hunt.
@@ -163,7 +148,7 @@ impl TitanTree {
         let mut mpv = opened.map_err(failed)?;
         let mut now = choice.clone();
         let mut end = self.play_one(&mut mpv, &now, source).await;
-        while let Ok(End::Finished) = end {
+        while let Ok(End::Watched) = end {
             let next = tokio::select! {
                 next = self.next_episode(&now) => next,
                 () = mpv.closed() => None,
@@ -173,7 +158,7 @@ impl TitanTree {
             end = self.play_one(&mut mpv, &next, None).await;
             // An episode nobody has yet is no problem: the series ends with the one before.
             if let Err(Problem::NothingFound | Problem::NothingPlays | Problem::NeverPlays) = end {
-                end = Ok(End::Finished);
+                end = Ok(End::Watched);
                 break;
             }
             now = next;
@@ -200,10 +185,8 @@ impl TitanTree {
         let address = address.inspect_err(|_| self.forget_list(choice))?;
         let before = self.place(choice);
         *self.playing.lock().unwrap() = Some(Playing {
-            name: choice.place_name(),
-            at: None,
-            length: None,
-            before,
+            choice: choice.clone(),
+            course: Course::from(before),
         });
         mpv.play(&address, before.map(|place| place.at)).await;
         let end = self.follow(mpv, choice).await;
@@ -226,44 +209,35 @@ impl TitanTree {
                 }
             };
             match event {
-                Event::Length(length) => {
-                    self.now_playing(|playing| playing.length = Some(length));
-                }
+                Event::Length(length) => self.learn(|course| course.length = Some(length)),
+                Event::Jump(to) => self.learn(|course| course.jump = Some(to)),
                 Event::At(at) => {
-                    self.now_playing(|playing| playing.at = Some(at));
-                    let place = self.now_playing(|playing| playing.place()).flatten();
-                    near_the_end |= place.is_some_and(|place| place.of - place.at < NEAR_THE_END);
+                    self.learn(|course| (course.shown, course.jump) = (Some(at), None));
+                    near_the_end |= match self.verdict(Now::Open) {
+                        Verdict::Place(place) => place.of - place.at < NEAR_THE_END,
+                        verdict => verdict == Verdict::Watched,
+                    };
                     if saved.elapsed() >= SAVE_EVERY {
-                        self.save_place();
+                        self.keep(Now::Open);
                         saved = Instant::now();
                     }
                 }
-                Event::Paused => self.save_place(),
-                Event::Ended => {
-                    // A shorter copy can end before the saved place, with no picture shown.
-                    self.now_playing(|playing| {
-                        playing.at = playing.at.or(playing.before.map(|place| place.at));
-                    });
-                    self.save_place();
-                    // Before its end the copy broke.
-                    return if self.watched() {
-                        Ok(End::Finished)
-                    } else {
-                        Err(Problem::VideoFailed)
-                    };
-                }
-                Event::Failed => {
-                    // `mpv` can stand at the end of what there is of it. That is not watched.
-                    if !self.watched() {
-                        self.save_place();
-                    }
-                    return Err(Problem::VideoFailed);
-                }
+                Event::Paused => self.keep(Now::Open),
+                Event::Ended => return self.ended(Now::Ended),
+                Event::Failed => return self.ended(Now::Failed),
                 Event::Closed => {
-                    self.save_place();
+                    self.keep(Now::Open);
                     return Ok(End::Closed);
                 }
             }
+        }
+    }
+
+    fn ended(&self, how: Now) -> Result<End, Problem> {
+        self.keep(how);
+        match self.verdict(how) {
+            Verdict::Watched => Ok(End::Watched),
+            _ => Err(Problem::VideoFailed),
         }
     }
 
@@ -302,25 +276,30 @@ impl TitanTree {
         Some(EpisodeNumber { season, number })
     }
 
-    fn now_playing<T>(&self, with: impl FnOnce(&mut Playing) -> T) -> Option<T> {
-        self.playing.lock().unwrap().as_mut().map(with)
+    fn learn(&self, change: impl FnOnce(&mut Course)) {
+        if let Some(playing) = self.playing.lock().unwrap().as_mut() {
+            change(&mut playing.course);
+        }
     }
 
-    fn watched(&self) -> bool {
-        let place = self.now_playing(|playing| playing.place()).flatten();
-        place.is_some_and(|place| place.watched())
+    fn verdict(&self, now: Now) -> Verdict {
+        let playing = self.playing.lock().unwrap();
+        playing
+            .as_ref()
+            .map_or(Verdict::Nothing, |playing| playing.course.verdict(now))
     }
 
-    fn save_place(&self) {
-        let now = self.now_playing(|playing| Some((playing.name.clone(), playing.place()?)));
-        if let Some((name, place)) = now.flatten() {
-            self.places.put(&name, place);
+    fn keep(&self, now: Now) {
+        let playing = self.playing.lock().unwrap();
+        if let Some(playing) = playing.as_ref() {
+            let verdict = playing.course.verdict(now);
+            self.places.keep(&playing.choice, verdict);
         }
     }
 
     /// The app is closing: the place is saved and `mpv` closes with it.
     pub fn close(&self) {
-        self.save_place();
+        self.keep(Now::Open);
         self.running_mpv.close_all();
     }
 
