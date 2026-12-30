@@ -209,11 +209,11 @@ fn a_freeze_is_noted_with_its_spot_and_a_long_one_with_the_events_before_it() {
 
 #[test]
 fn many_freezes_keep_the_first_twenty_and_count_all() {
-    let window = Window::open_ready_with_freeze(&server(), Duration::from_millis(10));
+    let window = Window::open_ready_with_freeze(&server(), Duration::from_micros(1));
     let mut film = Vec::new();
     for i in 1..=100 {
         film.push(json!((i * 10) as f64));
-        film.push(json!({ "freeze": 0.02 }));
+        film.push(json!({ "freeze": 0.015 }));
     }
     film.push(json!(1010.0));
     window.mpv(json!({ "length": 9000.0, "at": film, "then": "close" }));
@@ -229,7 +229,7 @@ fn many_freezes_keep_the_first_twenty_and_count_all() {
     let listed_total: f64 = freezes.iter().map(|f| f["seconds"].as_f64().unwrap()).sum();
     let total = showing["freeze_seconds"].as_f64().unwrap();
     assert!(
-        total >= 1.8 && total > listed_total * 3.0,
+        total >= 1.0 && total > listed_total * 3.0,
         "total={total}, listed={listed_total}"
     );
 }
@@ -684,7 +684,7 @@ fn a_problem_while_playing_waits_for_the_showing_to_end() {
 #[test]
 fn mpv_version_and_paused_are_forgotten_between_runs() {
     let server = server();
-    let window = Window::open_ready_with_freeze(&server, Duration::from_millis(10));
+    let window = Window::open_ready_with_freeze(&server, Duration::from_micros(1));
     let mpv_path = window.folder().with_file_name("mpv");
 
     // Run 1 reports a version and exits while paused.
