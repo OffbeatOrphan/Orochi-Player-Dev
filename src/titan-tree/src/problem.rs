@@ -21,6 +21,7 @@ pub enum Problem {
     NeverPlays,
     ListTooOld,
     VideoFailed,
+    PlaceNotSaved,
 }
 
 impl fmt::Display for Problem {
@@ -58,6 +59,9 @@ impl fmt::Display for Problem {
             Self::ListTooOld => "This list is too old. Open Sources again.",
             Self::NothingPlays => "Codename: Kaiju found no copy that plays.",
             Self::VideoFailed => "The video stopped working. Press Play to try again.",
+            Self::PlaceNotSaved => {
+                "Orochi Player can't save where you stop. Check that your disk is not full."
+            }
         })
     }
 }

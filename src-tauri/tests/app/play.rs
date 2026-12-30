@@ -38,11 +38,11 @@ pub fn server() -> StandIn {
     server
 }
 
-fn dune() -> Value {
+pub fn dune() -> Value {
     json!({ "choice": { "kind": "movie", "id": 1, "name": "Dune", "episode": null } })
 }
 
-fn severance() -> Value {
+pub fn severance() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 2, "number": 3 } } })
 }
 
@@ -181,7 +181,7 @@ fn a_pause_saves_the_place_at_once_and_a_playing_video_every_few_seconds() {
     }
 }
 
-fn wait_until(done: impl Fn() -> bool) {
+pub fn wait_until(done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(15), "it never came");
@@ -362,7 +362,8 @@ fn a_script_that_loads_the_video_anew_does_not_end_the_series() {
     window
         .call("title_page", json!({ "kind": "series", "id": 1 }))
         .unwrap();
-    window.mpv(json!({ "length": 3000.0, "at": [2890.0], "then": "reload" }));
+    let again = json!({ "length": 3000.0, "at": [2990.0], "then": "eof" });
+    window.mpv(json!({ "length": 3000.0, "at": [2800.0], "then": "reload", "reload": again }));
     let last = window.call("play", first_episode()).unwrap();
     assert_eq!(last["episode"], json!({ "season": 2, "number": 1 }));
 }
@@ -532,7 +533,7 @@ fn the_app_says_its_name() {
 }
 
 /// Severance with two episodes in its first season and one in its second. Each plays from an address of its own.
-fn seasons() -> StandIn {
+pub fn seasons() -> StandIn {
     let server = server();
     let page = r#"{"name":"Severance","seasons":[{"season_number":0,"name":"Specials"},{"season_number":1,"name":"1"},
         {"season_number":2,"name":"2"}],"external_ids":{"imdb_id":"tt11280740"}}"#;
@@ -561,7 +562,7 @@ fn list_of(episode: &str) -> String {
     format!("/stremio/secret-link/stream/series/tt11280740:{episode}.json")
 }
 
-fn first_episode() -> Value {
+pub fn first_episode() -> Value {
     json!({ "choice": { "kind": "series", "id": 1, "name": "Severance", "episode": { "season": 1, "number": 1 } } })
 }
 

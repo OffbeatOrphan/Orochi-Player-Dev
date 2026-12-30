@@ -15,6 +15,7 @@ mod settings;
 mod setup;
 mod title_page;
 mod tmdb;
+mod verdict;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,13 +24,13 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
-pub use places::Place;
 pub use play::{Choice, EpisodeNumber, PlayProblem, Source};
 pub use problem::Problem;
 pub use search::{Kind, Title};
 pub use setup::{SetupInput, SetupProblems, SetupState};
 pub use title_page::{Episode, Season, TitlePage};
 use tmdb::TMDB;
+pub use verdict::Place;
 
 use kaiju::InstallLink;
 use once::Once;
@@ -74,7 +75,7 @@ pub struct TitanTree {
     places: Places,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
-    /// The newest list of each title, by its place's name.
+    /// The newest list of each title, by its name.
     listed: Mutex<HashMap<String, Listed>>,
     /// Keeps overlapping saves in order so disk and memory stay in step.
     saving: tokio::sync::Mutex<()>,

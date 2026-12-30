@@ -8,6 +8,7 @@
     "dev": "vite ui",
     "build": "tsc && vite build ui",
     "test": "vitest run --root ui",
+    "calls": "WRITE_CALLS=1 cargo test -p orochi-player --test app calls && npm test",
     "app": "tauri dev"
   },
   "dependencies": {

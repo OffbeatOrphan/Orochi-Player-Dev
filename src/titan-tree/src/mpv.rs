@@ -189,6 +189,8 @@ pub(crate) struct Mpv {
     title: String,
     /// The video was stopped. A script that loads it anew does that too, and then `mpv` is not idle after it.
     stopped: bool,
+    way: Way,
+    warned: bool,
 }
 
 impl Drop for Mpv {
@@ -200,9 +202,24 @@ impl Drop for Mpv {
     }
 }
 
+/// More than the time between two pictures, in seconds: a video that got this much further plays.
+const MOVED_ON: f64 = 0.1;
+
+/// How far a video is that was loaded or sent to another spot.
+#[derive(PartialEq)]
+enum Way {
+    Jumping,
+    /// `mpv` still tells a spot or two, also while paused and when nothing comes after them in a broken copy: where it was
+    /// sent, and the picture nearest to that. This is the earliest of them.
+    There(f64),
+    Playing,
+}
+
 pub(crate) enum Event {
-    /// Where it is, in seconds.
+    /// It plays, and is here, in seconds.
     At(f64),
+    /// It was sent here, in seconds, and does not play on from there yet. Perhaps it never will.
+    Jump(f64),
     /// How long the video is, in seconds.
     Length(f64),
     Paused,
@@ -286,6 +303,8 @@ impl Mpv {
             socket,
             title: title.to_owned(),
             stopped: false,
+            way: Way::Playing,
+            warned: false,
         };
         mpv.tell(json!(["set_property", "save-watch-history", false]))
             .await;
@@ -310,6 +329,15 @@ impl Mpv {
     /// Shown over the window until a video plays.
     pub async fn say(&mut self, text: &str) {
         self.tell(json!(["show-text", text, 600_000])).await;
+    }
+
+    /// Told over the picture, once in each window.
+    pub async fn warn(&mut self, problem: Problem) {
+        if !self.warned {
+            self.warned = true;
+            self.tell(json!(["show-text", problem.to_string(), 10_000]))
+                .await;
+        }
     }
 
     pub async fn rename(&mut self, title: &str) {
@@ -340,7 +368,21 @@ impl Mpv {
             };
             let number = line.data.as_ref().and_then(Value::as_f64);
             match (line.event.as_deref(), line.name.as_deref(), number) {
-                (Some("property-change"), Some("time-pos"), Some(at)) => return Event::At(at),
+                (Some("property-change"), Some("time-pos"), Some(at)) => {
+                    match self.way {
+                        Way::There(first) if at > first + MOVED_ON => self.way = Way::Playing,
+                        Way::There(first) => self.way = Way::There(first.min(at)),
+                        _ => {}
+                    }
+                    return if self.way == Way::Playing {
+                        Event::At(at)
+                    } else {
+                        Event::Jump(at)
+                    };
+                }
+                (Some("seek"), ..) => self.way = Way::Jumping,
+                // It comes for a broken copy too.
+                (Some("playback-restart"), ..) => self.way = Way::There(f64::INFINITY),
                 // A broken copy can say it is 0 seconds long.
                 (Some("property-change"), Some("duration"), Some(of)) if of > 0.0 => {
                     return Event::Length(of);
@@ -353,7 +395,8 @@ impl Mpv {
                 {
                     return Event::Closed;
                 }
-                (Some("start-file"), ..) => self.stopped = false,
+                // The spot it starts from is told before there is a picture, like that of a jump.
+                (Some("start-file"), ..) => (self.stopped, self.way) = (false, Way::Jumping),
                 (Some("end-file"), ..) => match line.reason.as_deref() {
                     Some("eof") => return Event::Ended,
                     Some("error") => return Event::Failed,
