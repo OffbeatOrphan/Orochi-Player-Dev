@@ -430,6 +430,37 @@ fn copies_ruled_out_by_the_viewers_own_answers_are_said_so() {
 }
 
 #[test]
+fn what_the_list_already_says_is_told_without_opening_a_window() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let says = |choice: Value, words: &str| {
+        let problem = window.call("play", choice).unwrap_err()["problem"].clone();
+        assert!(problem.as_str().unwrap().contains(words), "{problem}");
+        assert_eq!(window.told(), Vec::<Value>::new(), "{words}");
+    };
+    let mut second = dune();
+    second["source"] = json!(1);
+    says(second, "Open Sources again");
+
+    server.answer(LIST, 200, r#"{"streams":[]}"#);
+    window.call("prepare", dune()).unwrap();
+    says(dune(), "found nothing to play");
+
+    let entry = server.url("/stremio/secret-link/play/stream/never-plays");
+    let list = json!({ "streams": [{ "url": entry }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.call("prepare", dune()).unwrap();
+    says(dune(), "Biomes");
+
+    // The next press asks for a new list.
+    let list = json!({ "streams": [{ "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.call("play", dune()).unwrap();
+    assert_eq!(loaded(&window), 1);
+}
+
+#[test]
 fn the_app_says_its_name() {
     let server = server();
     let window = Window::open_ready(&server);
