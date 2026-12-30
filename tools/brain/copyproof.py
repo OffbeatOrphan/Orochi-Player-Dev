@@ -1,5 +1,5 @@
-"""The proof of the app's clean copy: verifies on GitHub in OffbeatOrphan/Kaiju-Player that clean-copy-proof.yml
-passed on the exact Git tree of the clean copy before anything goes to OffbeatOrphan/codename-kaiju-player.
+"""The proof of the app's clean copy: verifies on GitHub in OffbeatOrphan/Orochi-Player-Dev that clean-copy-proof.yml
+passed on the exact Git tree of the clean copy before anything goes to OffbeatOrphan/Orochi-Player.
 """
 import argparse
 import json
@@ -13,7 +13,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cleancopy  # noqa: E402
 
-LAIR = 'OffbeatOrphan/Kaiju-Player'
+LAIR = 'OffbeatOrphan/Orochi-Player-Dev'
 WORKFLOW = 'clean-copy-proof.yml'
 EVENTS = ('push', 'workflow_dispatch')
 YES, NO, RUNNING, CANNOT_TELL = 'Yes', 'No', 'Still running', 'Cannot tell'

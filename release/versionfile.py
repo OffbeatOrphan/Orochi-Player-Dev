@@ -1,4 +1,4 @@
-"""The Version file's format for Codename: Kaiju Player: a JSON asset of a Version's GitHub Release,
+"""The Version file's format for Orochi Player: a JSON asset of a Version's GitHub Release,
 draft or published, naming the Version's number, its commit, the Release's packaged files by SHA-256 fingerprint,
 and where to look for Versions (`place`). Standard library only.
 """
@@ -6,10 +6,10 @@ import hashlib
 import json
 import re
 
-FILE = 'codename-kaiju-player-version.json'
-PARTS = {'deb': 'codename-kaiju-player_amd64.deb'}
-REPO = 'OffbeatOrphan/codename-kaiju-player'
-IMAGE = 'ghcr.io/offbeatorphan/codename-kaiju-player'
+FILE = 'orochi-player-version.json'
+PARTS = {'deb': 'orochi-player_amd64.deb'}
+REPO = 'OffbeatOrphan/Orochi-Player'
+IMAGE = 'ghcr.io/offbeatorphan/orochi-player'
 NUMBER = re.compile(r'^(\d+\.\d+\.\d+)(-test\.\d+)?$')
 DIGEST = r'sha256:[0-9a-f]{64}'
 

@@ -1,6 +1,6 @@
-# Developing Codename: Kaiju Player
+# Developing Orochi Player
 
-How Codename: Kaiju Player is built, tested and checked, and how a Version is made.
+How Orochi Player is built, tested and checked, and how a Version is made.
 
 ## Checks
 
@@ -13,6 +13,6 @@ Keep passwords, API keys, logs and your own settings out of Git.
 
 ## How a Version is made
 
-1. A clean copy is made from `Kaiju-Player` with `python3 -I tools/brain/cleancopy.py X.Y.Z` into `~/code/codename-kaiju-player` and searched with `tools/brain/cleansearch.py` and `tools/brain/plainwords.py`.
-2. `.github/workflows/clean-copy-proof.yml` proves that exact Git tree on GitHub in `Kaiju-Player` (`python3 -I tools/brain/copyproof.py ask --folder ~/code/codename-kaiju-player`) before anything reaches `OffbeatOrphan/codename-kaiju-player`.
-3. Only the owner pushes to `OffbeatOrphan/codename-kaiju-player`, typing `ck-owner python3 -I ~/code/Kaiju-Player/tools/brain/release.py open X.Y.Z` (and then `ship X.Y.Z` once GitHub's checks pass on the branch) in their own terminal window.
+1. A clean copy is made from `Orochi-Player-Dev` with `python3 -I tools/brain/cleancopy.py X.Y.Z` into `~/code/Orochi-Player` and searched with `tools/brain/cleansearch.py` and `tools/brain/plainwords.py`.
+2. `.github/workflows/clean-copy-proof.yml` proves that exact Git tree on GitHub in `Orochi-Player-Dev` (`python3 -I tools/brain/copyproof.py ask --folder ~/code/Orochi-Player`) before anything reaches `OffbeatOrphan/Orochi-Player`.
+3. Only the owner pushes to `OffbeatOrphan/Orochi-Player`, typing `ck-owner python3 -I ~/code/Orochi-Player-Dev/tools/brain/release.py open X.Y.Z` (and then `ship X.Y.Z` once GitHub's checks pass on the branch) in their own terminal window.

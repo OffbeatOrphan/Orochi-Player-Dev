@@ -5,7 +5,7 @@ Claude Code runs it (`.claude/settings.json`, on Bash, Read, Grep, Edit, Write, 
 samples: `fixtures/2026-11-15-hook-payloads/`). It exits 2 with the reason on stderr to refuse the call, 0 to allow it. Every
 refusal ends by saying not to reword the call to get it through (`DO_NOT_REWORD`, #615).
 
-The settings' command runs the guard of the Lair's main folder, `~/code/Kaiju-Player`, whatever the session's own folder is, so a change
+The settings' command runs the guard of the Lair's main folder, `~/code/Orochi-Player-Dev`, whatever the session's own folder is, so a change
 to the guard is live once that folder is pulled, and a branch's own copy does not judge its session (#867). Where that folder
 has no guard (another computer, the test machine, GitHub), the session's own copy runs. A guard that crashes as it starts, or
 a missing `python3`, refuses the call: the command turns every exit but 0 into 2, the only one Claude Code refuses on. So a
@@ -420,7 +420,7 @@ def _runs_publishing_workflow(words):
 # needs no file of the app's), by any registry spelling and in any letter case: the publishing workflow is
 # the only one that pushes it (spec #554, story 43), so a push from this machine never replaces a published number's image.
 KAIJUFLOW_IMAGE = re.compile(r'(?<![\w.-])(?:(?:ghcr\.io|(?:index\.)?docker\.io)/)?'
-                             + '(?:offbeatorphan|reyespascal)/(?:codename-kaiju(?:-player)?|kaijuflow)' + r'(?![\w.-]|/)', re.I)
+                             + '(?:offbeatorphan|reyespascal)/(?:orochi-player|codename-kaiju(?:-player)?|kaijuflow)' + r'(?![\w.-]|/)', re.I)
 DOCKER_VALUE_OPTIONS = {'-c', '--context', '-H', '--host', '--config', '-l', '--log-level', '--tlscacert', '--tlscert',
                         '--tlskey'}
 DOCKER_BUILDS = (['build'], ['image', 'build'], ['builder', 'build'], ['buildx', 'build'], ['buildx', 'b'])

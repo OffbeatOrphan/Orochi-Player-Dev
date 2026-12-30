@@ -1,5 +1,5 @@
-"""Makes the app's clean copy for OffbeatOrphan/codename-kaiju-player: extracts APP files from a commit of
-Kaiju-Player as one stand-in-authored commit in ~/code/codename-kaiju-player, installs the Door 1 pre-push hook
+"""Makes the app's clean copy for OffbeatOrphan/Orochi-Player: extracts APP files from a commit of
+Orochi-Player-Dev as one stand-in-authored commit in ~/code/Orochi-Player, installs the Door 1 pre-push hook
 (apppush.py), and checks the copy with cleansearch.py and plainwords.py. Never pushes.
 
     python3 -I tools/brain/cleancopy.py VERSION [--commit C] [--folder F]
@@ -24,7 +24,7 @@ import freshfolder  # noqa: E402
 import plainwords  # noqa: E402
 
 FOLDER = '~/code/' + apppush.APP.partition('/')[2]
-APP_NAME = 'Codename: Kaiju Player'
+APP_NAME = 'Orochi Player'
 
 APP = (
     'src/', 'src-tauri/', 'ui/', 'tests/', 'installer/', 'release/', 'scripts/',
@@ -56,8 +56,8 @@ EDITS = (
     ('.github/workflows/ci.yml', '          test "${{ needs.brain.result }}" = success\n', ''),
     ('README.md', ' The decisions behind it are in [docs/adr](docs/adr/).', ''),
     ('DEVELOPING.md',
-     'How Codename: Kaiju Player is built, tested and checked, and how a Version is made.',
-     'How Codename: Kaiju Player is built and tested.'),
+     'How Orochi Player is built, tested and checked, and how a Version is made.',
+     'How Orochi Player is built and tested.'),
     ('DEVELOPING.md', 'bash tools/brain/check.sh  # clean-copy and guard checks\n', ''),
     ('DEVELOPING.md', 'How a Version is made', DROP),
 )

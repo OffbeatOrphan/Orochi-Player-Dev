@@ -1,12 +1,12 @@
 # Security
 
-Codename: Kaiju Player is for use at home, on your own computer and your own network. It is not made to be put on the open internet, or to be shared with people you do not know, and nothing here promises that it is safe to.
+Orochi Player is for use at home, on your own computer and your own network. It is not made to be put on the open internet, or to be shared with people you do not know, and nothing here promises that it is safe to.
 
 ## Telling us about a hole
 
 If you think you have found a way to break the app's security, please tell us in private first, so that it can be fixed before anyone else hears of it.
 
-1. Open the [private report form](https://github.com/OffbeatOrphan/codename-kaiju-player/security/advisories/new). (On the repo's page: **Security**, then **Report a vulnerability**.)
+1. Open the [private report form](https://github.com/OffbeatOrphan/Orochi-Player/security/advisories/new). (On the repo's page: **Security**, then **Report a vulnerability**.)
 2. Fill it in, and send it. Only the person who looks after the app can read it.
 
 Please do not open a public ticket, post it in a discussion, or write it anywhere else public.
@@ -21,7 +21,7 @@ Please do not open a public ticket, post it in a discussion, or write it anywher
 
 ## Which Versions get fixes
 
-Only the newest Version, the one on the [latest release](https://github.com/OffbeatOrphan/codename-kaiju-player/releases/latest) page, gets fixes. If you run an older one, update first, and see whether it is still there.
+Only the newest Version, the one on the [latest release](https://github.com/OffbeatOrphan/Orochi-Player/releases/latest) page, gets fixes. If you run an older one, update first, and see whether it is still there.
 
 One person looks after this app, in their spare time. Reports are read and fixed as time allows, with no promised time for an answer or a fix, and there is no reward for a report. A fix comes out as a new Version.
 

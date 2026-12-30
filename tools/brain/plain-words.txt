@@ -1,5 +1,5 @@
 # Feature names allowed in user-facing pages and docs (plainwords.py).
 # Any other GLOSSARY term must be written in plain English where users read.
-Codename: Kaiju Player
+Orochi Player
 Codename: Kaiju
 Pulse Hunt

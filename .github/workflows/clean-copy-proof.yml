@@ -1,5 +1,5 @@
 name: Clean copy proof
-# Makes the app's clean copy from this commit and runs on it what OffbeatOrphan/codename-kaiju-player runs on a pull request:
+# Makes the app's clean copy from this commit and runs on it what OffbeatOrphan/Orochi-Player runs on a pull request:
 # no copy goes to that repo before this passed on exactly its files (tools/brain/docs/rules.md, "A copy is proven in the Lair first").
 # `python3 -I tools/brain/copyproof.py ask` reads the answer from the names of the jobs `named` and `proof`.
 on:

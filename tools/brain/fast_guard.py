@@ -1,4 +1,4 @@
-"""Fast local pre-push guard for Kaiju-Player:
+"""Fast local pre-push guard for Orochi-Player-Dev:
   1. JS/MJS syntax check (`node --check`).
   2. Clean-copy word/ticket/ADR check (`cleansearch.py`) + `plainwords.py` on changed APP files, and refuses untracked categories.
   3. Python compile check (`py_compile`, plus `ruff check` when installed).

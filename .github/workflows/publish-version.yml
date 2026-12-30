@@ -1,5 +1,5 @@
 # Publish a Version. Only the owner publishes a Version: this runs on the owner's Version tag
-# and on the owner's publish of its draft Release in OffbeatOrphan/codename-kaiju-player, never by hand.
+# and on the owner's publish of its draft Release in OffbeatOrphan/Orochi-Player, never by hand.
 name: Publish a Version
 
 on:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   draft:
     name: Verify owner tag and prepare draft Release
-    if: github.event_name == 'push' && github.repository == 'OffbeatOrphan/codename-kaiju-player' && github.actor == 'OffbeatOrphan'
+    if: github.event_name == 'push' && github.repository == 'OffbeatOrphan/Orochi-Player' && github.actor == 'OffbeatOrphan'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

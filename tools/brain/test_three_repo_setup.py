@@ -20,10 +20,10 @@ import plainwords  # noqa: E402
 class ThreeRepoBoundaryTest(unittest.TestCase):
     def test_door2_blocks_pushes_to_public_release_repos(self):
         for cmd in (
-            'git push https://github.com/OffbeatOrphan/codename-kaiju-player.git main',
-            'git -C ~/code/codename-kaiju-player push origin main',
+            'git push https://github.com/OffbeatOrphan/Orochi-Player.git main',
+            'git -C ~/code/Orochi-Player push origin main',
             'git push https://github.com/OffbeatOrphan/Codename-Kaiju.git main',
-            'ck-owner python3 -I ~/code/Kaiju-Player/tools/brain/release.py open 0.1.0',
+            'ck-owner python3 -I ~/code/Orochi-Player-Dev/tools/brain/release.py open 0.1.0',
             'python3 -I tools/brain/release.py open 0.1.0',
             'git push --force origin feature-x',
             'git push origin v0.1.0',
@@ -40,7 +40,7 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
         for cmd in (
             'python3 -I tools/brain/release.py open 0.1.0 --practice',
             'git status -s',
-            'git -C ~/code/Kaiju-Player push origin feat/mvp',
+            'git -C ~/code/Orochi-Player-Dev push origin feat/mvp',
         ):
             out = agy_guard.decide({
                 'toolCall': {'name': 'run_command', 'args': {'CommandLine': cmd}},
@@ -64,13 +64,14 @@ class ThreeRepoBoundaryTest(unittest.TestCase):
         self.assertIn("the working repo's name", [row[1].strip() for row in rows])
         rules = [rx for _, what, rx in cleansearch._word_list() if "repo's" in what]
         for text, blocked in (
+            ('See Orochi-Player-Dev for details', True),
+            ('OffbeatOrphan/Orochi-Player-Dev/pull/1', True),
+            ('Saved in Orochi-Player-Private-Notes', True),
             ('See Kaiju-Player for details', True),
-            ('OffbeatOrphan/Kaiju-Player/pull/1', True),
-            ('Saved in Kaiju-Player-Notes', True),
             ('See Kaiju-Player_Linux for details', True),
-            ('Codename: Kaiju Player plays via Pulse Hunt.', False),
-            ('https://github.com/OffbeatOrphan/codename-kaiju-player/releases', False),
-            ('codename-kaiju-player_amd64.deb', False),
+            ('Orochi Player plays via Pulse Hunt.', False),
+            ('https://github.com/OffbeatOrphan/Orochi-Player/releases', False),
+            ('orochi-player_amd64.deb', False),
         ):
             self.assertEqual(any(rx.search(text.lower().encode()) for rx in rules), blocked, text)
             # If local private-words exist on this workstation, run full cleansearch.Text check too

@@ -1,22 +1,22 @@
 # Rules
 
-This file is the one home of every standing rule for **Codename: Kaiju Player** (`OffbeatOrphan/Kaiju-Player`, `OffbeatOrphan/Kaiju-Player-Notes`, and `OffbeatOrphan/codename-kaiju-player`). Every rule is a heading, one sentence, **Why**, and **Enforced by**.
+This file is the one home of every standing rule for **Orochi Player** (`OffbeatOrphan/Orochi-Player-Dev`, `OffbeatOrphan/Orochi-Player-Private-Notes`, and `OffbeatOrphan/Orochi-Player`). Every rule is a heading, one sentence, **Why**, and **Enforced by**.
 
 ## Three-repo boundary and releases
 
 ### A copy is proven in the Lair first
 
-No clean copy goes to `OffbeatOrphan/codename-kaiju-player` before that exact copy, the same Git tree, passed in `OffbeatOrphan/Kaiju-Player` every test the public release repo runs on a pull request, and "cannot tell" is never a yes.
+No clean copy goes to `OffbeatOrphan/Orochi-Player` before that exact copy, the same Git tree, passed in `OffbeatOrphan/Orochi-Player-Dev` every test the public release repo runs on a pull request, and "cannot tell" is never a yes.
 
 - **Why:** decided by the owner on 2026-12-28 to mirror Codename: Kaiju's clean-copy proof so no untested or leaking file ever reaches the public release repo.
 - **Enforced by:** `.github/workflows/clean-copy-proof.yml` makes the proof and `tools/brain/copyproof.py ask` reads it; `tools/brain/release.py open` checks it before any push.
 
 ### Only the owner pushes to the app's public repo
 
-Only the owner puts anything into `OffbeatOrphan/codename-kaiju-player` (pushes of branches and tags, and pull requests there): agents build and check the clean copy in `Kaiju-Player` and hand the owner the command, which the owner types with `ck-owner` in a terminal window of their own (`ck-owner python3 -I ~/code/Kaiju-Player/tools/brain/release.py <open|ship|withdraw> X.Y.Z`), while an agent may only run `--practice`.
+Only the owner puts anything into `OffbeatOrphan/Orochi-Player` (pushes of branches and tags, and pull requests there): agents build and check the clean copy in `Orochi-Player-Dev` and hand the owner the command, which the owner types with `ck-owner` in a terminal window of their own (`ck-owner python3 -I ~/code/Orochi-Player-Dev/tools/brain/release.py <open|ship|withdraw> X.Y.Z`), while an agent may only run `--practice`.
 
-- **Why:** decided by the owner on 2026-12-28 so `OffbeatOrphan/codename-kaiju-player` stays untouched without the owner's own password-locked key.
-- **Enforced by:** Door 1 (`tools/brain/apppush.py` pre-push hook inside `~/code/codename-kaiju-player`), Door 2 (`tools/brain/appguard.py` via `.agents/hooks.json` and `.claude/settings.json`), and Door 3 (the agents' GitHub key has no write access to `OffbeatOrphan/codename-kaiju-player`).
+- **Why:** decided by the owner on 2026-12-28 so `OffbeatOrphan/Orochi-Player` stays untouched without the owner's own password-locked key.
+- **Enforced by:** Door 1 (`tools/brain/apppush.py` pre-push hook inside `~/code/Orochi-Player`), Door 2 (`tools/brain/appguard.py` via `.agents/hooks.json` and `.claude/settings.json`), and Door 3 (the agents' GitHub key has no write access to `OffbeatOrphan/Orochi-Player`).
 
 ### Only the owner publishes a Version
 
@@ -27,7 +27,7 @@ Only the owner publishes a Version, against the bar the owner alone sets on that
 
 ### The working repo stays public until the owner says otherwise
 
-`OffbeatOrphan/Kaiju-Player` is public on purpose until the owner says otherwise so GitHub runs its tests, so every session writes there as if anyone reads it and never asks whether it should be private, while `OffbeatOrphan/Kaiju-Player-Notes` stays private forever.
+`OffbeatOrphan/Orochi-Player-Dev` is public on purpose until the owner says otherwise so GitHub runs its tests, so every session writes there as if anyone reads it and never asks whether it should be private, while `OffbeatOrphan/Orochi-Player-Private-Notes` stays private forever.
 
 - **Why:** mirrors `Lair-of-the-Monsters` and `Lair-Notes` (2026-12-28).
 - **Enforced by:** `tools/brain/appguard.py` refuses making any private repo public; by hand.
@@ -36,21 +36,21 @@ Only the owner publishes a Version, against the bar the owner alone sets on that
 
 ### Secrets stay out of all repos
 
-API keys, passwords, tokens and signing keys never enter `codename-kaiju-player`, `Kaiju-Player` or `Kaiju-Player-Notes`.
+API keys, passwords, tokens and signing keys never enter `Orochi-Player`, `Orochi-Player-Dev` or `Orochi-Player-Private-Notes`.
 
 - **Why:** public and backed-up repos must hold zero credentials (2026-12-28).
 - **Enforced by:** `tools/brain/guard.py`, `tools/brain/cleansearch.py`, and `.gitignore`.
 
 ### The owner's words stay private
 
-The owner's exact words are never written anywhere in `codename-kaiju-player` or `Kaiju-Player` (code, docs, commits, tickets, PRs or comments), which state only what was decided in plain English with the date; exact quotes live only in `~/code/Kaiju-Player-Notes/` (`owner-words.md` or the grilling/lead note).
+The owner's exact words are never written anywhere in `Orochi-Player` or `Orochi-Player-Dev` (code, docs, commits, tickets, PRs or comments), which state only what was decided in plain English with the date; exact quotes live only in `~/code/Orochi-Player-Private-Notes/` (`owner-words.md` or the grilling/lead note).
 
 - **Why:** the owner speaks freely with agents and keeps their exact words private (2026-12-28).
 - **Enforced by:** `tools/brain/cleansearch.py` and by hand.
 
 ### Notes, research and grillings live in the notes repo
 
-Every note, research report, grilling (`grill-*.md`), benchmark, review and handoff file (`NEXT_SESSION.md`, `leads/<ticket>.md`) lives in `OffbeatOrphan/Kaiju-Player-Notes` (`~/code/Kaiju-Player-Notes`), never in `Kaiju-Player` or `codename-kaiju-player`.
+Every note, research report, grilling (`grill-*.md`), benchmark, review and handoff file (`NEXT_SESSION.md`, `leads/<ticket>.md`) lives in `OffbeatOrphan/Orochi-Player-Private-Notes` (`~/code/Orochi-Player-Private-Notes`), never in `Orochi-Player-Dev` or `Orochi-Player`.
 
 - **Why:** keeps private working history in one place and away from public code (2026-12-28).
 - **Enforced by:** `tools/brain/notes_push.py` and by hand.

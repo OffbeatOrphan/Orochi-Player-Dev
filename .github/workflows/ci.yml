@@ -1,6 +1,6 @@
 # Three jobs side by side (app, release, brain) plus Small tests, which passes only when all three do.
 # .github/required-checks.txt names each job: change a name there too.
-name: 'Codename: Kaiju Player CI'
+name: 'Orochi Player CI'
 
 on:
   pull_request:

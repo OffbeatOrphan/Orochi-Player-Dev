@@ -10,8 +10,8 @@ class VersionFileTest(unittest.TestCase):
         raw = versionfile.text(
             '0.1.0',
             commit,
-            {'codename-kaiju-player_amd64.deb': b'binary-bytes'},
-            'https://api.github.com/repos/OffbeatOrphan/codename-kaiju-player/releases',
+            {'orochi-player_amd64.deb': b'binary-bytes'},
+            'https://api.github.com/repos/OffbeatOrphan/Orochi-Player/releases',
         )
         parsed = json.loads(raw)
         self.assertIsNone(versionfile.fault(parsed, '0.1.0'))
