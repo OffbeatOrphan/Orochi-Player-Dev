@@ -28,6 +28,13 @@ impl Once {
         fetch
     }
 
+    /// Whether `fetch` is still the one that others who ask for `name` share.
+    pub fn is_shared<T>(&self, name: &str, fetch: &Arc<Fetch<T>>) -> bool {
+        let under_way = self.0.lock().unwrap();
+        let shared = under_way.get(name).map(|known| known.as_ptr().cast());
+        shared == Some(Arc::as_ptr(fetch).cast::<()>())
+    }
+
     /// Whoever asks from now on shares nothing with what is under way.
     pub fn start_over(&self) {
         self.0.lock().unwrap().clear();
