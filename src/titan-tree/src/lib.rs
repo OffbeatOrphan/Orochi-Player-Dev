@@ -88,6 +88,7 @@ pub struct TitanTree {
 pub struct Outside {
     pub tmdb: String,
     pub mpv: PathBuf,
+    pub freeze: Duration,
 }
 
 impl Default for Outside {
@@ -95,6 +96,7 @@ impl Default for Outside {
         Self {
             tmdb: TMDB.to_owned(),
             mpv: "mpv".into(),
+            freeze: Duration::from_secs(1),
         }
     }
 }
@@ -104,7 +106,7 @@ impl TitanTree {
     pub fn new(folder: PathBuf, outside: Outside) -> Self {
         let file = SettingsFile::new(folder.clone());
         let settings = file.read();
-        let notes = FieldNotes::new(folder.clone());
+        let notes = FieldNotes::new(folder.clone(), outside.freeze);
         match &settings {
             Ok(Some(settings)) => notes.hide(settings.secrets()),
             Ok(None) => {}

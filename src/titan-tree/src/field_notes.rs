@@ -27,14 +27,13 @@ const OLD_FILE: &str = "field-notes.old.jsonl";
 /// In bytes. The old file is as large, so together they are twice this at most.
 const FULL: u64 = 1_000_000;
 
-/// How many events are remembered, and how far apart the places among them are: together over half an hour.
+/// How many events and freezes are kept.
 const EVENTS: usize = 200;
+const FREEZES: usize = 20;
 const PLACE_EVERY: Duration = Duration::from_secs(10);
 
-/// Every jump takes a moment, and so does a short wait: neither is a freeze.
-const FREEZE: Duration = Duration::from_secs(1);
-/// In seconds. A freeze this long is worth the events before it.
-const LONG_FREEZE: f64 = 5.0;
+/// A freeze this long is worth the events before it.
+const LONG_FREEZE: Duration = Duration::from_secs(5);
 
 /// The same problem is written once in this time, however often it comes back while someone types.
 const QUIET: Duration = Duration::from_secs(60);
@@ -44,6 +43,8 @@ const LONGEST: usize = 200;
 
 pub(crate) struct FieldNotes {
     folder: PathBuf,
+    /// Every jump takes a moment, and so does a short wait: neither is a freeze.
+    freeze: Duration,
     /// Never held while something is written: what plays notes its events here.
     memory: Mutex<Memory>,
     /// Held while something is written, and taken before `memory`.
@@ -69,6 +70,9 @@ struct Showing {
     at: f64,
     jumps: u32,
     freezes: Vec<Value>,
+    freeze_count: u32,
+    freeze_seconds: Duration,
+    long_freeze: bool,
     /// How long the wait under way took so far, without the time the viewer paused, and since when it goes on.
     waited: Duration,
     since: Option<Instant>,
@@ -82,11 +86,12 @@ struct Disk {
 }
 
 impl FieldNotes {
-    pub fn new(folder: PathBuf) -> Self {
+    pub fn new(folder: PathBuf, freeze: Duration) -> Self {
         let sqlite = Connection::open_in_memory().expect("a database in memory always opens");
         let problems = HashMap::new();
         let notes = Self {
             folder: folder.clone(),
+            freeze,
             memory: Mutex::default(),
             disk: Mutex::new(Disk { sqlite, problems }),
         };
@@ -135,6 +140,9 @@ impl FieldNotes {
             at: 0.0,
             jumps: 0,
             freezes: Vec::new(),
+            freeze_count: 0,
+            freeze_seconds: Duration::ZERO,
+            long_freeze: false,
             waited: Duration::ZERO,
             since: None,
         });
@@ -205,7 +213,7 @@ impl FieldNotes {
             ),
             _ => return,
         };
-        memory.follow(what == "seek", at);
+        memory.follow(what == "seek", at, self.freeze);
         let last = memory.events.back();
         let just_told = last.is_some_and(|(when, last)| {
             last["mpv"] == "time-pos" && when.elapsed().is_ok_and(|time| time < PLACE_EVERY)
@@ -222,7 +230,7 @@ impl FieldNotes {
         let mut memory = self.memory.lock().unwrap();
         // A wait ends with the video.
         (memory.starved, memory.jumping) = (false, false);
-        memory.follow(false, None);
+        memory.follow(false, None, self.freeze);
         let Some(showing) = memory.showing.take() else {
             return;
         };
@@ -237,8 +245,6 @@ impl FieldNotes {
             Verdict::Flatline(_) => "flatline",
             Verdict::Fail => "fail",
         };
-        let long = |freeze: &Value| freeze["seconds"].as_f64() >= Some(LONG_FREEZE);
-        let long_freeze = showing.freezes.iter().any(long);
         let when = disk.utc(showing.began.0);
         let mut line = showing.line;
         if let Some(problem) = problem {
@@ -252,9 +258,12 @@ impl FieldNotes {
         line["length"] = course.length.into();
         line["jumps"] = showing.jumps.into();
         line["freezes"] = showing.freezes.into();
+        line["freeze_count"] = showing.freeze_count.into();
+        line["freeze_seconds"] = seconds(showing.freeze_seconds);
         line["ended"] = ended.into();
-        let went_wrong =
-            long_freeze || line.get("problem").is_some() || matches!(ended, "flatline" | "fail");
+        let went_wrong = showing.long_freeze
+            || line.get("problem").is_some()
+            || matches!(ended, "flatline" | "fail");
         let mut lines = vec![("showing", line)];
         if went_wrong {
             let told = |(when, event)| json!([disk.utc(when), event]);
@@ -307,7 +316,7 @@ impl Memory {
 
     /// Keeps count of jumps and freezes, from when it first played on. When nothing comes after a jump, `mpv` does not
     /// call that waiting: there is only no picture yet.
-    fn follow(&mut self, jumped: bool, at: Option<f64>) {
+    fn follow(&mut self, jumped: bool, at: Option<f64>, freeze: Duration) {
         let Some(showing) = &mut self.showing else {
             return;
         };
@@ -325,10 +334,15 @@ impl Memory {
             return;
         }
         let waited = std::mem::take(&mut showing.waited);
-        if waited >= FREEZE {
-            showing
-                .freezes
-                .push(json!({ "at": showing.at, "seconds": seconds(waited) }));
+        if waited >= freeze {
+            showing.freeze_count += 1;
+            showing.freeze_seconds += waited;
+            showing.long_freeze |= waited >= LONG_FREEZE;
+            if showing.freezes.len() < FREEZES {
+                showing
+                    .freezes
+                    .push(json!({ "at": showing.at, "seconds": seconds(waited) }));
+            }
         }
     }
 }

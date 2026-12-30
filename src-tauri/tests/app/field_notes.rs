@@ -71,6 +71,8 @@ fn a_film_that_was_closed_is_one_line_with_all_there_is_to_know() {
         ("length", json!(9000.0)),
         ("jumps", json!(1)),
         ("freezes", json!([])),
+        ("freeze_count", json!(0)),
+        ("freeze_seconds", json!(0.0)),
         ("ended", json!("closed")),
         ("problem", Value::Null),
     ] {
@@ -203,6 +205,33 @@ fn a_freeze_is_noted_with_its_spot_and_a_long_one_with_the_events_before_it() {
     ];
     // It empties what it told when the video is gone.
     assert!(told.windows(5).any(|some| some == tail), "{told:?}");
+}
+
+#[test]
+fn many_freezes_keep_the_first_twenty_and_count_all() {
+    let window = Window::open_ready_with_freeze(&server(), Duration::from_millis(10));
+    let mut film = Vec::new();
+    for i in 1..=100 {
+        film.push(json!((i * 10) as f64));
+        film.push(json!({ "freeze": 0.02 }));
+    }
+    film.push(json!(1010.0));
+    window.mpv(json!({ "length": 9000.0, "at": film, "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let showing = &notes(&window)[0];
+    let freezes = showing["freezes"].as_array().unwrap();
+    assert_eq!(freezes.len(), 20);
+    let spots: Vec<_> = freezes.iter().map(|f| f["at"].as_f64().unwrap()).collect();
+    let expected: Vec<_> = (1..=20).map(|i| (i * 10) as f64).collect();
+    assert_eq!(spots, expected);
+    assert_eq!(showing["freeze_count"], 100);
+    let listed_total: f64 = freezes.iter().map(|f| f["seconds"].as_f64().unwrap()).sum();
+    let total = showing["freeze_seconds"].as_f64().unwrap();
+    assert!(
+        total >= 1.8 && total > listed_total * 3.0,
+        "total={total}, listed={listed_total}"
+    );
 }
 
 #[test]
