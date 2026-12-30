@@ -453,6 +453,34 @@ for line in sock.makefile():
 }
 
 #[test]
+fn cut_short_or_space_parted_secrets_are_hidden_while_normal_names_stay() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJvcm9jaGkifQ";
+    let setup = json!({ "installLink": server.url(LINK_PATH), "tmdbKey": jwt });
+    window
+        .call("save_setup", json!({ "input": setup }))
+        .unwrap_err();
+
+    let kept_entry = "Dune.Part.Two.2024.2160p.UHD.BluRay.x265-GRP Face/Off 50/50 9-1-1: Lone Star";
+    let leaked_entry = format!("{kept_entry} {} {} {}", &jwt[..25], &jwt[..14], &jwt[14..]);
+    let list = json!({ "streams": [{ "name": leaked_entry, "url": server.url(ENTRY) }] });
+    server.answer(LIST, 200, &list.to_string());
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let showing = notes(&window)
+        .into_iter()
+        .find(|n| n["note"] == "showing")
+        .unwrap();
+    let entry_name = showing["entry_name"].as_str().unwrap();
+    assert_eq!(
+        entry_name,
+        format!("{kept_entry} (hidden) (hidden) (hidden)")
+    );
+}
+
+#[test]
 fn two_copies_of_the_app_keep_to_the_size_limit_and_lose_no_line() {
     let server = server();
     let window = Window::open_ready(&server);

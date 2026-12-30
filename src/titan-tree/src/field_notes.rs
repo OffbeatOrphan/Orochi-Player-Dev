@@ -418,8 +418,15 @@ fn clean(value: &Value, secrets: &[String]) -> Value {
 
 fn clean_word<'a>(word: &'a str, secrets: &[String]) -> &'a str {
     let dec = unpercent(&unpercent(word)).to_ascii_lowercase();
+    let at: Vec<_> = dec
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([dec.len()])
+        .collect();
     let has_secret = secrets.iter().any(|pat| {
-        if pat.len() >= 8 || pat.contains(['.', ':', '/']) {
+        if pat.chars().count() >= 8 {
+            at.windows(9).any(|w| pat.contains(&dec[w[0]..w[8]]))
+        } else if pat.contains(['.', ':', '/']) {
             dec.contains(pat)
         } else {
             dec.split(|c: char| !c.is_ascii_alphanumeric())
