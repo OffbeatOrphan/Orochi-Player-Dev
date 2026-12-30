@@ -3,7 +3,9 @@ import { saveSetup, type SetupProblems, type SetupState } from './titan';
 
 interface Props {
   setup: SetupState;
+  /** Also called when the viewer left while the link and key were still being checked. */
   onSaved: (setup: SetupState) => void;
+  onClose: () => void;
 }
 
 const NO_PROBLEMS: SetupProblems = { installLink: null, tmdbKey: null, other: null };
@@ -22,7 +24,7 @@ function readProblems(caught: unknown): SetupProblems {
   return { ...NO_PROBLEMS, other: SAVE_FAILED };
 }
 
-export function SetupPage({ setup, onSaved }: Props) {
+export function SetupPage({ setup, onSaved, onClose }: Props) {
   const [installLink, setInstallLink] = useState('');
   const [tmdbKey, setTmdbKey] = useState('');
   const [problems, setProblems] = useState<SetupProblems>({ ...NO_PROBLEMS, other: setup.problem });
@@ -43,7 +45,8 @@ export function SetupPage({ setup, onSaved }: Props) {
     setProblems(NO_PROBLEMS);
     try {
       const saved = await saveSetup({ installLink, tmdbKey });
-      if (mounted.current) onSaved(saved);
+      onSaved(saved);
+      if (mounted.current) onClose();
     } catch (caught) {
       if (mounted.current) {
         setProblems(readProblems(caught));
