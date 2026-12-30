@@ -1,23 +1,29 @@
 import { useEffect, useState } from 'react';
-import { PlayButton } from './PlayButton';
-import { savedSeason, savedTitlePage, season, titlePage, type Episode, type Season, type Title } from './titan';
+import { PlayButton, type Player } from './PlayButton';
+import { savedSeason, savedTitlePage, season, titlePage, type Choice, type Episode, type Season, type Title } from './titan';
 import { useSavedThenFresh } from './useSavedThenFresh';
 
-export function TitlePage({ title }: { title: Title }) {
+interface Props {
+  title: Title;
+  picked?: Choice['episode'];
+  onPick: (episode: Episode) => void;
+  player: Player;
+}
+
+export function TitlePage({ title, picked, onPick, player }: Props) {
   const { value: page, problem } = useSavedThenFresh(`${title.kind}-${title.id}`, {
     saved: () => savedTitlePage(title),
     fresh: () => titlePage(title),
   });
-  const [picked, setPicked] = useState<Episode>();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
-  const ready = title.kind === 'movie' || picked !== undefined;
+  const ready = title.kind === 'movie' || picked;
   const choice = {
     kind: title.kind,
     id: title.id,
     name: title.name,
-    episode: picked ? { season: picked.season, number: picked.number } : null,
+    episode: picked ?? null,
   };
 
   return (
@@ -41,7 +47,14 @@ export function TitlePage({ title }: { title: Title }) {
           >
             {page?.summary}
           </button>
-          {ready && <PlayButton key={`${picked?.season}-${picked?.number}`} choice={choice} />}
+          {ready ? (
+            <PlayButton key={`${picked?.season}-${picked?.number}`} choice={choice} player={player} />
+          ) : (
+            // Keeps the button's space, so nothing moves when it comes.
+            <button type="button" className="main-button" style={{ visibility: 'hidden' }} disabled>
+              Play
+            </button>
+          )}
           {problem && (
             <p className="problem" role="alert">
               {problem}
@@ -50,7 +63,7 @@ export function TitlePage({ title }: { title: Title }) {
         </div>
       </div>
       {page && page.seasons.length > 0 && (
-        <Episodes id={title.id} seasons={page.seasons} picked={picked} onPick={setPicked} />
+        <Episodes id={title.id} seasons={page.seasons} picked={picked} onPick={onPick} />
       )}
     </main>
   );
@@ -59,12 +72,18 @@ export function TitlePage({ title }: { title: Title }) {
 interface EpisodesProps {
   id: number;
   seasons: Season[];
-  picked?: Episode;
+  picked?: Choice['episode'];
   onPick: (episode: Episode) => void;
 }
 
 function Episodes({ id, seasons, picked, onPick }: EpisodesProps) {
-  const [open, setOpen] = useState(seasons[0].number);
+  const [open, setOpen] = useState(picked?.season ?? seasons[0].number);
+  const [pickedBefore, setPickedBefore] = useState(picked);
+  if (picked !== pickedBefore) {
+    // A series that went on by itself also moves the list to its season.
+    setPickedBefore(picked);
+    if (picked) setOpen(picked.season);
+  }
   const { value: episodes, problem } = useSavedThenFresh(`${id}-${open}`, {
     saved: () => savedSeason(id, open),
     fresh: () => season(id, open),

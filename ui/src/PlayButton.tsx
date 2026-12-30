@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react';
 import { SourcesSheet } from './SourcesSheet';
-import { place, play, prepare, type Choice, type Place } from './titan';
+import { place, prepare, sameChoice, type Choice, type Place } from './titan';
+
+/** The one thing that plays at a time, whichever page is open. */
+export interface Player {
+  playing?: Choice;
+  failed?: { choice: Choice; problem: string };
+  start: (choice: Choice, source?: number) => void;
+}
 
 /** The page's one main button, and Sources beside it. It knows where the viewer stopped, and asks again when `mpv` has closed. */
-export function PlayButton({ choice }: { choice: Choice }) {
-  const [playing, setPlaying] = useState(false);
+export function PlayButton({ choice, player }: { choice: Choice; player: Player }) {
+  const playing = player.playing !== undefined;
   const [stopped, setStopped] = useState<Place | null>(null);
-  const [problem, setProblem] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const name = JSON.stringify(choice);
 
@@ -24,23 +30,22 @@ export function PlayButton({ choice }: { choice: Choice }) {
     prepare(JSON.parse(name) as Choice).catch(() => {});
   }, [name]);
 
-  async function press(source?: number) {
+  function press(source?: number) {
     setChoosing(false);
-    setPlaying(true);
-    setProblem(undefined);
-    try {
-      await play(choice, source);
-    } catch (problem) {
-      setProblem(String(problem));
-    }
-    setPlaying(false);
+    player.start(choice, source);
   }
 
+  const problem = player.failed && sameChoice(player.failed.choice, choice) && player.failed.problem;
   const episode = choice.episode && ` S${choice.episode.season} E${choice.episode.number}`;
+  function label() {
+    if (player.playing) return sameChoice(player.playing, choice) ? 'Playing…' : 'Something else is playing';
+    return stopped ? `Resume${episode ?? ''} · ${left(stopped)} left` : `Play${episode ?? ''}`;
+  }
+
   return (
     <>
       <button type="button" className="main-button" disabled={playing} onClick={() => press()}>
-        {playing ? 'Playing…' : stopped ? `Resume${episode ?? ''} · ${left(stopped)} left` : `Play${episode ?? ''}`}
+        {label()}
       </button>
       <button type="button" className="second-button" disabled={playing} onClick={() => setChoosing(true)}>
         Sources

@@ -30,9 +30,15 @@ const episode = (season: number, number: number): Episode => ({
 
 beforeEach(() => {
   window.scrollTo = vi.fn() as typeof window.scrollTo;
-  // jsdom has no modal dialogs.
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  // jsdom has no modal dialogs. A real window moves the focus into one, and closes it on Escape.
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
     this.open = true;
+    this.querySelector('button')?.focus();
+    this.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !this.dispatchEvent(new Event('cancel', { cancelable: true }))) return;
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    });
   };
 });
 afterEach(() => {
@@ -150,18 +156,25 @@ test('Sources lists what there is over the page, and picking one plays it', asyn
   expect(played).toEqual([1, undefined]);
 });
 
+test('Escape closes the sheet and not the page, and Sources opens it again', async () => {
+  const user = await open('Dune', { title_page: () => PAGE, sources: () => [] });
+  await user.click(await screen.findByRole('button', { name: 'Sources' }));
+  expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
+  expect(screen.getByText('Sand.')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Sources' }));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
 test('an empty list and a failed one are said in the sheet, and closing it leaves the page', async () => {
   let answer: () => unknown = () => [];
   const user = await open('Dune', { title_page: () => PAGE, sources: () => answer() });
   await user.click(await screen.findByRole('button', { name: 'Sources' }));
   expect(await screen.findByText(/found nothing to play/)).toBeTruthy();
-  // A real window moves the focus into the sheet by itself.
-  const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
-  close.focus();
-  await user.keyboard('{Escape}');
-  expect(screen.getByText('Sand.')).toBeTruthy();
-  await user.click(close);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText('Sand.')).toBeTruthy();
   answer = () => Promise.reject('Codename: Kaiju did not answer.');
   await user.click(screen.getByRole('button', { name: 'Sources' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Codename: Kaiju did not answer.');
@@ -186,4 +199,86 @@ test('a title that cannot be prepared says nothing until Play is pressed', async
   await open('Dune', { title_page: () => PAGE, prepare: () => Promise.reject('Codename: Kaiju did not answer.') });
   await screen.findByText('Sand.');
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+const SEVERANCE: Answers = {
+  title_page: ({ kind }) => (kind === 'movie' ? PAGE : { ...PAGE, name: 'Severance', seasons: SEASONS }),
+  season: ({ season }) => [episode(season, 1), episode(season, 2)],
+};
+const enabled = (name: string) => !screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
+
+test('every page and episode opened while mpv runs shows it, and is right when mpv closes', async () => {
+  let stopped: unknown = null;
+  let close = () => {};
+  const user = await open('Severance', {
+    ...SEVERANCE,
+    place: ({ choice }) => ((choice as { kind: string }).kind === 'series' ? stopped : null),
+    play: () => new Promise<void>((done) => (close = done)),
+  });
+  await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
+  await user.click(screen.getByRole('button', { name: /Part 1-2/ }));
+  expect(enabled('Something else is playing')).toBe(false);
+  expect(enabled('Sources')).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  await user.click(screen.getByRole('button', { name: /Dune/ }));
+  expect(enabled('Something else is playing')).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  await user.click(screen.getByRole('button', { name: /Severance/ }));
+  await screen.findByRole('button', { name: 'Playing…' });
+  expect(enabled('Playing…')).toBe(false);
+  expect(enabled('Sources')).toBe(false);
+  stopped = { at: 600, of: 4800 };
+  close();
+  await screen.findByRole('button', { name: 'Resume S1 E1 · 1 h 10 min left' });
+  expect(enabled('Sources')).toBe(true);
+});
+
+test('the main button has its space before it is known what it plays', async () => {
+  await open('Severance', { ...SEVERANCE, season: () => new Promise(() => {}) });
+  await screen.findByRole('region', { name: 'Episodes' });
+  expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+  const space = screen.getByText('Play');
+  expect(space.className).toBe('main-button');
+  expect(getComputedStyle(space).visibility).toBe('hidden');
+});
+
+test('a series that went on by itself moves its open page to the episode that was last', async () => {
+  let close = (_last: unknown) => {};
+  const user = await open('Severance', { ...SEVERANCE, play: () => new Promise((done) => (close = done)) });
+  await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
+  close({ kind: 'series', id: 1, name: 'Severance', episode: { season: 2, number: 2 } });
+  expect(await screen.findByRole('button', { name: 'Play S2 E2' })).toBeTruthy();
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' }).value).toBe('2');
+  const row = await screen.findByRole('button', { name: /Part 2-2/ });
+  expect(row.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('a series that went on leaves the page of another title alone', async () => {
+  let close = (_last: unknown) => {};
+  const user = await open('Severance', { ...SEVERANCE, play: () => new Promise((done) => (close = done)) });
+  await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  await user.click(screen.getByRole('button', { name: /Dune/ }));
+  close({ kind: 'series', id: 1, name: 'Severance', episode: { season: 2, number: 2 } });
+  expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy();
+});
+
+test('going back as the first episode comes does not open the page again', async () => {
+  let arrive: ((episodes: Episode[]) => void) | undefined;
+  await open('Severance', { ...SEVERANCE, season: () => new Promise<Episode[]>((done) => (arrive = done)) });
+  const list = await screen.findByRole('region', { name: 'Episodes' });
+  const back = screen.getByRole('button', { name: 'Back' });
+  // Presses Back when the episode is drawn, before the page has picked it.
+  const pressed = new Promise<void>((done) => {
+    new MutationObserver((_, watcher) => {
+      watcher.disconnect();
+      back.click();
+      done();
+    }).observe(list, { childList: true, subtree: true });
+  });
+  await vi.waitFor(() => expect(arrive).toBeDefined());
+  arrive!([episode(1, 1)]);
+  await pressed;
+  await screen.findByRole('searchbox');
+  expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
 });
