@@ -89,7 +89,7 @@ REFUSE_TEXT = ("The clean test says no to this text for the app's public repo or
 REFUSE_UNSEEN = ("The guard cannot see which repo this goes to, and the app's public repo is closed. The way: the same command with the folder and the "
                  'remote or repo written out (`git -C /folder push origin branch`, `gh ... -R owner/name`), in a call of its own.')
 REFUSE_PUBLIC = ("This would make a repo public, or make a new public one. Only the app's public repo and the Lair are public: every other repo of the "
-                 "account stays private, as anything old in them leads to the app (#761). If the owner wants it, the owner does it on GitHub's website.")
+                 "account stays private, as anything old in them leads to the app. If the owner wants it, the owner does it on GitHub's website.")
 REFUSE_FAILED = ("The guard's part for the app's public repo failed on this ({}), and it may go there, so it is refused. Tell the lead.")
 
 ASSIGNMENT = re.compile(r'([A-Za-z_]\w*)\+?=(.*)', re.S)
