@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -160,6 +161,11 @@ class Bench:
                                                 'session_id': session}))
         return done.returncode, done.stderr
 
+    def ask_all(self, calls):
+        """The answers to many (tool, input), four at a time."""
+        with ThreadPoolExecutor(4) as pool:
+            return list(pool.map(lambda call: self.ask(*call), calls))
+
 
 class GuardTest(unittest.TestCase):
     @classmethod
@@ -168,23 +174,32 @@ class GuardTest(unittest.TestCase):
         cls.addClassCleanup(cls.bench.kept.cleanup)
 
     def test_refused(self):
-        for command, piece in REFUSED:
+        answers = self.bench.ask_all([('Bash', {'command': command}) for command, _ in REFUSED])
+        for (command, piece), (code, said) in zip(REFUSED, answers):
             with self.subTest(command):
-                code, said = self.bench.ask('Bash', {'command': command})
                 self.assertEqual(code, 2, said)
                 self.assertIn(piece, said)
 
     def test_allowed(self):
-        for command in ALLOWED:
+        answers = self.bench.ask_all([('Bash', {'command': command}) for command in ALLOWED])
+        for command, answer in zip(ALLOWED, answers):
             with self.subTest(command):
-                self.assertEqual(self.bench.ask('Bash', {'command': command}), (0, ''))
+                self.assertEqual(answer, (0, ''))
 
     def test_other_tools(self):
-        for tool, tool_input, piece in TOOLS:
+        answers = self.bench.ask_all([(tool, tool_input) for tool, tool_input, _ in TOOLS])
+        for (tool, tool_input, piece), (code, said) in zip(TOOLS, answers):
             with self.subTest(tool=tool, given=tool_input):
-                code, said = self.bench.ask(tool, tool_input)
                 self.assertEqual(code, 2 if piece else 0, said)
                 self.assertIn(piece or '', said)
+
+    def test_what_the_testing_page_lists_is_allowed(self):
+        with open(os.path.join(REPO, 'docs', 'agents', 'testing.md'), encoding='utf-8') as f:
+            commands = re.findall(r'(?m)^ *- `([^`]+)`(?::|$)', f.read())
+        commands = [re.sub(r'<\w+>', '14', c) for c in commands if ' ' in c]
+        self.assertGreaterEqual(len(commands), 7)
+        for command, answer in zip(commands, self.bench.ask_all([('Bash', {'command': c}) for c in commands])):
+            self.assertEqual(answer, (0, ''), command)
 
     def test_a_program_of_the_sessions_own_may_be_stopped(self):
         program = subprocess.Popen(['sleep', '60'], env={**os.environ, 'CLAUDE_CODE_SESSION_ID': 'mine'})
