@@ -1,3 +1,6 @@
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt, symlink};
+
 use serde_json::{Value, json};
 
 use crate::stand_in::{Window, working};
@@ -375,4 +378,92 @@ fn mpv_hides_the_stream_address_while_keeping_viewer_config_and_scripts() {
             "expected command {expected} in {told:?}"
         );
     }
+}
+
+#[test]
+fn databases_and_loose_folder_are_tightened_and_symlinks_are_refused() {
+    let server = working();
+    server.answer(
+        "/3/search/multi?query=dune&include_adult=false&api_key=secretkey",
+        200,
+        r#"{"results":[{"id":1,"media_type":"movie","title":"Dune","release_date":"2021-09-15","poster_path":"/dune.jpg"}]}"#,
+    );
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [400.0], "then": "close" }));
+    window.call("search", json!({ "words": "dune" })).unwrap();
+    window
+        .call("title_page", json!({ "kind": "movie", "id": 1 }))
+        .unwrap();
+    window.call("sources", dune()).unwrap();
+    window.call("play", dune()).unwrap();
+
+    let saved = window.folder().join("saved.sqlite");
+    let places = window.folder().join("places.sqlite");
+    assert_eq!(mode(&window.folder()), 0o700);
+    assert_eq!(mode(&saved), 0o600);
+    assert_eq!(mode(&places), 0o600);
+
+    // Neither database (nor its WAL) holds the secret install link or TMDB key.
+    for name in [
+        "saved.sqlite",
+        "saved.sqlite-wal",
+        "places.sqlite",
+        "places.sqlite-wal",
+    ] {
+        let path = window.folder().join(name);
+        if path.exists() {
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                !bytes.windows(6).any(|w| w == b"secret"),
+                "{name} leaked secret bytes"
+            );
+        }
+    }
+
+    // Loose existing folder and database permissions are tightened on startup alone.
+    fs::set_permissions(window.folder(), Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&saved, Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&places, Permissions::from_mode(0o644)).unwrap();
+    let _reopened = window.reopen(&server);
+    assert_eq!(mode(&window.folder()), 0o700);
+    assert_eq!(mode(&saved), 0o600);
+    assert_eq!(mode(&places), 0o600);
+    drop(_reopened);
+
+    // A symlink folder never gets databases created inside its target.
+    let tmp = tempfile::tempdir().unwrap();
+    let real_dir = tmp.path().join("real");
+    fs::create_dir(&real_dir).unwrap();
+    let link_dir = tmp.path().join("link");
+    symlink(&real_dir, &link_dir).unwrap();
+    let _linked = Window::open_folder(link_dir, &server);
+    assert!(!real_dir.join("saved.sqlite").exists());
+    assert!(!real_dir.join("places.sqlite").exists());
+
+    // Symlink database files inside a real folder are refused without touching their targets.
+    let outside_saved = tmp.path().join("outside-saved");
+    let outside_places = tmp.path().join("outside-places");
+    fs::write(&outside_saved, b"").unwrap();
+    fs::write(&outside_places, b"").unwrap();
+    let dir = tmp.path().join("with-db-symlinks");
+    fs::create_dir(&dir).unwrap();
+    symlink(&outside_saved, dir.join("saved.sqlite")).unwrap();
+    symlink(&outside_places, dir.join("places.sqlite")).unwrap();
+    let _db_linked = Window::open_folder(dir, &server);
+    assert_eq!(fs::read(&outside_saved).unwrap(), b"");
+    assert_eq!(fs::read(&outside_places).unwrap(), b"");
 }
