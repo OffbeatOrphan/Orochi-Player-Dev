@@ -507,6 +507,34 @@ fn while_another_copy_puts_the_full_file_away_nothing_waits_for_it() {
 }
 
 #[test]
+fn a_folder_where_the_old_file_should_be_does_not_stop_the_notes() {
+    let window = Window::open_ready(&server());
+    let folder = window.folder();
+    let file = folder.join("field-notes.jsonl");
+    let old = folder.join("field-notes.old.jsonl");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("keep"), "stay").unwrap();
+    fs::write(&file, "x".repeat(1_000_000)).unwrap();
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+
+    window.call("play", dune()).unwrap();
+    assert!(old.is_dir());
+    assert_eq!(fs::read_to_string(old.join("keep")).unwrap(), "stay");
+    assert!(fs::metadata(&file).unwrap().len() < 2_000);
+    assert_eq!(notes(&window).len(), 1);
+    assert_eq!(notes(&window)[0]["name"], "Dune");
+
+    // Loose permissions on an existing log file are tightened to 0o600 on append.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    window.call("play", dune()).unwrap();
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(notes(&window).len(), 2);
+}
+
+#[test]
 fn notes_that_cannot_be_written_stop_nothing_and_touch_nothing() {
     let server = server();
     let window = Window::open_ready(&server);

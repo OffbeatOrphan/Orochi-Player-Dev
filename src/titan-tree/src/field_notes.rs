@@ -6,10 +6,10 @@
 //! reader skips the ones it does not know. Nothing is sent anywhere, and playing never waits for the disk.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, ErrorKind, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,9 +18,15 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::mpv::Line;
-use crate::private::{ensure_private_folder, harden_existing_file};
+use crate::private::ensure_private_folder;
 use crate::verdict::{Course, Now, Verdict};
 use crate::{Choice, Problem};
+
+/// Linux `O_NOFOLLOW` flag, so opening the log never follows a link.
+#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+const O_NOFOLLOW: i32 = 0o100_000;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+const O_NOFOLLOW: i32 = 0o400_000;
 
 const FILE: &str = "field-notes.jsonl";
 const OLD_FILE: &str = "field-notes.old.jsonl";
@@ -304,19 +310,33 @@ impl FieldNotes {
         ensure_private_folder(&self.folder)?;
         let path = self.folder.join(FILE);
         let is_full = || -> io::Result<bool> {
-            let there = harden_existing_file(&path)?;
-            Ok(there && fs::metadata(&path)?.len() + text.len() as u64 > FULL)
+            match fs::symlink_metadata(&path) {
+                Ok(meta) => Ok(meta.file_type().is_file() && meta.len() + text.len() as u64 > FULL),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e),
+            }
         };
         // Another copy of the app may find it full too. The first one puts it away, and the other finds that done.
         if is_full()? {
             let folder = File::open(&self.folder)?;
             if folder.try_lock().is_ok() && is_full()? {
-                fs::rename(&path, self.folder.join(OLD_FILE))?;
+                let old = self.folder.join(OLD_FILE);
+                if fs::rename(&path, &old).is_err() {
+                    let _ = fs::remove_file(&path);
+                }
             }
         }
         // One write at the end of a file never lands in the middle of another's.
-        let mut options = OpenOptions::new();
-        let mut file = options.append(true).create(true).mode(0o600).open(&path)?;
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(O_NOFOLLOW)
+            .open(&path)?;
+        if !file.metadata()?.file_type().is_file() {
+            return Ok(());
+        }
+        file.set_permissions(Permissions::from_mode(0o600))?;
         file.write_all(text)
     }
 }
