@@ -1,5 +1,8 @@
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -466,4 +469,208 @@ fn databases_and_loose_folder_are_tightened_and_symlinks_are_refused() {
     let _db_linked = Window::open_folder(dir, &server);
     assert_eq!(fs::read(&outside_saved).unwrap(), b"");
     assert_eq!(fs::read(&outside_places).unwrap(), b"");
+}
+
+fn process_alive(pid: u32) -> bool {
+    let status_path = format!("/proc/{pid}/status");
+    let Ok(status) = fs::read_to_string(status_path) else {
+        return false;
+    };
+    !status.lines().any(|line| line.starts_with("State:\tZ"))
+}
+
+fn wait_for_pid(path: &Path) -> u32 {
+    let start = Instant::now();
+    loop {
+        if let Ok(text) = fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            return pid;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "mpv never wrote its pid"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn mpv_uses_unnamed_socket_pair_with_no_socket_file() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    window.call("play", dune()).unwrap();
+
+    let started = window.told()[0]["started"].as_array().unwrap().clone();
+    let ipc_client = started
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|arg| arg.starts_with("--input-ipc-client=fd://"));
+    assert!(
+        ipc_client
+            .and_then(|arg| arg.strip_prefix("--input-ipc-client=fd://"))
+            .and_then(|fd| fd.parse::<i32>().ok())
+            .is_some(),
+        "expected --input-ipc-client=fd://<N> in {started:?}"
+    );
+    assert!(
+        !started
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|arg| arg.starts_with("--input-ipc-server=")),
+        "must not pass --input-ipc-server in {started:?}"
+    );
+    assert!(!window.folder().join("mpv.sock").exists());
+}
+
+#[test]
+fn closing_the_app_stops_only_its_own_mpv_not_another_instance() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+    let first = Window::open_ready(&server);
+    let second = first.reopen(&server);
+    let pid_file = first.folder().with_file_name("mpv-a.pid");
+    first.mpv(json!({
+        "length": 9000.0,
+        "at": [10.0, 700.0],
+        "then": "pause",
+        "pid_file": pid_file,
+    }));
+
+    thread::scope(|scope| {
+        let caller = first.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
+        let start = Instant::now();
+        while first.call("place", dune()).unwrap() == Value::Null {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
+        let pid = wait_for_pid(&pid_file);
+
+        // Closing the second instance sharing the same settings folder must not touch the first's mpv.
+        second.close_app();
+        thread::sleep(Duration::from_millis(100));
+        assert!(process_alive(pid), "second instance stopped first's mpv");
+        assert!(!first.told().contains(&json!(["quit"])));
+
+        // Closing the first instance stops its own mpv cleanly.
+        first.close_app();
+        playing.join().unwrap().unwrap();
+        assert!(!process_alive(pid));
+    });
+    assert!(first.told().contains(&json!(["quit"])));
+}
+
+#[test]
+fn closing_the_app_stops_mpv_that_is_still_opening_or_hung() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    server.answer(
+        "/stremio/secret-link/stream/movie/tt1160419.json",
+        200,
+        &json!({ "streams": [{ "url": server.url("/stremio/secret-link/play/v?path=ok") }] })
+            .to_string(),
+    );
+
+    // Case 1: mpv is still opening and has not entered its IPC loop yet.
+    let opening = Window::open_ready(&server);
+    let opening_pid_file = opening.folder().with_file_name("mpv-opening.pid");
+    opening.mpv(json!({
+        "length": 9000.0,
+        "at": [],
+        "then": "pause",
+        "pid_file": opening_pid_file,
+        "opening_sleep": 30,
+    }));
+    thread::scope(|scope| {
+        let caller = opening.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
+        let pid = wait_for_pid(&opening_pid_file);
+        assert!(process_alive(pid));
+        opening.close_app();
+        assert!(!process_alive(pid), "mpv stuck opening was left orphaned");
+        let _ = playing.join().unwrap();
+    });
+
+    // Case 2: mpv is already playing but hung and ignores quit.
+    let hung = Window::open_ready(&server);
+    let hung_pid_file = hung.folder().with_file_name("mpv-hung.pid");
+    hung.mpv(json!({
+        "length": 9000.0,
+        "at": [10.0, 500.0],
+        "then": "pause",
+        "pid_file": hung_pid_file,
+        "ignore_quit": true,
+    }));
+    thread::scope(|scope| {
+        let caller = hung.caller();
+        let playing = scope.spawn(move || caller.call("play", dune()));
+        let start = Instant::now();
+        while hung.call("place", dune()).unwrap() == Value::Null {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
+        let pid = wait_for_pid(&hung_pid_file);
+        hung.close_app();
+        assert!(!process_alive(pid), "hung mpv was not stopped");
+        playing.join().unwrap().unwrap();
+    });
+    assert!(hung.told().contains(&json!(["quit"])));
+}
+
+#[test]
+fn sources_failures_never_leak_the_install_link() {
+    let server = working();
+    server.answer(
+        &format!("/3/movie/1?{EXTRAS}"),
+        200,
+        r#"{"title":"Dune","external_ids":{"imdb_id":"tt1160419"}}"#,
+    );
+    let list_path = "/stremio/secret-link/stream/movie/tt1160419.json";
+    let window = Window::open_ready(&server);
+
+    for (status, says) in [
+        (404, "does not know this link"),
+        (500, "did not answer"),
+        (200, "did not answer"),
+    ] {
+        server.answer(
+            list_path,
+            status,
+            if status == 200 { "not json" } else { "" },
+        );
+        let problem = window.call("sources", dune()).unwrap_err();
+        let text = problem.as_str().unwrap();
+        assert!(text.contains(says), "{status}: {problem}");
+        assert!(
+            !problem.to_string().contains("secret"),
+            "{status}: {problem}"
+        );
+    }
 }

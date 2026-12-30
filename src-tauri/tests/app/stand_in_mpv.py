@@ -4,13 +4,18 @@ import json
 import os
 import socket
 import sys
-import threading
+import time
 
 here = os.path.dirname(sys.argv[0])
 with open(os.path.join(here, 'mpv.json')) as f:
     plan = json.load(f)
+if plan.get('pid_file'):
+    with open(plan['pid_file'], 'w') as f:
+        f.write(str(os.getpid()))
 told = open(os.path.join(here, 'mpv.told'), 'a', buffering=1)
 print(json.dumps({'started': sys.argv[1:]}), file=told)
+if plan.get('opening_sleep'):
+    time.sleep(plan['opening_sleep'])
 
 
 def obey(viewer):
@@ -23,7 +28,11 @@ def obey(viewer):
     for line in viewer.makefile():
         command = json.loads(line)['command']
         print(json.dumps(command), file=told)
-        if command[0] == 'quit' or plan.get('closed_while_waiting'):
+        if command[0] == 'quit':
+            if plan.get('ignore_quit'):
+                continue
+            os._exit(0)
+        if plan.get('closed_while_waiting'):
             os._exit(0)
         if command[0] == 'observe_property':
             see(command[2], None)
@@ -35,12 +44,17 @@ def obey(viewer):
                 os._exit(0)
             if plan['then'] == 'pause':
                 see('pause', True)
-            else:
+            elif plan['then'] != 'hold':
                 say(event='end-file', reason=plan['then'])
+    if plan.get('ignore_quit'):
+        while True:
+            time.sleep(60)
+    os._exit(0)
 
 
-server = socket.socket(socket.AF_UNIX)
-server.bind(next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--input-ipc-server=')))
-server.listen()
-while True:
-    threading.Thread(target=obey, args=server.accept()[:1], daemon=True).start()
+client = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--input-ipc-client='))
+assert client.startswith('fd://'), f'expected fd:// IPC client, got {client}'
+fd = int(client.removeprefix('fd://'))
+sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+os.close(fd)
+obey(sock)

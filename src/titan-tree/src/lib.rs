@@ -14,7 +14,7 @@ mod title_page;
 mod tmdb;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use places::Place;
@@ -36,7 +36,6 @@ use settings::{Settings, SettingsFile};
 const CHECK_TIME: Duration = Duration::from_secs(15);
 
 pub struct TitanTree {
-    folder: PathBuf,
     http: reqwest::Client,
     tmdb: String,
     file: SettingsFile,
@@ -44,6 +43,7 @@ pub struct TitanTree {
     saved: Saved,
     once: Once,
     mpv: PathBuf,
+    running_mpv: Arc<mpv::Running>,
     places: Places,
     one_at_a_time: tokio::sync::Mutex<()>,
     playing: Mutex<Option<Playing>>,
@@ -80,6 +80,7 @@ impl TitanTree {
                 .expect("the web client starts"),
             tmdb: outside.tmdb,
             mpv: outside.mpv,
+            running_mpv: Arc::default(),
             saved: Saved::open(&folder),
             places: Places::open(&folder),
             once: Once::default(),
@@ -89,7 +90,6 @@ impl TitanTree {
             saving: tokio::sync::Mutex::default(),
             settings: Mutex::new(file.read()),
             file,
-            folder,
         }
     }
 
