@@ -286,33 +286,19 @@ fn loaded(window: &Window) -> usize {
 }
 
 #[test]
-fn when_a_copy_breaks_another_goes_on_from_the_same_place() {
-    let window = Window::open_ready(&server());
-    window.mpv(json!({ "plays": [
-        { "length": 9000.0, "at": [10.0, 4000.0], "then": "eof" },
-        { "length": 9000.0, "at": [4000.0, 4010.0], "then": "close" }
-    ] }));
-    window.call("play", dune()).unwrap();
-    assert_eq!(loaded(&window), 2);
-    assert!(
-        window
-            .told()
-            .contains(&json!(["set_property", "start", "4000.000"]))
-    );
-    assert_eq!(window.call("place", dune()).unwrap()["at"], 4010.0);
-}
-
-#[test]
-fn copies_that_keep_breaking_are_given_up_and_the_place_stays() {
-    let window = Window::open_ready(&server());
-    window.mpv(json!({ "length": 9000.0, "at": [700.0], "then": "close" }));
-    window.call("play", dune()).unwrap();
-    let before = loaded(&window);
-    window.mpv(json!({ "length": 9000.0, "at": [701.0], "then": "error" }));
-    let problem = window.call("play", dune()).unwrap_err();
-    assert!(problem.as_str().unwrap().contains("stopped working"));
-    assert_eq!(loaded(&window) - before, 3);
-    assert_eq!(window.call("place", dune()).unwrap()["at"], 701.0);
+fn a_copy_that_breaks_is_said_so_and_the_place_stays() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    for (press, how) in [(1, "eof"), (2, "error")] {
+        window.mpv(json!({ "length": 9000.0, "at": [10.0, 4000.0], "then": how }));
+        let problem = window.call("play", dune()).unwrap_err();
+        assert!(problem.as_str().unwrap().contains("stopped working"));
+        // No other copy by itself. The next press asks for a new list.
+        assert_eq!(loaded(&window), press);
+        assert_eq!(server.times_asked(LIST), press);
+        assert_eq!(window.told().last(), Some(&json!(["quit"])));
+        assert_eq!(window.call("place", dune()).unwrap()["at"], 4000.0);
+    }
 }
 
 #[test]

@@ -9,8 +9,6 @@ import time
 here = os.path.dirname(sys.argv[0])
 with open(os.path.join(here, 'mpv.json')) as f:
     plan = json.load(f)
-# `plays` holds a plan for each video in turn; the last one stays.
-plays = plan.get('plays', [plan])
 if plan.get('pid_file'):
     with open(plan['pid_file'], 'w') as f:
         f.write(str(os.getpid()))
@@ -40,17 +38,16 @@ def obey(viewer):
         if command[0] == 'observe_property':
             see(command[2], None)
         if command[0] == 'loadfile':
-            now = plays.pop(0) if len(plays) > 1 else plays[0]
-            see('duration', now['length'])
-            for at in now['at']:
+            see('duration', plan['length'])
+            for at in plan['at']:
                 see('time-pos', at)
-                time.sleep(now.get('seconds_between', 0))
-            if now['then'] == 'close':
+                time.sleep(plan.get('seconds_between', 0))
+            if plan['then'] == 'close':
                 os._exit(0)
-            if now['then'] == 'pause':
+            if plan['then'] == 'pause':
                 see('pause', True)
-            elif now['then'] not in ('stay', 'hold'):
-                say(event='end-file', reason=now['then'])
+            elif plan['then'] not in ('stay', 'hold'):
+                say(event='end-file', reason=plan['then'])
     if plan.get('ignore_quit'):
         while True:
             time.sleep(60)

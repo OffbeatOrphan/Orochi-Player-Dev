@@ -13,10 +13,6 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// With this many seconds left, the next episode is prepared.
 const NEAR_THE_END: f64 = 4.0 * 60.0;
 
-/// How many copies in a row may break before Play gives up, and how many seconds a copy must play to have worked.
-const MOST_COPIES: u32 = 3;
-const WORKED: f64 = 60.0;
-
 /// How long a list is good for a press of Play.
 const LIST_KEPT: Duration = Duration::from_secs(10 * 60);
 
@@ -89,8 +85,6 @@ enum End {
     Closed,
     /// It was watched to its end.
     Finished,
-    /// It stopped before its end: the copy broke.
-    Broke,
 }
 
 impl TitanTree {
@@ -142,44 +136,32 @@ impl TitanTree {
         end.map(|_| now)
     }
 
-    /// Plays one title. When its copy breaks, Codename: Kaiju is asked for another, which goes on from the same place.
+    /// Plays one title. When its copy breaks, its place is saved and the viewer is told.
     async fn play_one(
         &self,
         mpv: &mut Mpv,
         choice: &Choice,
         source: Option<usize>,
     ) -> Result<End, Problem> {
-        let mut copies = 0;
-        loop {
-            mpv.say("Finding something to play…").await;
-            let address = tokio::select! {
-                address = self.address_to_play(choice, source) => address,
-                () = mpv.closed() => return Ok(End::Closed),
-            };
-            let address = address.inspect_err(|_| self.forget_list(choice))?;
-            let from = self.place(choice).map(|place| place.at);
-            *self.playing.lock().unwrap() = Some(Playing {
-                name: choice.place_name(),
-                at: from,
-                length: None,
-            });
-            mpv.play(&address, from).await;
-            let end = self.follow(mpv, choice).await;
-            let reached = self.playing.lock().unwrap().take().and_then(|p| p.at);
-            if !matches!(end, End::Broke) {
-                return Ok(end);
-            }
-            // A copy that played for a while was no failed try.
-            let played = reached.unwrap_or(0.0) - from.unwrap_or(0.0);
-            copies = if played > WORKED { 1 } else { copies + 1 };
-            if copies >= MOST_COPIES {
-                self.forget_list(choice);
-                return Err(Problem::VideoFailed);
-            }
-        }
+        mpv.say("Finding something to play…").await;
+        let address = tokio::select! {
+            address = self.address_to_play(choice, source) => address,
+            () = mpv.closed() => return Ok(End::Closed),
+        };
+        let address = address.inspect_err(|_| self.forget_list(choice))?;
+        let from = self.place(choice).map(|place| place.at);
+        *self.playing.lock().unwrap() = Some(Playing {
+            name: choice.place_name(),
+            at: from,
+            length: None,
+        });
+        mpv.play(&address, from).await;
+        let end = self.follow(mpv, choice).await;
+        self.playing.lock().unwrap().take();
+        end.inspect_err(|_| self.forget_list(choice))
     }
 
-    async fn follow(&self, mpv: &mut Mpv, choice: &Choice) -> End {
+    async fn follow(&self, mpv: &mut Mpv, choice: &Choice) -> Result<End, Problem> {
         let mut saved = Instant::now();
         // The next episode is asked for once, near the end, while this one plays on.
         let next = self.prepare_next(choice);
@@ -211,11 +193,16 @@ impl TitanTree {
                     self.save_place();
                     let place = self.now_playing(|playing| playing.place()).flatten();
                     let watched = place.is_some_and(|place| place.watched());
-                    return if watched { End::Finished } else { End::Broke };
+                    // Before its end the copy broke.
+                    return if watched {
+                        Ok(End::Finished)
+                    } else {
+                        Err(Problem::VideoFailed)
+                    };
                 }
                 Event::Closed => {
                     self.save_place();
-                    return End::Closed;
+                    return Ok(End::Closed);
                 }
             }
         }
