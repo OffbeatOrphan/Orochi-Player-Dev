@@ -53,9 +53,10 @@ export function App() {
     try {
       last = (await play(choice, source)) ?? choice;
     } catch (failure) {
-      const problem = failure as PlayProblem;
-      last = problem.last;
-      setFailed(problem);
+      // The window itself can fail too, and then says only words.
+      const { last: at = choice, problem = String(failure) } = failure as Partial<PlayProblem>;
+      last = at;
+      setFailed({ last, problem });
     }
     if (!sameChoice(last, choice)) {
       setOpened((now) =>

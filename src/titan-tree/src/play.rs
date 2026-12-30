@@ -13,7 +13,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// With this many seconds left, the next episode is prepared.
 const NEAR_THE_END: f64 = 4.0 * 60.0;
 
-/// A copy that ends before the saved place and has less than this much of the length known before is only a piece.
+/// A copy with less than this much of the length known before is only a piece of the title.
 const WHOLE: f64 = 0.75;
 
 /// How long a list is good for a press of Play.
@@ -81,7 +81,7 @@ impl Playing {
     /// Nothing for a piece of the title: `mpv` starts it at its end, which would pass for watched.
     fn place(&self) -> Option<Place> {
         let (at, of) = (self.at?, self.length?);
-        let piece = |before: Place| of < before.at && of < before.of * WHOLE;
+        let piece = |before: Place| of < before.of * WHOLE;
         (!self.before.is_some_and(piece)).then_some(Place { at, of })
     }
 }
@@ -224,22 +224,25 @@ impl TitanTree {
                     }
                 }
                 Event::Paused => self.save_place(),
-                ended @ (Event::Ended | Event::Failed) => {
-                    if matches!(ended, Event::Ended) {
-                        // A shorter copy can end before the saved place, with no picture shown.
-                        self.now_playing(|playing| {
-                            playing.at = playing.at.or(playing.before.map(|place| place.at));
-                        });
-                    }
+                Event::Ended => {
+                    // A shorter copy can end before the saved place, with no picture shown.
+                    self.now_playing(|playing| {
+                        playing.at = playing.at.or(playing.before.map(|place| place.at));
+                    });
                     self.save_place();
-                    let place = self.now_playing(|playing| playing.place()).flatten();
-                    let watched = place.is_some_and(|place| place.watched());
                     // Before its end the copy broke.
-                    return if watched {
+                    return if self.watched() {
                         Ok(End::Finished)
                     } else {
                         Err(Problem::VideoFailed)
                     };
+                }
+                Event::Failed => {
+                    // `mpv` can stand at the end of what there is of it. That is not watched.
+                    if !self.watched() {
+                        self.save_place();
+                    }
+                    return Err(Problem::VideoFailed);
                 }
                 Event::Closed => {
                     self.save_place();
@@ -286,6 +289,11 @@ impl TitanTree {
 
     fn now_playing<T>(&self, with: impl FnOnce(&mut Playing) -> T) -> Option<T> {
         self.playing.lock().unwrap().as_mut().map(with)
+    }
+
+    fn watched(&self) -> bool {
+        let place = self.now_playing(|playing| playing.place()).flatten();
+        place.is_some_and(|place| place.watched())
     }
 
     fn save_place(&self) {

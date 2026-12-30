@@ -316,6 +316,8 @@ fn a_broken_copy_never_passes_for_a_watched_one() {
         // `mpv` starts a piece that ends before the saved place at its own end.
         json!({ "length": 2.0, "at": [2.0], "then": "error" }),
         json!({ "length": 2.0, "at": [2.0], "then": "eof" }),
+        json!({ "length": 3000.0, "at": [2990.0], "then": "eof" }),
+        json!({ "length": 4500.0, "at": [4500.0], "then": "error" }),
         json!({ "length": 0.0, "at": [0.0], "then": "error" }),
         json!({ "length": 0.0, "at": [0.0], "then": "eof" }),
     ] {
@@ -327,13 +329,31 @@ fn a_broken_copy_never_passes_for_a_watched_one() {
 }
 
 #[test]
-fn stopping_the_video_saves_the_place_and_closes_mpv_and_loading_it_anew_does_not() {
+fn stopping_the_video_saves_the_place_and_closes_mpv() {
     let window = Window::open_ready(&server());
-    for (then, at) in [("stop", 700.0), ("reload", 800.0)] {
-        window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": then }));
-        window.call("play", dune()).unwrap();
-        assert_eq!(window.call("place", dune()).unwrap()["at"], at);
-    }
+    window.mpv(json!({ "length": 9000.0, "at": [10.0, 700.0], "then": "stop" }));
+    window.call("play", dune()).unwrap();
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 700.0);
+}
+
+#[test]
+fn a_script_that_loads_the_video_anew_does_not_end_the_series() {
+    let server = seasons();
+    let window = Window::open_ready(&server);
+    window
+        .call("title_page", json!({ "kind": "series", "id": 1 }))
+        .unwrap();
+    window.mpv(json!({ "length": 3000.0, "at": [2890.0], "then": "reload" }));
+    let last = window.call("play", first_episode()).unwrap();
+    assert_eq!(last["episode"], json!({ "season": 2, "number": 1 }));
+}
+
+#[test]
+fn a_broken_copy_of_something_never_started_is_no_watched_one() {
+    let window = Window::open_ready(&server());
+    window.mpv(json!({ "length": 2.0, "at": [2.0], "then": "error" }));
+    let problem = window.call("play", dune()).unwrap_err()["problem"].clone();
+    assert!(problem.as_str().unwrap().contains("stopped working"));
 }
 
 #[test]

@@ -132,11 +132,11 @@ test('Play becomes Resume with the time left when mpv closes', async () => {
   expect(played).toEqual([{ kind: 'series', id: 1, name: 'Severance', episode: { season: 1, number: 1 } }]);
 });
 
-test('what stops a play is said beside the button, which works again', async () => {
-  const user = await open('Dune', {
-    title_page: () => PAGE,
-    play: ({ choice }) => Promise.reject({ last: choice, problem: 'mpv is not installed.' }),
-  });
+test.each([
+  ['the core', (choice: unknown) => ({ last: choice, problem: 'mpv is not installed.' })],
+  ['the window', () => 'mpv is not installed.'],
+])('what stops a play is said beside the button, which works again: from %s', async (_, failure) => {
+  const user = await open('Dune', { title_page: () => PAGE, play: ({ choice }) => Promise.reject(failure(choice)) });
   await user.click(await screen.findByRole('button', { name: 'Play' }));
   expect((await screen.findByRole('alert')).textContent).toBe('mpv is not installed.');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);

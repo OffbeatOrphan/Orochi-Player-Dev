@@ -56,9 +56,11 @@ def obey(viewer):
                 say(event='end-file', reason='stop')
                 say(event='start-file')
                 see('time-pos', plan['at'][-1] + 100)
-                os._exit(0)
+                say(event='end-file', reason='eof')
+                see('idle-active', True)
             elif plan['then'] not in ('stay', 'hold'):
                 say(event='end-file', reason=plan['then'])
+                see('idle-active', True)
     if plan.get('ignore_quit'):
         while True:
             time.sleep(60)
