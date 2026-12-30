@@ -7,10 +7,12 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::play::{dune, first_episode, seasons, server, severance, wait_until};
-use crate::stand_in::Window;
+use crate::stand_in::{KEY, LINK_PATH, Window};
+use crate::title_page;
 
 const CANNOT_SAVE: &str =
     "Orochi Player can't save where you stop. Check that your disk is not full.";
@@ -57,6 +59,52 @@ fn a_jump_near_the_end_counts_as_watched_only_when_the_video_got_there() {
         answer.unwrap();
         assert_eq!(place, Value::Null);
     }
+}
+
+#[test]
+fn a_jump_counts_once_the_video_plays_on_from_there() {
+    let window = Window::open_ready(&server());
+    let play = |at: Value, then: &str| {
+        window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "close" }));
+        window.call("play", dune()).unwrap();
+        window.mpv(json!({ "length": 9000.0, "at": at, "then": then }));
+        let answer = window.call("play", dune());
+        (answer, window.call("place", dune()).unwrap()["at"].clone())
+    };
+    let late = json!({ "jump": 8700.0, "picture": 8700.01 });
+    let (answer, at) = play(json!([4100.0, "pause", late]), "close");
+    answer.unwrap();
+    assert_eq!(at, 4100.0);
+    let (_, at) = play(json!([4100.0, "pause", late, 8700.05]), "close");
+    assert_eq!(at, Value::Null);
+
+    // The copy stops at 4500 seconds, which is the last picture there is.
+    let past_what_there_is = json!({ "jump": 8000.0, "picture": 4500.0 });
+    for (at, then) in [
+        (json!([4100.0, "pause", past_what_there_is]), "close"),
+        (json!([4100.0, "pause", past_what_there_is]), "eof"),
+        (json!([4100.0, past_what_there_is]), "eof"),
+    ] {
+        let (answer, at) = play(at, then);
+        assert_eq!(answer.is_err(), then == "eof");
+        assert_eq!(at, 4100.0);
+    }
+}
+
+#[test]
+fn a_video_that_breaks_before_its_first_picture_changes_no_place() {
+    let window = Window::open_ready(&server());
+    let broken = json!({ "length": 9000.0, "at": [], "then": "error" });
+    window.mpv(broken.clone());
+    let answer = window.call("play", dune());
+    assert!(problem(answer).contains("stopped working"));
+    assert_eq!(window.call("place", dune()).unwrap(), Value::Null);
+
+    // A script of the viewer's loads it anew.
+    window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "reload", "reload": broken }));
+    let answer = window.call("play", dune());
+    assert!(problem(answer).contains("stopped working"));
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 4000.0);
 }
 
 #[test]
@@ -128,6 +176,35 @@ fn places_saved_in_the_old_form_are_brought_over_once() {
 }
 
 #[test]
+fn a_second_copy_of_the_app_waits_while_the_first_makes_the_databases_ready() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("settings");
+    fs::create_dir(&folder).unwrap();
+    sql(&folder, OLD);
+    let server = title_page::server();
+    thread::scope(|scope| {
+        for file in ["places.sqlite", "saved.sqlite"] {
+            let first = Connection::open(folder.join(file)).unwrap();
+            first.execute_batch("BEGIN IMMEDIATE").unwrap();
+            scope.spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                drop(first);
+            });
+        }
+        let second = Window::open_folder(folder.clone(), &server);
+        assert_eq!(second.call("place", dune()).unwrap()["at"], 4000.5);
+        let input = json!({ "installLink": server.url(LINK_PATH), "tmdbKey": KEY });
+        second
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        let movie = json!({ "kind": "movie", "id": 1 });
+        second.call("title_page", movie.clone()).unwrap();
+        let later = Window::open_folder(folder.clone(), &server);
+        assert_ne!(later.call("saved_title_page", movie).unwrap(), Value::Null);
+    });
+}
+
+#[test]
 fn a_place_that_cannot_be_saved_is_said_over_the_video_once_and_playing_goes_on() {
     let server = server();
     let spoiled_before_it_opens = || {
@@ -192,4 +269,40 @@ fn a_series_opens_where_the_viewer_left_off() {
     let more = r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#;
     server.answer(season, 200, more);
     assert_eq!(left_off(), json!({ "season": 2, "number": 2 }));
+}
+
+#[test]
+fn where_a_series_opens_is_known_without_tmdb_and_a_season_that_failed_is_asked_for_once() {
+    let server = seasons();
+    let first_season = "/3/tv/1/season/1?api_key=secretkey";
+    let episodes = r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#;
+    server.answer(first_season, 500, "");
+    let window = Window::open_ready(&server);
+    let ask = |command: &str| window.call(command, json!({ "id": 1 })).unwrap();
+    assert_eq!(ask("saved_left_off"), Value::Null);
+    let mut last = first_episode();
+    last["choice"]["episode"]["number"] = json!(2);
+    window.mpv(json!({ "length": 3000.0, "at": [2999.0], "then": "close" }));
+    window.call("play", last).unwrap();
+    // A later season that is known says nothing of what is left of this one.
+    let second_season = json!({ "id": 1, "season": 2 });
+    window.call("season", second_season).unwrap();
+
+    let saved = |episode: Value| {
+        let before = server.request_count();
+        assert_eq!(ask("saved_left_off"), episode);
+        assert_eq!(server.request_count(), before);
+    };
+    let (this, next) = (
+        json!({ "season": 1, "number": 2 }),
+        json!({ "season": 2, "number": 1 }),
+    );
+    saved(this.clone());
+    let before = server.times_asked(first_season);
+    assert_eq!(ask("left_off"), this);
+    assert_eq!(server.times_asked(first_season), before + 1);
+
+    server.answer(first_season, 200, episodes);
+    assert_eq!(ask("left_off"), next);
+    saved(next);
 }

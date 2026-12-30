@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::kaiju::{Stream, TitleId, Wanted};
 use crate::mpv::{Event, Mpv};
 use crate::verdict::{Course, Now, Verdict};
-use crate::{Kind, Problem, TitanTree};
+use crate::{Episode, Kind, Problem, TitanTree};
 
 /// How often the place goes to the disk while a video plays.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
@@ -25,7 +25,7 @@ pub struct Choice {
     pub episode: Option<EpisodeNumber>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EpisodeNumber {
     pub season: u32,
     pub number: u32,
@@ -104,6 +104,16 @@ fn entry_to_play(streams: &[Stream], source: Option<usize>) -> Result<&Stream, P
     Ok(entry)
 }
 
+/// The first of a season's episodes numbered `from` or later.
+fn first_episode(episodes: &[Episode], from: u32) -> Option<EpisodeNumber> {
+    let later = episodes.iter().filter(|episode| episode.number >= from);
+    let first = later.min_by_key(|episode| episode.number)?;
+    Some(EpisodeNumber {
+        season: first.season,
+        number: first.number,
+    })
+}
+
 impl TitanTree {
     /// Asks for the list before Play is pressed: Codename: Kaiju starts to look for a copy that plays as soon as it is
     /// asked, so the video is ready, or nearly, when the viewer has read the page.
@@ -150,7 +160,7 @@ impl TitanTree {
         let mut end = self.play_one(&mut mpv, &now, source).await;
         while let Ok(End::Watched) = end {
             let next = tokio::select! {
-                next = self.next_episode(&now) => next,
+                next = self.next_episode(&now, true) => next,
                 () = mpv.closed() => None,
             };
             let Some(next) = next else { break };
@@ -249,46 +259,65 @@ impl TitanTree {
     }
 
     async fn prepare_next(&self, choice: &Choice) {
-        if let Some(next) = self.next_episode(choice).await {
+        if let Some(next) = self.next_episode(choice, true).await {
             // A problem here shows when the episode's turn comes.
             let _ = self.prepare(&next).await;
         }
     }
 
-    /// The episode a series opens on: the one with the newest Place, or the one after it when that was Watched. Nothing
-    /// when none was ever started.
+    /// The episode a series opens on, as far as what is saved tells: the one with the newest Place, or the one after it
+    /// when that was Watched. Nothing when none was ever started.
+    pub async fn saved_left_off(&self, id: u64) -> Option<EpisodeNumber> {
+        let (last, watched) = self.places.newest_episode(id)?;
+        Some(if watched {
+            self.after(id, last, false).await
+        } else {
+            last
+        })
+    }
+
+    /// The same, and TMDB is asked when nothing saved comes after the last one: there can be a newer episode.
     pub async fn left_off(&self, id: u64) -> Option<EpisodeNumber> {
         let (last, watched) = self.places.newest_episode(id)?;
-        if !watched {
-            return Some(last);
+        let known = self.saved_left_off(id).await?;
+        if !watched || known != last {
+            return Some(known);
         }
-        let last_choice = Choice {
+        let (_, season) = tokio::join!(
+            self.title_page(Kind::Series, id),
+            self.season(id, last.season)
+        );
+        // A season that just failed is not asked for again.
+        Some(if season.is_ok() {
+            self.after(id, last, true).await
+        } else {
+            last
+        })
+    }
+
+    /// The episode after the last one, or that one itself while none is known.
+    async fn after(&self, id: u64, last: EpisodeNumber, ask: bool) -> EpisodeNumber {
+        let choice = Choice {
             kind: Kind::Series,
             id,
             name: String::new(),
             episode: Some(last),
         };
-        let mut next = self.next_episode(&last_choice).await;
-        if next.is_none() {
-            // What is saved can be older than the newest episode.
-            let _ = tokio::join!(
-                self.title_page(Kind::Series, id),
-                self.season(id, last.season)
-            );
-            next = self.next_episode(&last_choice).await;
-        }
-        next.map_or(Some(last), |next| next.episode)
+        let next = self.next_episode(&choice, ask).await;
+        next.and_then(|next| next.episode).unwrap_or(last)
     }
 
     /// The episode after this one, in the next season when this was the last of its own. Specials lead nowhere.
-    async fn next_episode(&self, choice: &Choice) -> Option<Choice> {
+    /// TMDB is asked for a season that is not saved only with `ask`.
+    async fn next_episode(&self, choice: &Choice, ask: bool) -> Option<Choice> {
         let EpisodeNumber { season, number } = choice.episode?;
-        let mut next = self.first_episode(choice.id, season, number + 1).await;
+        let episodes = self.episodes(choice.id, season, ask).await?;
+        let mut next = first_episode(&episodes, number + 1);
         if next.is_none() && season > 0 {
             let page = self.saved_title_page(choice.kind, choice.id)?;
             let later = page.seasons.iter().map(|season| season.number);
             let after = later.filter(|&number| number > season).min()?;
-            next = self.first_episode(choice.id, after, 1).await;
+            next = first_episode(&self.episodes(choice.id, after, ask).await?, 1);
         }
         Some(Choice {
             episode: next,
@@ -297,15 +326,11 @@ impl TitanTree {
         .filter(|choice| choice.episode.is_some())
     }
 
-    /// The season's first episode numbered `from` or later.
-    async fn first_episode(&self, id: u64, season: u32, from: u32) -> Option<EpisodeNumber> {
-        let episodes = match self.saved_season(id, season) {
-            Some(episodes) => episodes,
-            None => self.season(id, season).await.ok()?,
-        };
-        let numbers = episodes.iter().map(|episode| episode.number);
-        let number = numbers.filter(|&number| number >= from).min()?;
-        Some(EpisodeNumber { season, number })
+    async fn episodes(&self, id: u64, season: u32, ask: bool) -> Option<Vec<Episode>> {
+        match self.saved_season(id, season) {
+            None if ask => self.season(id, season).await.ok(),
+            saved => saved,
+        }
     }
 
     fn learn(&self, change: impl FnOnce(&mut Course)) {
@@ -339,14 +364,16 @@ impl TitanTree {
     /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
         let of = choice.list_name();
-        let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
+        let name = format!("list:{of}");
+        let shared = self.once.fetch::<Vec<Stream>>(&name);
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
             let link = self.install_link()?;
             let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
-            if self.install_link()?.as_str() != link.as_str() {
-                // A new link was saved meanwhile. This list is for whoever still waits for it, and no other.
+            if !self.once.is_shared(&name, &shared) {
+                // The settings were saved meanwhile. This list is for whoever still waits for it, and no other: a newer
+                // one may be on the screen, and the viewer picks from that by number.
                 return Ok(streams);
             }
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);

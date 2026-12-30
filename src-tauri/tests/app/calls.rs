@@ -66,11 +66,13 @@ fn every_command_answers_as_the_screens_are_told() {
     calls.fails(&window, "play", json!({ "choice": movie, "source": 1 }));
     calls.answers(&window, "play", json!({ "choice": movie }));
     calls.answers(&window, "place", json!({ "choice": movie }));
+    calls.answers(&window, "saved_left_off", json!({ "id": 1 }));
     calls.answers(&window, "left_off", json!({ "id": 1 }));
     for command in ["prepare", "sources", "play"] {
         calls.answers(&window, command, json!({ "choice": episode(1) }));
         calls.fails(&window, command, json!({ "choice": episode(2) }));
     }
+    calls.answers(&window, "saved_left_off", json!({ "id": 1 }));
     calls.answers(&window, "left_off", json!({ "id": 1 }));
 
     calls.compare(&server);

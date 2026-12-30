@@ -4,10 +4,15 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::private::{ensure_private_folder, harden_existing_file};
+
+/// How long another copy of the app may keep a database busy. SQLite waits as long by itself, but not for every step.
+const BUSY_TIME: Duration = Duration::from_secs(5);
 
 /// `ready` makes its tables. A folder that is not safe or can't be written gives a database in memory: then the answer
 /// beside it is no, and nothing is there next time.
@@ -19,6 +24,7 @@ pub(crate) fn open(
     let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let on_disk = prepare_private_db(folder, name).ok().and_then(|dir| {
         let mut db = Connection::open_with_flags(dir.join(name), flags).ok()?;
+        keep_changes_beside_it(&db).ok()?;
         ready(&mut db).ok()?;
         tighten_private_db(&dir, name);
         Some((db, true))
@@ -28,6 +34,23 @@ pub(crate) fn open(
         ready(&mut db).expect("a database in memory takes its tables");
         (db, false)
     })
+}
+
+/// Changes go to a file beside the database first (SQLite's WAL). Another copy of the app that does this at the same
+/// moment is an error for SQLite at once, so the wait is here.
+fn keep_changes_beside_it(db: &Connection) -> rusqlite::Result<()> {
+    let start = Instant::now();
+    loop {
+        match db.execute_batch("PRAGMA journal_mode = WAL") {
+            Err(problem)
+                if problem.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && start.elapsed() < BUSY_TIME =>
+            {
+                sleep(Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Prepares a private SQLite file inside a hardened `0o700` folder, creating it `0o600` before open.

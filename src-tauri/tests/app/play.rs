@@ -362,7 +362,8 @@ fn a_script_that_loads_the_video_anew_does_not_end_the_series() {
     window
         .call("title_page", json!({ "kind": "series", "id": 1 }))
         .unwrap();
-    window.mpv(json!({ "length": 3000.0, "at": [2890.0], "then": "reload" }));
+    let again = json!({ "length": 3000.0, "at": [2990.0], "then": "eof" });
+    window.mpv(json!({ "length": 3000.0, "at": [2800.0], "then": "reload", "reload": again }));
     let last = window.call("play", first_episode()).unwrap();
     assert_eq!(last["episode"], json!({ "season": 2, "number": 1 }));
 }
@@ -430,6 +431,39 @@ fn a_slow_answer_to_the_old_install_link_holds_up_and_replaces_nothing() {
         assert_eq!(told.iter().filter(|line| **line == from_new).count(), 2);
         // The list of the new link was kept, not asked for again.
         assert_eq!(new.times_asked(LIST), 1);
+    });
+}
+
+#[test]
+fn a_slow_older_list_does_not_change_which_copy_the_viewer_picks() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "close" }));
+    let slow = server.hold(LIST);
+    thread::scope(|scope| {
+        let caller = window.caller();
+        let preparing = scope.spawn(move || caller.call("prepare", dune()));
+        slow.wait_arrived();
+
+        // Saved again with the same install link, and Sources shows a newer list with another first copy.
+        let input = json!({ "installLink": "", "tmdbKey": "" });
+        window
+            .call("save_setup", json!({ "input": input }))
+            .unwrap();
+        let newer = "/stremio/secret-link/play/v?path=newer";
+        let list = json!({ "streams": [{ "url": server.url(newer) }] });
+        let older = json!({ "streams": [{ "url": server.url(ENTRY) }] });
+        server.answer(LIST, 200, &list.to_string());
+        window.call("sources", dune()).unwrap();
+
+        server.answer(LIST, 200, &older.to_string());
+        slow.release();
+        preparing.join().unwrap().unwrap();
+        let mut first = dune();
+        first["source"] = json!(0);
+        window.call("play", first).unwrap();
+        let picked = json!(["loadfile", server.url(newer)]);
+        assert!(window.told().contains(&picked), "{:?}", window.told());
     });
 }
 

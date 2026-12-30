@@ -39,6 +39,8 @@ async function start(refused: string[], save: () => Promise<void> = async () => 
       [1, 2].map((number) => ({ season, number, name: `Part ${season}-${number}`, summary: '', length: null, still: null })),
     place: () => null,
     prepare: () => null,
+    saved_left_off: () => null,
+    left_off: () => null,
   };
   mockIPC(async (command, args) => {
     if (command === 'setup_state') return { ready: true, kaijuHost: 'house', problem: null };

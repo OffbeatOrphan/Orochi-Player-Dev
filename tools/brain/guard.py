@@ -1,87 +1,65 @@
-"""The project's PreToolUse hook (#161): keeps secrets out of a session, stops a force push, CI read by commit, publishing
-a Version and question boxes.
+"""The project's PreToolUse hook: keeps keys out of a session, and stops a force push, a Version published by an agent, a stop of
+another session's program, a full test run on the Dell and question boxes.
 
-Claude Code runs it (`.claude/settings.json`, on Bash, Read, Grep, Edit, Write, MultiEdit, NotebookEdit and AskUserQuestion) with the tool call as JSON on stdin (captured
-samples: `fixtures/2026-11-15-hook-payloads/`). It exits 2 with the reason on stderr to refuse the call, 0 to allow it. Every
-refusal ends by saying not to reword the call to get it through (`DO_NOT_REWORD`, #615).
+Claude Code runs it (`.claude/settings.json`, on Bash, Read, Grep, Edit, Write, MultiEdit, NotebookEdit and AskUserQuestion) with
+the tool call as JSON on stdin; Antigravity runs it through `agy_guard.py`. It exits 2 with the reason on stderr to refuse the
+call, 0 to allow it. Every refusal ends by saying not to reword the call to get it through (`DO_NOT_REWORD`).
 
-The settings' command runs the guard of the Lair's main folder, `~/code/Orochi-Player-Dev`, whatever the session's own folder is, so a change
-to the guard is live once that folder is pulled, and a branch's own copy does not judge its session (#867). Where that folder
-has no guard (another computer, the test machine, GitHub), the session's own copy runs. A guard that crashes as it starts, or
-a missing `python3`, refuses the call: the command turns every exit but 0 into 2, the only one Claude Code refuses on. So a
-change to the guard is tried through its test suite (below; the command itself: `SettingsHookTest`), never through one's own hook.
-Known limits of that: a branch that edits its own `.claude/settings.json` (the command, or an `env` with another HOME or PATH)
-chooses its guard; a worktree whose settings are from before #867 runs its own until it merges main; with no HOME set, the
-session's own copy runs; and in the moment git writes the main folder's `guard.py` anew (about 0.2 ms) the file is missing, and
-the session's own copy runs, or it is empty or cut off, and the call passes unjudged.
+The settings' command runs the guard of the main folder, `~/code/Orochi-Player-Dev`, whatever the session's own folder is, so a
+change to the guard is live once that folder is pulled, and a branch's own copy does not judge its session. Where that folder has
+no guard (another computer, GitHub), the session's own copy runs. A guard that crashes as it starts, or a missing `python3`,
+refuses the call: the command turns every exit but 0 into 2, the only one Claude Code refuses on. So a change to the guard is
+tried through its tests (below), never through one's own hook.
+Known limits of that: a branch that edits its own `.claude/settings.json` chooses its guard; with no HOME set, the session's own
+copy runs; and in the moment git writes the main folder's `guard.py` anew the call may pass unjudged.
 
-Refused: a shell command, Read or Grep that reaches into the test folder (`common.DEFAULT_TEST_DIR`, and TEST_DIR when
-set) outside `store/` and `backups/`, where the key files (`indexers.json`, `limits.json`, ...) and the test copies'
-config folders live; a search from a folder holding it (`grep -r x ~`, `find / -name ...`, a Grep on `~`); and a
-`docker`/`podman` `exec` or `cp` that names `/config` or a key file, in any container. A relative path is judged from
-the call's `cwd` and the `cd`s before it on the line. Merely naming a key file or `uu/config` is allowed
-(`grep limits.json tools/brain/docs/formats.md`), and so are `ls`, `cd`, `du`, `df`, `stat`, `mkdir` on the test
-folder or a folder holding it.
-One narrow exception (#280): AltMount's failed NZBs, `altmount-kf/config/.nzbs/failed/**/<name>.nzb` (and `ls`/`stat` of
-that folder), may be read, as the given path and with links resolved; the rest of that config folder stays refused.
-Allowed here: the brain tools (`tools/brain/*.py|sh`: runs, preflights, applying expected settings
-and `testbed.py read-settings`, the settings with secrets as ***) and every unrelated command.
-`shellread.py` reads the command line once, as bash does, and gives the simple commands in it (#615): cut at `;`, `&`, `&&`,
-`||`, `|`, newlines, `( )` and words like `then` and `do`, outside quotes and comments; what stands in `$( )`, backticks,
-`<( )` or `${ ...; }` runs (also inside double quotes), so it is a command of its own. Each is judged alone, so a brain tool
-does not excuse a read chained after it, and text in quotes that only mentions a refused form (`git commit -m "x; git push
---force"`) passes. A heredoc's body is judged as a command line of its own, never joined to what follows it, only when it may
-run (a shell on its line: `bash`, `sh`, `ssh`, `eval`, `xargs`, ...; or a command not known to only store it); the body `cat`,
-`tee`, `git`, `gh` or a `>` redirect stores, prints or sends as text is skipped, and a script read by `python3 -`/`node -` is
-not judged as commands but still may not name the test folder (as `python3 -c` may not; retro of #394). Whatever reads it, the
-`$( )` and backticks in the body of a bare heredoc (`<<EOF`) run before the text is read, so they are judged; under a quoted
-marker (`<<'EOF'`) they are plain text. In a command that bash finds broken (a quote never closed, a heredoc never ended) each
-line from there on is judged alone as well. Each command is judged from the word it runs: env assignments, redirects and the
-plain wrappers `env`, `command`, `time`, `nohup`, `sudo` and `ck-owner` (the owner's key, which appguard.py refuses to agents
-anyway) before it are skipped (`GIT_TRACE=1 git push --tags`), and the command string of `bash -c` (`sh -c`, `fish -c`, ...,
-appguard.SHELLS) is judged as a command line of its own.
-A call the guard itself fails on (too deeply nested, over SECONDS, a bug) is refused, and told why.
-Known limits (a guardrail against slips, not a sandbox): paths and words built at run time (`$(...)` output, variables, an
-array run as a command, globs over the folder's name, symlinks inside the repo), `pushd`, a `cd` in a subshell taken as lasting,
-another program's own working folder (`git -C`, `docker exec -w /config`), a command run by another wrapper (`xargs git push`,
-`timeout 9 git push`, `ssh host '...'`, `eval '...'`), and a stored heredoc that a shell on another line reads (`cat <<'EOF' |`
-with `bash` after the text, `done | bash`, a file written and then run).
-Also refused: a force push (`git push --force`, `-f`, `--force-with-lease`, a `+branch` refspec; retro of #323), and CI read by
-commit (`gh api .../actions/runs?head_sha=...`, `gh run list --commit`) with `prwatch.py` named, which reads the PR's
-check runs (retro of #394), and `gh pr checks`, which ends in an error while a check runs (#683);
-`gh run view <id> --log` and a plain `gh run list` stay allowed. The `gh` calls it refused
-on gh 2.46 all work on gh 2.106.0 (2026-12-02, retro of #394), so it no longer refuses them.
-Also refused, naming the rule "Only the owner publishes a Version" (ADR 0018, #525; since the key lock the agents' GitHub key
-cannot write to the app's public repo, but it still writes to this one, so the guard is the door here): a push of a Version tag (`v0.1.0`, `refs/tags/v*`, `tag v*`, deleting one too) or
-of every tag (`--tags`, `--follow-tags`, `--mirror`, `push.followTags`), any push after `git tag v*` on the same line,
-`gh release create` without `--draft` (a pre-release is a Test Version, published too), `gh release edit --draft=false`
-or `--prerelease=false`, `gh workflow run` of the publishing workflow (`Publish a Version`, `publish-version.yml`, #559),
-and a push of KaijuFlow's image (`ghcr.io/offbeatorphan/codename-kaiju`, or the old name; any letter case; only that workflow pushes it, spec
-#554's review): `docker push`, `docker image push`, `docker manifest push`, `docker buildx imagetools create`, and a
-build that pushes it (`--push`, `--output type=registry` or `push=true`); a build kept on this machine, `kaijuflow:test`
-too, and a push of another image pass. A
-bare name in a push counts as a Version tag only as `v<digit>...` (`voice-test-next` is a branch). Its known limits: a
-GitHub release or tag made through `gh api`, `gh run rerun` of a publishing run, a workflow named by its number, an image
-pushed by `docker buildx bake` or `docker compose push` (the name is in a file), a push
-of a tag made in an earlier call (with push.followTags off, a plain push does not send it), and a branch named
-`v<digit>...`, refused as a Version tag (`git push -u origin v3`; push it as `HEAD:refs/heads/v3`).
-Also refused, only once the repo is private: direct pushes or merges onto its main (#756; `mainguard.py` says which).
-Also refused: every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (#753;
-`appguard.py` says which).
-Also refused: a stop that could reach another session's program; an agent stops only its own work (#822; `stopguard.py` says
-which, and how the hook finds the session's own processes). Stopping a container, closing a terminal session and a command
-whose name is only known when it runs are refused at once, as cases to ask the owner about with `askallow.py ask` (owner,
-2026-12-09), only when nothing else in the call is refused; the owner's Allow lets that exact call through once, from
-that session, run in the same folder under the same variables, within 10 minutes, while the owner's window holds it
-(ownerallow.py). Any Bash call that names the place those answers are kept, or runs the owner's window itself (read as the
-shell reads quotes, braces and globs), and an Edit or Write in that place are refused.
-Also refused, while the repo is public: a full test run, which is GitHub's (#878; `testguard.py` says which). One test file, named
-suites and every live step pass.
-Also refused: AskUserQuestion, whatever it asks (rules.md, "Alerts and questions"; #608).
+Refused, by part:
+- Keys: a shell command, Read or Grep that reaches into the Hub's test folder on this computer (KEYS_FOLDER, and TEST_DIR when
+  set) outside `store/` and `backups/`; a search from a folder holding it (`grep -r x ~`, `find / -name ...`); and a
+  `docker`/`podman` `exec` or `cp` that names `/config` or a key file. A relative path is judged from the call's `cwd` and the
+  `cd`s before it on the line. Naming a key file (`grep limits.json docs`) passes, and so do `ls`, `cd`, `du`, `df`, `stat` and
+  `mkdir` on the folder itself.
+- The Hub's Allow folder on this computer (OWNER_ALLOW_PLACE) and its window (`askallow.py window`), read as the shell reads
+  quotes, backslashes, braces, globs and links, and any Edit or Write into it.
+- A force push (`--force`, `-f`, `--force-with-lease`, a `+branch` refspec).
+- GitHub's tests read by commit (`gh api .../actions/runs?head_sha=...`, `gh run list --commit`), and `gh pr checks`, which ends
+  in an error while a check runs: `prwatch.py` reads a pull request's checks. `gh run view <id> --log` and `gh run list` pass.
+- What only the owner does with a Version: a push of a Version tag (`v0.1.0`, `refs/tags/v*`, `tag v*`, deleting one too) or of
+  every tag (`--tags`, `--follow-tags`, `--mirror`, `push.followTags`), any push after `git tag v*` on the same line,
+  `gh release create` without `--draft`, `gh release edit --draft=false` or `--prerelease=false`, `gh workflow run` of the
+  publishing workflow, and a `docker`/`podman` push (or build that pushes) of the Hub's or this app's image under the owner's
+  account names. A bare name counts as a Version tag only as `v<digit>...`; a branch named so is pushed as `HEAD:refs/heads/v3`.
+  Limits: a release or tag made through `gh api`, `gh run rerun`, a workflow named by its number, a push of a tag made in an
+  earlier call.
+- Direct pushes and merges onto main once the repo is private (`mainguard.py`).
+- Every way around the check before a push (`.githooks/pre-push`) for any repo: `git push --no-verify` (also shortened as Git
+  allows), `KP_SKIP_FAST_GUARD` set for a push (before it, `env`, `export`), another hooks folder (`-c core.hooksPath=...`,
+  `--config-env`, `GIT_CONFIG_*` naming it, and `git config` setting anything but `.githooks` or unsetting it), and `git send-pack`;
+  plus every way around the check before a push to the app's public repo, and old or private words that `gh` sends there (`appguard.py`).
+- A stop that could reach another session's program; and what needs the owner's yes: stopping a container, closing a terminal
+  session, a command whose name is only known when it runs (`stopguard.py`).
+- A full test run while the repo is public, which is GitHub's (`testguard.py`).
+- AskUserQuestion, whatever it asks.
+
+How a line is read: `shellread.py` reads it once, as bash does, and gives the simple commands in it, those in `$( )`, backticks and
+`<( )` too. Each is judged alone, so text in quotes that only mentions a refused form (`git commit -m "x; git push --force"`)
+passes. A heredoc's body is judged as commands when it may run (a shell on its line, or a command not known to only store it); the
+body that `cat`, `tee`, `git`, `gh` or a `>` redirect takes is text, and a script for `python3 -` or `node -` is not judged as
+commands but may not name the test folder. In a command that bash finds broken, each line from there on is judged alone as well.
+Env assignments, redirects and plain wrappers (`env`, `command`, `time`, `nohup`, `sudo`, `ck-owner`) before a command are skipped,
+and the text of `bash -c` is a command line of its own. A call the guard itself fails on (too deeply nested, over SECONDS, a bug)
+is refused, and told why.
+Known limits (a guardrail against slips, not a sandbox): paths and words built at run time, `pushd`, a `cd` in a subshell taken as
+lasting, another program's own working folder (`git -C`), a push run by another wrapper (`timeout 9 git push`), a push inside a
+script file or another program's code, indirect config changes (sections, includes, global config or editing `.git/config`),
+shell features like here-strings or shell-based git aliases, and a file written and then run.
 
     python3 -I -m unittest discover -s tools/brain -p 'test_guard.py'
 """
 import collections
+import fnmatch
+import glob
+import itertools
 import json
 import os
 import re
@@ -91,34 +69,28 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it off sys.path
 import appguard  # noqa: E402
-import common  # noqa: E402
-import ownerallow  # noqa: E402
 import shellread  # noqa: E402
 import stopguard  # noqa: E402
 
+KEYS_FOLDER = '~/kaijuflow-test'  # the Hub's test folder on this computer: real keys, which cleansearch.py looks for in what goes out
 HOME_SPELLINGS = r'(?:~|\$HOME|\$\{HOME\}|/home/[^/\s]+)'
 KEY_FILE = r'(?<![\w.-])(?:indexers|limits|provider|metadata-keys|admin-login|[\w-]*-secrets)\.json\b|(?<![\w.-])db\.sqlite\b'
 CONTAINER_SECRET = re.compile(KEY_FILE + r'|(?<![\w.-])/config\b')
-BRAIN_TOOL = re.compile(r'^(?:python3?\s+(?:-I\s+)?)?(?:\./)?tools/brain/[\w.-]+\.(?:py|sh)(?:\s|$)|^npm run check:brain\b')
+BRAIN_TOOL = re.compile(r'^(?:python3?\s+(?:-I\s+)?)?(?:\./)?tools/brain/[\w.-]+\.(?:py|sh)(?:\s|$)')
 REDIRECT = re.compile(r'^\d*[<>]+&?')
 OPEN_FOLDER = {'ls', 'cd', 'du', 'df', 'stat', 'mkdir'}  # commands that name a folder without reading a file in it
 SEARCH = {'find', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'tree', 'tar', 'zip', 'rsync', 'cp'}  # a bare `/` counts for these only
 SAFE_SUBFOLDERS = ('store', 'backups')
-# The one narrow exception inside a test copy's config folder (#280, spec #279): the NZBs AltMount moves there when an
-# import fails (`/config/.nzbs/failed/<category>/<release>.nzb` in its container), kept as evidence. They hold no key.
-FAILED_NZBS = ('altmount-kf', 'config', '.nzbs', 'failed')
-
-SETTINGS_HINT = ('use `python3 -I tools/brain/testbed.py read-settings [side]`, which prints every test copy\'s settings '
-                 'with secrets as ***; runs and preflights go through tools/brain/brainrun.py')
-REFUSE_SECRET = f"That would show a test key file or a test copy's config (secrets): {SETTINGS_HINT}."
+REFUSE_SECRET = (f"That would show keys (secrets): the Hub's test folder, {KEYS_FOLDER}, and a container's `/config` hold real ones. Nothing in "
+                 "this repo needs them read. A search from a folder that holds them counts too: search the project's own folder instead.")
 
 
-DO_NOT_REWORD = 'Do not reword this to get it through: use the tool named here, or ask the owner.'  # ends every refusal (#615)
+DO_NOT_REWORD = 'Do not reword this to get it through: do what it says here, or ask the owner (a helper asks its lead).'  # ends every refusal
 
 
 def test_dirs():
-    """The test folder (`common.DEFAULT_TEST_DIR`, and TEST_DIR when set), as given and with links resolved."""
-    given = [common.DEFAULT_TEST_DIR] + ([os.environ['TEST_DIR']] if os.environ.get('TEST_DIR') else [])
+    """The test folder (KEYS_FOLDER, and TEST_DIR when set), as given and with links resolved."""
+    given = [KEYS_FOLDER] + ([os.environ['TEST_DIR']] if os.environ.get('TEST_DIR') else [])
     return {f(os.path.expanduser(d)) for d in given for f in (os.path.normpath, os.path.realpath)}
 
 
@@ -126,24 +98,14 @@ def _resolve(value, cwd):
     return os.path.normpath(os.path.join(cwd, os.path.expandvars(os.path.expanduser(value))))
 
 
-def failed_nzb(rel, folder_ok=False):
-    """Whether `rel`, a path inside the test folder, is one of AltMount's failed NZBs (#280): a `.nzb` file under
-    FAILED_NZBS, or, when `folder_ok` (a command that only names a folder: ls, stat), that folder or one under it."""
-    parts = os.path.normpath(rel).split(os.sep)
-    if tuple(parts[:len(FAILED_NZBS)]) != FAILED_NZBS or '..' in parts:
-        return False
-    return (len(parts) > len(FAILED_NZBS) and parts[-1].endswith('.nzb')) or folder_ok
-
-
-def _place(path, folder_ok=False):
-    """'secret' (inside the test folder, outside store/ and backups/ and not one of AltMount's failed NZBs), 'folder' (the
-    test folder or one holding it) or None. The path as given and with links resolved must both pass."""
+def _place(path):
+    """'secret' (inside the test folder, outside store/ and backups/), 'folder' (the test folder or one holding it) or None.
+    The path as given and with links resolved must both pass."""
     places = set()
     for p in {path, os.path.realpath(path)}:
         for d in test_dirs():
             if p.startswith(d + os.sep):
-                rel = p[len(d) + 1:]
-                if rel.split(os.sep)[0] not in SAFE_SUBFOLDERS and not failed_nzb(rel, folder_ok):
+                if p[len(d) + 1:].split(os.sep)[0] not in SAFE_SUBFOLDERS:
                     places.add('secret')
                 break
             if p == d or d.startswith(p.rstrip(os.sep) + os.sep):
@@ -163,8 +125,6 @@ def _names_test_folder(segment, command):
     for m in re.finditer('(?:' + '|'.join(spellings) + r')(?![\w.-])', segment):
         tail = segment[m.end():]
         if tail.startswith('/'):
-            if failed_nzb(re.match(r'/([^\s"\';|&<>]*)', tail).group(1), command in OPEN_FOLDER):
-                continue  # one of AltMount's failed NZBs, still judged with its links resolved (_reaches_test_folder)
             if re.match(r'/([^/\s"\']*)', tail).group(1) not in SAFE_SUBFOLDERS:
                 return True
         elif command not in OPEN_FOLDER:  # the folder itself, e.g. `grep -r x ~/kaijuflow-test`
@@ -187,15 +147,16 @@ WRAPPERS = {'env': {'-u', '--unset', '-C', '--chdir', '-S', '--split-string'}, '
 SHELL_C = appguard.SHELLS  # `<shell> -c '<cmd>'` runs <cmd>
 
 
-def _command(words):
-    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
-    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
-    i = 0
+def _split_command(words):
+    """(the command words from the program name on, {var: value} from leading and `env` assignments)."""
+    i, env = 0, {}
     while i < len(words):
         redirect = REDIRECT.match(words[i])
         if redirect:
             i += 1 if redirect.end() < len(words[i]) else 2
         elif ASSIGNMENT.match(words[i]):
+            name, _, value = words[i].partition('=')
+            env[name] = value
             i += 1
         elif words[i] in WRAPPERS:
             options, i = WRAPPERS[words[i]], i + 1
@@ -203,7 +164,13 @@ def _command(words):
                 i += 2 if words[i] in options else 1
         else:
             break
-    return words[i:]
+    return words[i:], env
+
+
+def _command(words):
+    """`words` from the command they run: without the env assignments, redirects and plain wrappers before it (`GIT_TRACE=1
+    git push`, `2>/dev/null git push`, `env X=1 git push`, `command`, `time`, `nohup`, `sudo -u brain`)."""
+    return _split_command(words)[0]
 
 
 def _shell_command(words):
@@ -227,7 +194,7 @@ def _reaches_test_folder(words, cwd):
             continue  # `cut -d /`, `a / b` or a `//` comment line in a heredoc that goes to a shell (judged as commands)
         if not word:
             continue
-        place = _place(_resolve(word, cwd), command in OPEN_FOLDER)
+        place = _place(_resolve(word, cwd))
         if place == 'secret' or (place == 'folder' and command not in OPEN_FOLDER):
             return True
     return False
@@ -238,9 +205,8 @@ def _reads_in_container(words, segment):
             and bool(CONTAINER_SECRET.search(segment)))
 
 
-REFUSE_CI_BY_COMMIT = ('CI state is read with `python3 -I tools/brain/prwatch.py <n> [--sha <commit>]`, which reads the PR\'s '
-                       'check runs: on 2026-12-02, in a GitHub outage, the Actions runs for a commit showed 0 runs while the '
-                       'checks had passed (retro of #394). A run\'s log: `gh run view <id> --log`.')
+REFUSE_CI_BY_COMMIT = ("A pull request's tests are read with `python3 -I tools/brain/prwatch.py <number> --now`, from its own checks: the Actions runs "
+                       "of a commit can show none while its checks have passed. A run's log: `gh run view <id> --log`.")
 
 
 def _ci_by_commit(words):
@@ -253,9 +219,8 @@ def _ci_by_commit(words):
             and any(re.search(r'(?:^|[?&])head_sha=', w) for w in words[2:]))
 
 
-REFUSE_PR_CHECKS = ('`gh pr checks` ends in an error (exit 8) while a check still runs, which reads as a failure (owner, 2026-12-06, '
-                    '#683). One look at a PR\'s tests: `python3 -I tools/brain/prwatch.py <n> --now [--sha <commit>]`; to wait for them, the same '
-                    'with `--watch` in place of `--now`, in the background. Without either it also does the next step, up to the merge.')
+REFUSE_PR_CHECKS = ("`gh pr checks` ends in an error while a check still runs, which reads as a failure. One look at a pull request's tests: "
+                    '`python3 -I tools/brain/prwatch.py <number> --now`; to wait for them, the same with `--watch` in place of `--now`, in the background.')
 
 
 def _pr_checks(words):
@@ -273,7 +238,7 @@ def _pr_checks(words):
     return command == ['pr', 'checks']
 
 
-REFUSE_FORCE_PUSH = ('A force push rewrites a branch the lead may already have fetched (retro of #323); bring the branch up to date '
+REFUSE_FORCE_PUSH = ('A force push rewrites a branch the lead may already have fetched: bring the branch up to date '
                      'with `git merge` and push normally, keeping your commits as they are.')
 
 
@@ -305,9 +270,9 @@ def _force_push(words):
     return False
 
 
-REFUSE_PUBLISH = ('Only the owner publishes a Version (tools/brain/docs/rules.md, "Only the owner publishes a Version"; '
-                  'ADR 0018): pushing a Version tag, publishing a GitHub release or starting the publishing workflow is the '
-                  "owner's alone, and only that workflow pushes Codename: Kaiju's image. Ask the owner to do it.")
+REFUSE_PUBLISH = ('Only the owner publishes a Version (tools/brain/docs/rules.md, "Only the owner publishes a Version"): pushing a Version '
+                  "tag, publishing a GitHub release, starting the publishing workflow and pushing an app image are the owner's alone. Ask "
+                  'the owner in the chat to do it (a helper asks its lead).')
 PUSH_ALL_TAGS = {'--tags', '--follow-tags', '--mirror'}
 PUSH_VALUE_OPTIONS = {'-o', '--push-option', '--repo', '--receive-pack', '--exec'}
 
@@ -400,8 +365,7 @@ def _publishes_github_release(words):
     return False
 
 
-# The publishing workflow (ADR 0018, #559): `gh workflow run` takes its name or its file (the stand-in pattern of #525,
-# any workflow named publish, release or version, is gone).
+# The publishing workflow: `gh workflow run` takes its name or its file.
 PUBLISHING_WORKFLOW_NAME = 'Publish a Version'
 PUBLISHING_WORKFLOW_FILES = {'publish-version.yml', 'publish-version.yaml'}  # .github/workflows/publish-version.yml
 WORKFLOW_RUN_VALUE_OPTIONS = {'-f', '--raw-field', '-F', '--field', '-r', '--ref', '-R', '--repo'}
@@ -416,24 +380,23 @@ def _runs_publishing_workflow(words):
                                or os.path.basename(workflow[0]) in PUBLISHING_WORKFLOW_FILES)
 
 
-# KaijuFlow's image (release/versionfile.py's IMAGE and the old name, written out: a guard that cannot start refuses every call, so it
-# needs no file of the app's), by any registry spelling and in any letter case: the publishing workflow is
-# the only one that pushes it (spec #554, story 43), so a push from this machine never replaces a published number's image.
-KAIJUFLOW_IMAGE = re.compile(r'(?<![\w.-])(?:(?:ghcr\.io|(?:index\.)?docker\.io)/)?'
-                             + '(?:offbeatorphan|reyespascal)/(?:orochi-player|codename-kaiju(?:-player)?|kaijuflow)' + r'(?![\w.-]|/)', re.I)
+# The Hub's and this app's images under the owner's account names, by any registry spelling and in any letter case: only the owner
+# publishes images.
+APP_IMAGE = re.compile(r'(?<![\w.-])(?:(?:ghcr\.io|(?:index\.)?docker\.io)/)?'
+                       + '(?:offbeatorphan|reyespascal)/(?:orochi-player|codename-kaiju(?:-player)?|kaijuflow)' + r'(?![\w.-]|/)', re.I)
 DOCKER_VALUE_OPTIONS = {'-c', '--context', '-H', '--host', '--config', '-l', '--log-level', '--tlscacert', '--tlscert',
                         '--tlskey'}
 DOCKER_BUILDS = (['build'], ['image', 'build'], ['builder', 'build'], ['buildx', 'build'], ['buildx', 'b'])
 DOCKER_PUSHES = (['push'], ['image', 'push'], ['manifest', 'push'], ['buildx', 'imagetools', 'create'])
 
 
-def _names_kaijuflow_image(words):
-    """A word naming KaijuFlow's image: alone, as an option's value (`--tag=<image>`, `-t<image>`) or in an `--output`."""
-    return any(KAIJUFLOW_IMAGE.search(w[2:] if re.match(r'-t[^-]', w) else w) for w in words)
+def _names_app_image(words):
+    """A word naming the Hub's or this app's image: alone, as an option's value (`--tag=<image>`, `-t<image>`) or in an `--output`."""
+    return any(APP_IMAGE.search(w[2:] if re.match(r'-t[^-]', w) else w) for w in words)
 
 
-def _pushes_kaijuflow_image(words):
-    """`docker push|image push|manifest push|buildx imagetools create` of KaijuFlow's image, or a build of it that pushes
+def _pushes_app_image(words):
+    """`docker push|image push|manifest push|buildx imagetools create` of the Hub's or this app's image, or a build of it that pushes
     (`--push`, an `--output` of `type=registry` or `push=true`)."""
     if not words or os.path.basename(words[0]) not in ('docker', 'podman'):
         return False
@@ -442,13 +405,69 @@ def _pushes_kaijuflow_image(words):
         rest = rest[2:] if rest[0] in DOCKER_VALUE_OPTIONS else rest[1:]
     for command in DOCKER_PUSHES:
         if rest[:len(command)] == command:
-            return _names_kaijuflow_image(rest[len(command):])
+            return _names_app_image(rest[len(command):])
     for command in DOCKER_BUILDS:
         if rest[:len(command)] == command:
             args = rest[len(command):]
-            pushes = '--push' in args or any(re.search(r'(?:^|,)(?:type=registry|push=true)(?:,|$)', w) for w in args)
-            return pushes and _names_kaijuflow_image(args)
+            pushes = '--push' in args or any(re.search(r'(?:^|,|--)(?:type=registry|push=true)(?:,|$)', w) for w in args)
+            return pushes and _names_app_image(args)
     return False
+
+
+OWNER_ALLOW_PLACE = '~/.local/share/kf-run/owner-allowed'  # where the Hub keeps the owner's Allow answers on this computer
+REFUSE_OWNER_ALLOW = ("That is where the Hub keeps the owner's Allow answers on this computer, or the window that writes them: "
+                      'no agent may touch it or run it. To ask the owner for permission, ask in the chat (a helper asks its lead).')
+
+
+def _in_owner_allow(path, cwd):
+    """Whether the file `path` (from `cwd`) is in the Hub's Allow folder, as given or with its links followed."""
+    if not path:
+        return False
+    full = os.path.join(cwd, os.path.expanduser(path))
+    places = {f(os.path.expanduser(OWNER_ALLOW_PLACE)) for f in (os.path.normpath, os.path.realpath)}
+    return any(p == d or p.startswith(d + os.sep) for p in {os.path.normpath(full), os.path.realpath(full)} for d in places)
+
+
+def _could_be(word, name):
+    """Whether the shell could read `word` (quotes taken out, braces as `*`) as `name`: itself, or a glob for it that writes
+    out at least half of it (`*` alone could be anything, and is not counted)."""
+    if word == name:
+        return True
+    return bool(re.search(r'[*?\[]', word)) and fnmatch.fnmatchcase(name, word) and \
+        len(re.sub(r'\[[^]]*\]|[*?]', '', word)) * 2 >= len(name)
+
+
+def _reaches_owner_allow(word, cwd, home):
+    """Whether the path `word` (`~` and braces read as the shell would) reaches into the Hub's Allow folder: it, or the folders
+    its globs match on the disk now, at any of its steps (`~/.local/share/kf-run/*/allowed/x`)."""
+    path = re.sub(r'^~(?=/|$)', home, re.sub(r'\{[^{}]*\}', '*', word))
+    if '/' not in path or '$' in path:
+        return False
+    steps = path.split('/')
+    for end in range(1, len(steps) + 1):
+        step = '/'.join(steps[:end]) or '/'
+        found = list(itertools.islice(glob.iglob(os.path.join(cwd, step)), 200)) if re.search(r'[*?\[]', step) else [os.path.join(cwd, step)]
+        if any(_in_owner_allow(f, cwd) for f in found):
+            return True
+    return False
+
+
+def _names_owner_allow(command, cwd):
+    """Whether the Bash call `command` run from `cwd` names the Hub's Allow folder or runs its window itself, read as the shell
+    reads its quotes, backslashes, braces and globs: `owner-allowe''d`, `owner-allow?d`, `owner-allow{e,}d`, `kf-run/*/allowed`,
+    `askallow.p''y 'win'dow`."""
+    if _in_owner_allow(cwd, cwd):
+        return True
+    home = os.path.expanduser('~')
+    plain = re.sub(r'\$\{?HOME\b\}?', home, re.sub(r'[\'"\\]', '', command))  # the shell's quotes and backslashes taken out
+    words = [w for w in re.split(r'[\s;&|<>()=`]+', plain) if w]
+    names = [n for w in words for n in re.split(r'[/$]+', re.sub(r'\{[^{}]*\}', '*', w)) if n]
+    place_name = os.path.basename(os.path.expanduser(OWNER_ALLOW_PLACE))
+    if any(_could_be(n, place_name) for n in names):
+        return True
+    if any(_could_be(n, w) and _could_be(after, 'window') for n, after in zip(names, names[1:]) for w in ('askallow', 'askallow.py')):
+        return True
+    return any(_reaches_owner_allow(w, cwd, home) for w in words)
 
 
 SHELLS = {*appguard.SHELLS, 'ssh', 'eval', 'xargs', 'source', 'exec'}  # a heredoc they read runs
@@ -479,10 +498,18 @@ class _Judge:
         self.tagged, self.passed, self.app = False, set(), appguard.App()
         self.stop = stopguard.Stop(self.app, own or stopguard.Own())
 
+    def _with_env(self, env, fn):
+        saved = dict(self.app.set)
+        self.app.set.update(env)
+        try:
+            return fn()
+        finally:
+            self.app.set = saved
+
     def line(self, text, cwd, whole=True):
         """The sentence that refuses the command line `text` run from `cwd`, or None. `whole`: lines that are commands only if
         the reader misread `text` are judged too, each alone."""
-        key = (text, cwd, whole, self.tagged)
+        key = (text, cwd, whole, self.tagged, tuple(sorted(self.app.set.items())))
         if key in self.passed:  # text inside text inside text is judged once, not once per way to it
             return None
         self.passed.add(key)
@@ -504,26 +531,27 @@ class _Judge:
         return None
 
     def heredocs(self, command, cwd):
+        _, outer_env = _split_command(_words(command.text))
         for heredoc in command.heredocs:
             kind = _heredoc_kind(command, heredoc)
             if kind == 'script' and _names_test_folder(heredoc.body, ''):
                 return REFUSE_SECRET
             refused = ((heredoc.bare and self.commands(shellread.body_commands(heredoc.body), cwd))
-                       or (kind == 'judge' and self.line(shellread.shell_text(heredoc), cwd)))
+                       or (kind == 'judge' and self._with_env(outer_env, lambda: self.line(shellread.shell_text(heredoc), cwd))))
             if refused:
                 return refused
         return None
 
     def command(self, segment, cwd):
         """Judges one simple command, without its heredocs and the substitutions in it."""
-        words = _command(_words(segment))
+        words, outer_env = _split_command(_words(segment))
         inner = _shell_command(words)
-        refused = self.line(inner, cwd) if inner is not None else None
+        refused = self._with_env(outer_env, lambda: self.line(inner, cwd)) if inner is not None else None
         if refused:
             return refused
         git = _git(words)
         if (_pushes_version_tag(words) or (self.tagged and git and git.command == 'push') or _publishes_github_release(words)
-                or _runs_publishing_workflow(words) or _pushes_kaijuflow_image(words)):
+                or _runs_publishing_workflow(words) or _pushes_app_image(words)):
             return REFUSE_PUBLISH  # before a force push's: a Version tag moved by force is the owner's to move
         if _force_push(words):
             return REFUSE_FORCE_PUSH
@@ -542,27 +570,16 @@ class _Judge:
 
 def check_command(command, cwd, own=None):
     """The sentence that refuses the Bash call `command` run from `cwd`, or None. `own`: what is the session's own
-    (stopguard.Own; none: no process is). The owner is asked last, only for a call nothing else refuses (stopguard.py), and an
-    Allow of theirs lets it through once (ownerallow.py), whose place no Bash call may name."""
-    refused, stop = asked(command, cwd, own)
-    if refused:
-        return refused
-    asking = stop.permission(command)
-    return None if asking and ownerallow.use(stop.own.session, command, cwd, os.environ) else asking
-
-
-def asked(command, cwd, own=None):
-    """(the sentence that refuses the Bash call `command` whatever the owner says, or None; the stop part that judged it, whose
-    `asks` are what needs the owner's yes). askallow.py judges a command as the hook does."""
-    if ownerallow.names_it(command, cwd):
-        return ownerallow.REFUSE_PLACE, stopguard.Stop(None, own or stopguard.Own())
+    (stopguard.Own; none: no process is). What needs the owner's yes is told last, only for a call nothing else refuses."""
+    if _names_owner_allow(command, cwd):
+        return REFUSE_OWNER_ALLOW
     judge = _Judge(own)
-    return judge.line(command, cwd), judge.stop
+    return judge.line(command, cwd) or judge.stop.permission()
 
 
-REFUSE_QUESTION_BOX = ('Questions to the owner are put in the chat, never in a question box (tools/brain/docs/rules.md, "Alerts and '
-                       'questions"): write them in your message, at most four, each explained for someone who is not a '
-                       'developer.')
+REFUSE_QUESTION_BOX = ('Questions to the owner are put in the chat, never in a question box (tools/brain/docs/rules.md, "Plain English, chat '
+                       'questions, and 12-hour US Central time"): write them in your message, at most four, each explained for someone who '
+                       'is not a developer.')
 
 
 def _protected_path(value, cwd):
@@ -581,13 +598,13 @@ def refusal(tool, tool_input, cwd=None, own=None):
     if tool == 'AskUserQuestion':
         return REFUSE_QUESTION_BOX
     if tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
-        return ownerallow.REFUSE_PLACE if ownerallow.inside(tool_input.get('file_path') or tool_input.get('notebook_path'), cwd) else None
-    glob = tool_input.get('glob') or ''
+        return REFUSE_OWNER_ALLOW if _in_owner_allow(tool_input.get('file_path') or tool_input.get('notebook_path'), cwd) else None
+    if tool not in ('Read', 'Grep'):
+        return None
+    glob_pat = tool_input.get('glob') or ''
     paths = ([tool_input.get('file_path')] if tool == 'Read'
-             else [tool_input.get('path') or cwd] + ([glob] if glob.startswith(('/', '~', '$')) else []))  # else relative to path
-    if tool in ('Read', 'Grep') and any(_protected_path(p, cwd) for p in paths):
-        return REFUSE_SECRET
-    return None
+             else [tool_input.get('path') or cwd] + ([glob_pat] if glob_pat.startswith(('/', '~', '$')) else []))  # else relative to path
+    return REFUSE_SECRET if any(_protected_path(p, cwd) for p in paths) else None
 
 
 SECONDS = 20  # a hook that runs out of Claude Code's own time (600 s) does not block the call

@@ -218,6 +218,26 @@ assertType<Call<'save_setup'>[]>([
 ]);
 });
 
+test('saved_left_off', () => {
+assertType<Call<'saved_left_off'>[]>([
+  {
+    "answers": null,
+    "given": {
+      "id": 1
+    }
+  },
+  {
+    "answers": {
+      "number": 1,
+      "season": 1
+    },
+    "given": {
+      "id": 1
+    }
+  }
+]);
+});
+
 test('saved_search', () => {
 assertType<Call<'saved_search'>[]>([
   {
@@ -519,6 +539,6 @@ assertType<Call<'warm_up'>[]>([
 });
 
 test('no command is without its calls in src-tauri/tests/app/calls.rs', () => {
-assertType<Record<keyof Commands, 0>>({ left_off: 0, place: 0, play: 0, prepare: 0, save_setup: 0, saved_search: 0, saved_season: 0, saved_title_page: 0, search: 0, season: 0, setup_state: 0, sources: 0, title_page: 0, warm_up: 0, });
+assertType<Record<keyof Commands, 0>>({ left_off: 0, place: 0, play: 0, prepare: 0, save_setup: 0, saved_left_off: 0, saved_search: 0, saved_season: 0, saved_title_page: 0, search: 0, season: 0, setup_state: 0, sources: 0, title_page: 0, warm_up: 0, });
 });
 });
