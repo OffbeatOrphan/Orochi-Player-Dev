@@ -90,7 +90,8 @@ impl TitanTree {
             ..Default::default()
         })?;
         *self.settings.lock().unwrap() = Ok(Some(settings));
-        // Their addresses are of the link before.
+        // What was asked with the settings before is of no use now.
+        self.once.start_over();
         self.listed.lock().unwrap().clear();
         Ok(self.setup_state())
     }

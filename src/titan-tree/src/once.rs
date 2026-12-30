@@ -27,6 +27,11 @@ impl Once {
         under_way.insert(name.to_owned(), Arc::downgrade(&known));
         fetch
     }
+
+    /// Whoever asks from now on shares nothing with what is under way.
+    pub fn start_over(&self) {
+        self.0.lock().unwrap().clear();
+    }
 }
 
 impl TitanTree {
