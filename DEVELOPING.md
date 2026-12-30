@@ -10,7 +10,7 @@ How Orochi Player is built, tested and checked, and how a Version is made.
 
 ## Build and try it
 
-On Ubuntu, install what [Tauri needs](https://v2.tauri.app/start/prerequisites/), with Rust and Node. Then:
+On Ubuntu, install what [Tauri needs](https://v2.tauri.app/start/prerequisites/), with Rust, Node and `mpv`. Then:
 
 ```bash
 npm ci
