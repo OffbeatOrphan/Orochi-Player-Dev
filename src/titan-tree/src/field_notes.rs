@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -56,7 +56,7 @@ struct Memory {
     events: VecDeque<(SystemTime, Value)>,
     showing: Option<Showing>,
     /// How `mpv` stands. It tells only what changes, so this outlives a showing.
-    version: Value,
+    version: Option<String>,
     paused: bool,
     starved: bool,
     jumping: bool,
@@ -85,22 +85,36 @@ impl FieldNotes {
     pub fn new(folder: PathBuf) -> Self {
         let sqlite = Connection::open_in_memory().expect("a database in memory always opens");
         let problems = HashMap::new();
-        Self {
-            folder,
+        let notes = Self {
+            folder: folder.clone(),
             memory: Mutex::default(),
             disk: Mutex::new(Disk { sqlite, problems }),
-        }
+        };
+        let mut local: Vec<_> = folder.to_str().map(str::to_owned).into_iter().collect();
+        local.extend(std::env::var("HOME").ok());
+        notes.hide(local);
+        notes
     }
 
     /// None of these is ever written, also when they are no longer in use.
-    pub fn hide(&self, mut secrets: Vec<String>) {
-        // What is this short can be an everyday word, unless it is part of an address.
-        secrets.retain(|secret| secret.len() >= 8 || secret.contains(['.', ':', '/']));
-        self.memory.lock().unwrap().secrets.extend(secrets);
+    pub fn hide(&self, secrets: Vec<String>) {
+        let mut memory = self.memory.lock().unwrap();
+        for secret in secrets {
+            for form in [
+                secret.to_ascii_lowercase(),
+                percent_decode(&secret).to_ascii_lowercase(),
+            ] {
+                if !form.is_empty() && !memory.secrets.contains(&form) {
+                    memory.secrets.push(form);
+                }
+            }
+        }
+        // Longest first, so that no half of one is left.
+        memory.secrets.sort_by(|a, b| b.len().cmp(&a.len()));
     }
 
     /// A problem outside a showing: what was asked for, and of what.
-    pub fn problem(&self, asked: &'static str, of: &str, problem: Problem) {
+    pub fn problem(&self, asked: &'static str, of: Option<&str>, problem: Problem) {
         let mut disk = self.disk.lock().unwrap();
         let last = disk.problems.get(&(asked, problem));
         if last.is_some_and(|last| last.elapsed() < QUIET) {
@@ -109,7 +123,8 @@ impl FieldNotes {
         disk.problems.insert((asked, problem), Instant::now());
         let (when, name) = (disk.utc(SystemTime::now()), problem.name());
         let line = json!({ "when": when, "asked": asked, "for": of, "problem": name, "status": problem.status() });
-        self.write(&[("problem", line)]);
+        let secrets = self.memory.lock().unwrap().secrets.clone();
+        self.write(&[("problem", line)], &secrets);
     }
 
     pub fn begin(&self, choice: &Choice) {
@@ -147,31 +162,56 @@ impl FieldNotes {
         self.memory.lock().unwrap().note(event);
     }
 
-    /// What `mpv` reports. Most of it is of no use here.
+    /// What `mpv` reports. Only numbers, true/false, version, and end details are kept.
     pub fn heard(&self, line: &Line) {
         let mut memory = self.memory.lock().unwrap();
-        let on = line.data == Some(true.into());
-        let at = line.data.as_ref().and_then(Value::as_f64);
-        let what = line.name.as_deref().or(line.event.as_deref());
-        match what.unwrap_or_default() {
-            "pause" => memory.paused = on,
-            "paused-for-cache" => memory.starved = on,
-            "seek" => memory.jumping = true,
-            "playback-restart" => memory.jumping = false,
-            "mpv-version" => memory.version = line.data.clone().unwrap_or_default(),
-            "time-pos" | "duration" | "start-file" | "end-file" => {}
+        let (what, event, at) = match (line.event.as_deref(), line.name.as_deref()) {
+            (Some("property-change"), Some("mpv-version")) => {
+                if let Some(version) = line.data.as_ref().and_then(Value::as_str) {
+                    memory.version = Some(version.to_owned());
+                }
+                return;
+            }
+            (Some("property-change"), Some(name @ ("pause" | "paused-for-cache"))) => {
+                let Some(data) = bool_or_null(line.data.as_ref()) else {
+                    return;
+                };
+                if name == "pause" {
+                    memory.paused = data.unwrap_or(false);
+                } else {
+                    memory.starved = data.unwrap_or(false);
+                }
+                (name, json!({ "mpv": name, "data": data }), None)
+            }
+            (Some("property-change"), Some(name @ ("time-pos" | "duration"))) => {
+                let Some(data) = number_or_null(line.data.as_ref()) else {
+                    return;
+                };
+                let at = data.filter(|_| name == "time-pos");
+                (name, json!({ "mpv": name, "data": data }), at)
+            }
+            (Some(name @ ("seek" | "playback-restart" | "start-file")), _) => {
+                if name == "seek" {
+                    memory.jumping = true;
+                } else if name == "playback-restart" {
+                    memory.jumping = false;
+                }
+                (name, json!({ "mpv": name }), None)
+            }
+            (Some("end-file"), _) => (
+                "end-file",
+                json!({ "mpv": "end-file", "reason": line.reason, "error": line.file_error }),
+                None,
+            ),
             _ => return,
-        }
-        memory.follow(
-            what == Some("seek"),
-            at.filter(|_| what == Some("time-pos")),
-        );
+        };
+        memory.follow(what == "seek", at);
         let last = memory.events.back();
         let just_told = last.is_some_and(|(when, last)| {
             last["mpv"] == "time-pos" && when.elapsed().is_ok_and(|time| time < PLACE_EVERY)
         });
-        if what != Some("time-pos") || !just_told {
-            memory.note(json!({ "mpv": what, "data": line.data, "reason": line.reason, "error": line.file_error }));
+        if what != "time-pos" || !just_told {
+            memory.note(event);
         }
     }
 
@@ -188,6 +228,7 @@ impl FieldNotes {
         };
         let events = std::mem::take(&mut memory.events);
         let version = memory.version.clone();
+        let secrets = memory.secrets.clone();
         drop(memory);
 
         let ended = match course.verdict(now) {
@@ -204,7 +245,7 @@ impl FieldNotes {
             line["problem"] = problem.name().into();
         }
         line["when"] = when.clone().into();
-        line["mpv"] = version;
+        line["mpv"] = version.into();
         line["app"] = env!("CARGO_PKG_VERSION").into();
         line["started_at"] = course.before.map(|place| place.at).into();
         line["stopped_at"] = course.shown.into();
@@ -220,16 +261,16 @@ impl FieldNotes {
             let events: Vec<_> = events.into_iter().map(told).collect();
             lines.push(("events", json!({ "when": when, "events": events })));
         }
-        self.write(&lines);
+        self.write(&lines, &secrets);
     }
 
     /// The one way into the file. A disk that can't be written only means that the notes are not there.
-    fn write(&self, lines: &[(&str, Value)]) {
-        let secrets = self.memory.lock().unwrap().secrets.clone();
+    fn write(&self, lines: &[(&str, Value)], secrets: &[String]) {
         let line = |(note, line): &(&str, Value)| {
             // By hand, as the other fields are in the order of the alphabet.
-            let fields = clean(line, &secrets).to_string();
-            format!("{{\"note\":\"{note}\",{}\n", &fields[1..])
+            let fields = clean(line, secrets).to_string();
+            let comma = if fields.len() > 2 { "," } else { "" };
+            format!("{{\"note\":\"{note}\"{comma}{}\n", &fields[1..])
         };
         let text: String = lines.iter().map(line).collect();
         let _ = self.append(text.as_bytes());
@@ -308,6 +349,21 @@ fn seconds(time: Duration) -> Value {
     (time.as_millis() as f64 / 1000.0).into()
 }
 
+fn bool_or_null(value: Option<&Value>) -> Option<Option<bool>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Bool(on)) => Some(Some(*on)),
+        _ => None,
+    }
+}
+
+fn number_or_null(value: Option<&Value>) -> Option<Option<f64>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(value) => value.as_f64().map(Some),
+    }
+}
+
 /// Everything that is known, with no address and no secret in any of its words, whoever they came from.
 fn clean(value: &Value, secrets: &[String]) -> Value {
     match value {
@@ -318,23 +374,133 @@ fn clean(value: &Value, secrets: &[String]) -> Value {
                 .map(|(name, value)| (name.clone(), clean(value, secrets)))
                 .collect()
         }
-        Value::String(text) => {
-            let hide = |text: String, secret: &String| text.replace(secret, "(hidden)");
-            let text = secrets.iter().fold(text.clone(), hide);
-            let words = text.split_whitespace();
-            let words = words.map(|word| if is_address(word) { "(address)" } else { word });
-            let text = words.collect::<Vec<_>>().join(" ");
-            text.chars().take(LONGEST).collect::<String>().into()
-        }
+        Value::String(text) => clean_text(text, secrets).into(),
         other => other.clone(),
     }
 }
 
-/// Also one without its first part, or as JSON or another address holds it.
+fn clean_text(text: &str, secrets: &[String]) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let hidden = hide_secrets(&one_line, secrets);
+    let words = hidden
+        .split_whitespace()
+        .map(|word| clean_word(word, secrets));
+    words
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(LONGEST)
+        .collect()
+}
+
+fn clean_word(word: &str, secrets: &[String]) -> String {
+    let decoded = percent_decode(&percent_decode(word));
+    let hidden = hide_secrets(&decoded, secrets);
+    if is_address(word) || is_address(&decoded) || is_address(&hidden) {
+        return "(address)".to_owned();
+    }
+    if hidden != decoded {
+        return hidden.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    word.to_owned()
+}
+
+fn hide_secrets(text: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(text.to_owned(), |text, secret| {
+        let bounded = secret.len() < 8 && !secret.contains(['.', ':', '/']);
+        replace_ci(&text, secret, bounded)
+    })
+}
+
+fn replace_ci(text: &str, pat: &str, bounded: bool) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find(pat) {
+        let start = from + pos;
+        let end = start + pat.len();
+        let ok = !bounded
+            || (lower[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+                && lower[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric()));
+        if ok {
+            out.push_str(&text[from..start]);
+            out.push_str("(hidden)");
+            from = end;
+        } else {
+            let step = text[start..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&text[from..start + step]);
+            from = start + step;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(hex) = text.get(i + 1..i + 3)
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Also one without its first part, with a login, query, IP, or a folder of the home.
 fn is_address(word: &str) -> bool {
-    let mut numbers = word.split(|c: char| !c.is_ascii_digit() && c != '.');
-    ["//", "\\/", "%2F", "www."]
-        .iter()
-        .any(|sign| word.contains(sign))
-        || numbers.any(|number| number.parse::<Ipv4Addr>().is_ok())
+    let lower = word.to_ascii_lowercase();
+    let trimmed = word.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\'' | '"' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | ':' | '.'
+        )
+    });
+    let dot_word = |s: &str| {
+        s.split('.')
+            .nth(1)
+            .is_some_and(|t| t.chars().any(|c| c.is_ascii_alphabetic()))
+    };
+    [
+        "//",
+        "\\/",
+        "%2f",
+        "www.",
+        "~/",
+        "~\\",
+        "/home/",
+        "/users/",
+        "/root/",
+        "\\users\\",
+    ]
+    .iter()
+    .any(|sign| lower.contains(sign))
+        || (lower.contains('?') && lower.contains('='))
+        || trimmed.split_once('@').is_some_and(|(_, r)| !r.is_empty())
+        || (trimmed.starts_with('/') && trimmed.len() > 1)
+        || trimmed.matches('/').count() >= 2
+        || trimmed.split_once('/').is_some_and(|(a, b)| {
+            !a.is_empty() && !b.is_empty() && (dot_word(a) || dot_word(b) || a.contains(':'))
+        })
+        || word
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .any(|p| p.parse::<Ipv4Addr>().is_ok())
+        || word
+            .split(|c: char| !c.is_ascii_hexdigit() && c != ':' && c != '.')
+            .any(|p| p.contains(':') && p.parse::<Ipv6Addr>().is_ok())
 }

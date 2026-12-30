@@ -15,7 +15,7 @@ Open the [latest release](https://github.com/OffbeatOrphan/Orochi-Player/release
 
 ## When a film stops or freezes
 
-Orochi Player keeps a small log of what you played and what went wrong, so that the reason can be found later. It stays on your computer and is sent nowhere: `~/.config/io.github.offbeatorphan.orochiplayer/field-notes.jsonl`, with an older part in `field-notes.old.jsonl` beside it. It names what you watched and searched for, but holds no address, install link or key. You can delete both files at any time.
+Orochi Player keeps a small log of what you played and what went wrong, so that the reason can be found later. It stays on your computer and is sent nowhere: `~/.config/io.github.offbeatorphan.orochiplayer/field-notes.jsonl`, with an older part in `field-notes.old.jsonl` beside it. It names what you watched, but holds no address, install link or key. You can delete both files at any time.
 
 ## Developing
 

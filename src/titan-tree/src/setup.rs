@@ -81,10 +81,10 @@ impl TitanTree {
             (Ok(link), Ok(())) => link,
             (link, key) => {
                 let link = link.inspect_err(|problem| {
-                    self.notes.problem("setup", "install link", *problem);
+                    self.notes.problem("setup", Some("install link"), *problem);
                 });
                 let key = key.inspect_err(|problem| {
-                    self.notes.problem("setup", "TMDB key", *problem);
+                    self.notes.problem("setup", Some("TMDB key"), *problem);
                 });
                 return Err(SetupProblems {
                     install_link: link.err().map(|p| p.to_string()),
@@ -96,7 +96,7 @@ impl TitanTree {
 
         settings.install_link = link.as_str().to_owned();
         self.file.write(&settings).map_err(|p| {
-            self.notes.problem("setup", "saving", p);
+            self.notes.problem("setup", Some("saving"), p);
             SetupProblems {
                 other: Some(p.to_string()),
                 ..Default::default()

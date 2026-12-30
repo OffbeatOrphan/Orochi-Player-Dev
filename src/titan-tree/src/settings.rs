@@ -18,8 +18,7 @@ pub(crate) struct Settings {
 
 impl Settings {
     pub fn secrets(&self) -> Vec<String> {
-        let link = InstallLink::read(&self.install_link);
-        let mut secrets = link.map_or_else(|_| Vec::new(), |link| link.secrets());
+        let mut secrets = InstallLink::secrets_of(&self.install_link);
         secrets.push(self.tmdb_key.clone());
         secrets
     }

@@ -108,7 +108,7 @@ impl TitanTree {
         match &settings {
             Ok(Some(settings)) => notes.hide(settings.secrets()),
             Ok(None) => {}
-            Err(problem) => notes.problem("setup", "saved settings", *problem),
+            Err(problem) => notes.problem("setup", Some("saved settings"), *problem),
         }
         Self {
             // Codename: Kaiju's redirects are read here, and nobody else has a reason to send one.

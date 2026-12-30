@@ -153,7 +153,8 @@ impl TitanTree {
         let failed = |problem| PlayProblem::new(choice.clone(), problem);
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
             let problem = Problem::AlreadyPlaying;
-            self.notes.problem("play", &choice.window_title(), problem);
+            self.notes
+                .problem("play", Some(&choice.window_title()), problem);
             return Err(failed(problem));
         };
         self.notes.begin(choice);
@@ -291,7 +292,8 @@ impl TitanTree {
     }
 
     fn note_no_list(&self, choice: &Choice, problem: Problem) {
-        self.notes.problem("list", &choice.window_title(), problem);
+        self.notes
+            .problem("list", Some(&choice.window_title()), problem);
     }
 
     /// The viewer learns it while the video plays on, and not only when Resume is missing.

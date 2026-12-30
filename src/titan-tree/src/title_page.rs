@@ -183,7 +183,7 @@ impl TitanTree {
         .await
         .inspect_err(|problem| {
             let of = format!("{kind:?} {id}");
-            self.notes.problem("title page", &of, *problem);
+            self.notes.problem("title page", Some(&of), *problem);
         })
     }
 
@@ -208,7 +208,7 @@ impl TitanTree {
         .await
         .inspect_err(|problem| {
             let of = format!("season {season} of Series {id}");
-            self.notes.problem("season", &of, *problem);
+            self.notes.problem("season", Some(&of), *problem);
         })
     }
 }

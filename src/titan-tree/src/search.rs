@@ -107,6 +107,6 @@ impl TitanTree {
             Ok(found.results.into_iter().filter_map(Entry::title).collect())
         })
         .await
-        .inspect_err(|problem| self.notes.problem("search", &words, *problem))
+        .inspect_err(|problem| self.notes.problem("search", None, *problem))
     }
 }

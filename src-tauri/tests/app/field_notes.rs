@@ -239,7 +239,7 @@ fn a_slow_start_says_what_took_the_time() {
 fn a_problem_while_searching_is_one_line_however_much_is_typed() {
     let server = working();
     let window = Window::open_ready(&server);
-    for words in ["du", "dun", "dune"] {
+    for words in ["du", "dun", "eyJhbGciOiJIUzI1NiJ9.MixedCaseQuery"] {
         window
             .call("search", json!({ "words": words }))
             .unwrap_err();
@@ -258,32 +258,53 @@ fn a_problem_while_searching_is_one_line_however_much_is_typed() {
     }
     let note = |asked: &str, of: &str, problem: &str| json!({ "note": "problem", "asked": asked, "for": of, "problem": problem, "status": 404 });
     let expected = [
-        note("search", "du", "TmdbSilent"),
+        json!({ "note": "problem", "asked": "search", "problem": "TmdbSilent", "status": 404 }),
         note("title page", "Movie 1", "TmdbSilent"),
         note("list", "Dune", "TmdbSilent"),
         note("setup", "install link", "LinkRefused"),
     ];
     // Preparing asks for the title page too, and that was said.
     assert_eq!(notes, expected);
+    let raw = fs::read_to_string(window.folder().join("field-notes.jsonl")).unwrap();
+    assert!(!raw.to_lowercase().contains("mixedcasequery"), "{raw}");
 }
 
 #[test]
 fn no_word_from_outside_brings_a_secret_or_an_address_into_the_file() {
     let server = server();
     let window = Window::open_ready(&server);
+    // A refused link with a short host, short path part, login and mixed-case key is hidden too.
+    let mixed_key = "eyJhbGciOiJIUzI1NiJ9.MixedCaseKey";
+    let refused = json!({ "installLink": "http://myuser:mypass@nasbox/k9x2p1/manifest.json", "tmdbKey": mixed_key });
+    window
+        .call("save_setup", json!({ "input": refused }))
+        .unwrap_err();
+
     let host = server.host();
-    let told = format!(
-        "it's at {host} or 192.0.2.1:3000 secret-link {KEY} http:\\/\\/a.example www.b.example {}",
+    let folder = window.folder();
+    let spellings = format!(
+        "it's at {host} or 192.0.2.1:3000 SECRET-LINK secret%2Dlink %73ecret-link {} {} nasbox k9x2p1 k9x2p1/play/v {}",
+        KEY.to_uppercase(),
+        mixed_key.to_lowercase(),
         server.url(LINK_PATH)
     );
-    let long = "word ".repeat(100);
-    let list = json!({ "streams": [{ "name": format!("4K {told}\n{long}"), "title": told, "url": server.url(ENTRY) }] });
+    let addresses = format!(
+        "it's at {host} http%3a%2f%2fcdn.example%2fx WWW.B.EXAMPLE http:\\/\\/a.example \
+         user:pass@cdn.example/video [2001:db8::1]:8080/play/v https://cdn.example/My Movie.mp4?token=abc \
+         '/home/alice/.config/mpv/foo' ~/Videos/film.mkv {}",
+        folder.display()
+    );
+    // Secret placed across the 200-char boundary must be cleaned before cutting to length.
+    let pad = "w ".repeat(97);
+    let list = json!({ "streams": [{ "name": format!("4K\u{2028}{spellings}\n{pad}secret-link"), "title": spellings, "url": server.url(ENTRY) }] });
     server.answer(LIST, 200, &list.to_string());
-    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "error", "file_error": told }));
+    window.mpv(json!({ "length": 9000.0, "at": [10.0], "then": "error", "file_error": addresses }));
     let mut choice = dune();
-    choice["choice"]["name"] = json!(format!("Dune {told}"));
+    choice["choice"]["name"] = json!(format!("Dune\n{pad}secret%2Dlink {spellings}"));
     window.call("play", choice.clone()).unwrap_err();
-    window.call("search", json!({ "words": told })).unwrap_err();
+    window
+        .call("search", json!({ "words": spellings }))
+        .unwrap_err();
     // Also once the link is no longer in use.
     let other = self::server();
     let input = json!({ "installLink": other.url(LINK_PATH), "tmdbKey": "" });
@@ -294,19 +315,111 @@ fn no_word_from_outside_brings_a_secret_or_an_address_into_the_file() {
     window.call("sources", choice).unwrap_err();
 
     let notes = notes(&window);
-    assert_eq!(notes.len(), 4, "{notes:?}");
+    let showing = notes.iter().find(|n| n["note"] == "showing").unwrap();
+    let entry_name = showing["entry_name"].as_str().unwrap();
+    let title_name = showing["name"].as_str().unwrap();
     assert!(
-        notes[0]["entry_name"]
-            .as_str()
-            .unwrap()
-            .starts_with("4K it's at (hidden) or")
+        entry_name.starts_with("4K it's at (hidden) or"),
+        "{entry_name}"
     );
-    assert!(notes[0]["entry_name"].as_str().unwrap().chars().count() <= 200);
+    assert!(entry_name.chars().count() <= 200);
+    assert!(title_name.chars().count() <= 200);
+    assert!(!entry_name.contains(['\n', '\r', '\u{2028}', '\u{2029}']));
+    assert!(!title_name.contains(['\n', '\r', '\u{2028}', '\u{2029}']));
     let text = fs::read_to_string(window.folder().join("field-notes.jsonl")).unwrap();
     assert!(text.contains(r#""error":"it's at (hidden)"#), "{text}");
     let text = text.to_lowercase();
-    for secret in ["secret", &host, "192.0.2", "example", "://", "stremio"] {
+    for secret in [
+        "secret",
+        &host,
+        "192.0.2",
+        "example",
+        "://",
+        "stremio",
+        "mixedcasekey",
+        "nasbox",
+        "k9x2p1",
+        "myuser",
+        "mypass",
+        "user:pass",
+        "2001:db8",
+        "token=abc",
+        "alice",
+        "~/videos",
+        &folder.to_string_lossy().to_lowercase(),
+    ] {
         assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}
+
+#[test]
+fn mpv_lists_objects_and_extra_text_never_enter_field_notes() {
+    let server = server();
+    let window = Window::open_ready(&server);
+    let script = r#"#!/usr/bin/env python3
+import json, os, socket, sys
+client = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--input-ipc-client='))
+fd = int(client.removeprefix('fd://'))
+sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+os.close(fd)
+def say(**event):
+    sock.sendall((json.dumps(event) + '\n').encode())
+for line in sock.makefile():
+    cmd = json.loads(line)['command']
+    if cmd[0] == 'observe_property' and cmd[2] == 'mpv-version':
+        say(event='property-change', name='mpv-version', data={'leak_key': 'leak_val'})
+    if cmd[0] == 'loadfile':
+        say(event='start-file', data={'bad_start': [1, 2, 3]})
+        say(event='property-change', name='duration', data=['bad_list'])
+        say(event='property-change', name='duration', data=9000.0)
+        say(event='property-change', name='time-pos', data={'bad_key': 'bad_text'})
+        say(event='property-change', name='time-pos', data='unexpected_text')
+        say(event='property-change', name='time-pos', data=10.0)
+        say(event='property-change', name='pause', data=['not_a_bool'])
+        say(event='property-change', name='paused-for-cache', data={'nested': True})
+        say(event='seek', data={'seek_obj': 'bad'}, reason='fake_reason')
+        say(event='end-file', reason='error', file_error='loading failed', data=['end_list'])
+        os._exit(0)
+    if cmd[0] == 'quit':
+        os._exit(0)
+"#;
+    let mpv_path = window.folder().with_file_name("mpv");
+    fs::write(&mpv_path, script).unwrap();
+    fs::set_permissions(&mpv_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    window.call("play", dune()).unwrap_err();
+    let notes = notes(&window);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(notes[0]["mpv"], Value::Null);
+    let raw = fs::read_to_string(window.folder().join("field-notes.jsonl")).unwrap();
+    for bad in [
+        "leak_key",
+        "leak_val",
+        "bad_start",
+        "bad_list",
+        "bad_key",
+        "bad_text",
+        "unexpected_text",
+        "not_a_bool",
+        "nested",
+        "seek_obj",
+        "fake_reason",
+        "end_list",
+    ] {
+        assert!(!raw.contains(bad), "{bad} in {raw}");
+    }
+    let mpv = told(&notes[1], "mpv");
+    assert!(
+        mpv.iter()
+            .any(|e| e["mpv"] == "end-file" && e["error"] == "loading failed")
+    );
+    for ev in mpv {
+        if let Some(data) = ev.get("data") {
+            assert!(
+                data.is_number() || data.is_boolean(),
+                "unexpected data: {ev}"
+            );
+        }
     }
 }
 
