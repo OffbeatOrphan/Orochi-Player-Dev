@@ -63,12 +63,17 @@ def obey(viewer):
                 paused = True
                 see('pause', True)
             elif isinstance(at, dict):
-                jump(at['jump'], plan['length'])
-                say(event='playback-restart')
-                # The one picture shown while paused, or the last one there is of a copy that stops before the spot.
-                arrived = 'picture' in at
-                if arrived:
+                if 'picture' in at:
+                    # The one picture shown while paused, or the last one there is of a copy that stops before the spot.
+                    # The real one often tells both spots only now.
+                    say(event='seek')
+                    say(event='playback-restart')
+                    see('time-pos', at['jump'])
                     see('time-pos', at['picture'])
+                else:
+                    jump(at['jump'], plan['length'])
+                    say(event='playback-restart')
+                arrived = False
             else:
                 if paused:
                     paused = False
@@ -76,7 +81,7 @@ def obey(viewer):
                 if not arrived:
                     # Where it got, before it plays on.
                     arrived = True
-                    see('time-pos', max(at - 0.04, 0.0))
+                    see('time-pos', max(at - 0.2, 0.0))
                 see('time-pos', at)
             time.sleep(plan.get('seconds_between', 0))
         if plan['then'] == 'close':
