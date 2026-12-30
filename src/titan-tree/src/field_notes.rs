@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Write};
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -22,7 +22,6 @@ use crate::private::ensure_private_folder;
 use crate::verdict::{Course, Now, Verdict};
 use crate::{Choice, Problem};
 
-/// Linux `O_NOFOLLOW` flag, so opening the log never follows a link.
 #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
 const O_NOFOLLOW: i32 = 0o100_000;
 #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
@@ -33,24 +32,17 @@ const OLD_FILE: &str = "field-notes.old.jsonl";
 /// In bytes. The old file is as large, so together they are twice this at most.
 const FULL: u64 = 1_000_000;
 
-/// How many events, freezes and deferred problems are kept.
+/// Limits on every list kept in memory or written to the file.
 const EVENTS: usize = 200;
 const FREEZES: usize = 20;
 const PROBLEMS: usize = 20;
 const PLACE_EVERY: Duration = Duration::from_secs(10);
-
-/// A freeze this long is worth the events before it.
 const LONG_FREEZE: Duration = Duration::from_secs(5);
-
-/// The same problem is written once in this time, however often it comes back while someone types.
 const QUIET: Duration = Duration::from_secs(60);
-
-/// In characters, for words from outside.
 const LONGEST: usize = 200;
 
 pub(crate) struct FieldNotes {
     folder: PathBuf,
-    /// Every jump takes a moment, and so does a short wait: neither is a freeze.
     freeze: Duration,
     /// Never held while something is written: what plays notes its events here.
     memory: Mutex<Memory>,
@@ -58,13 +50,15 @@ pub(crate) struct FieldNotes {
     disk: Mutex<Disk>,
 }
 
+type Deferred = (SystemTime, &'static str, Option<String>, Problem);
+
 #[derive(Default)]
 struct Memory {
     secrets: Vec<String>,
     events: VecDeque<(SystemTime, Value)>,
-    problems: Vec<(SystemTime, &'static str, Option<String>, Problem)>,
+    problems: Vec<Deferred>,
     showing: Option<Showing>,
-    /// How `mpv` stands. It tells only what changes, so this outlives a showing.
+    /// How the open `mpv` stands; forgotten when another opens.
     version: Option<String>,
     paused: bool,
     starved: bool,
@@ -73,7 +67,6 @@ struct Memory {
 
 struct Showing {
     began: (SystemTime, Instant),
-    /// What its line says so far.
     line: Value,
     at: f64,
     jumps: u32,
@@ -96,68 +89,60 @@ struct Disk {
 impl FieldNotes {
     pub fn new(folder: PathBuf, freeze: Duration) -> Self {
         let sqlite = Connection::open_in_memory().expect("a database in memory always opens");
-        let problems = HashMap::new();
-        let notes = Self {
-            folder: folder.clone(),
+        let disk = Disk {
+            sqlite,
+            problems: HashMap::new(),
+        };
+        Self {
+            folder,
             freeze,
             memory: Mutex::default(),
-            disk: Mutex::new(Disk { sqlite, problems }),
-        };
-        let mut local: Vec<_> = folder.to_str().map(str::to_owned).into_iter().collect();
-        local.extend(std::env::var("HOME").ok());
-        notes.hide(local);
-        notes
+            disk: Mutex::new(disk),
+        }
     }
 
     /// None of these is ever written, also when they are no longer in use.
     pub fn hide(&self, secrets: Vec<String>) {
         let mut memory = self.memory.lock().unwrap();
-        for secret in secrets {
-            for form in [
-                secret.to_ascii_lowercase(),
-                percent_decode(&secret).to_ascii_lowercase(),
-            ] {
+        for s in secrets {
+            for form in [s.to_ascii_lowercase(), unpercent(&s).to_ascii_lowercase()] {
                 if !form.is_empty() && !memory.secrets.contains(&form) {
                     memory.secrets.push(form);
                 }
             }
         }
-        // Longest first, so that no half of one is left.
-        memory.secrets.sort_by(|a, b| b.len().cmp(&a.len()));
     }
 
     /// What `mpv` told about itself holds only while that `mpv` is open.
     pub fn forget_mpv(&self) {
         let mut memory = self.memory.lock().unwrap();
-        memory.version = None;
-        memory.paused = false;
+        (memory.version, memory.paused) = (None, false);
     }
 
-    /// A problem outside a showing: what was asked for, and of what.
-    /// While a video plays, it waits in memory until the showing ends.
+    /// A problem outside a showing, or deferred until the showing under way ends.
     pub fn problem(&self, asked: &'static str, of: Option<&str>, problem: Problem) {
+        let item = (SystemTime::now(), asked, of.map(str::to_owned), problem);
         let mut memory = self.memory.lock().unwrap();
         if memory.showing.is_some() {
             if memory.problems.len() < PROBLEMS {
-                memory
-                    .problems
-                    .push((SystemTime::now(), asked, of.map(str::to_owned), problem));
+                memory.problems.push(item);
             }
             return;
         }
         let secrets = memory.secrets.clone();
         drop(memory);
         let mut disk = self.disk.lock().unwrap();
-        if let Some(line) = disk.problem(SystemTime::now(), asked, of, problem) {
+        if let Some(line) = disk.problem(item) {
             self.write(&[("problem", line)], &secrets);
         }
     }
 
     pub fn begin(&self, choice: &Choice) {
         let (season, episode) = choice.episode.map(|e| (e.season, e.number)).unzip();
+        let line = json!({ "kind": choice.kind, "tmdb": choice.id, "name": choice.name, "season": season, "episode": episode });
         self.memory.lock().unwrap().showing = Some(Showing {
             began: (SystemTime::now(), Instant::now()),
-            line: json!({ "kind": choice.kind, "tmdb": choice.id, "name": choice.name, "season": season, "episode": episode }),
+            line,
             at: 0.0,
             jumps: 0,
             freezes: Vec::new(),
@@ -193,54 +178,54 @@ impl FieldNotes {
 
     /// What `mpv` reports. Only numbers, true/false, version, and end details are kept.
     pub fn heard(&self, line: &Line) {
-        let mut memory = self.memory.lock().unwrap();
-        let (what, event, at) = match (line.event.as_deref(), line.name.as_deref()) {
+        let mut m = self.memory.lock().unwrap();
+        let data = line.data.as_ref().filter(|v| !v.is_null());
+        let event = match (line.event.as_deref(), line.name.as_deref()) {
             (Some("property-change"), Some("mpv-version")) => {
-                if let Some(version) = line.data.as_ref().and_then(Value::as_str) {
-                    memory.version = Some(version.to_owned());
+                if let Some(v) = data.and_then(Value::as_str) {
+                    m.version = Some(v.to_owned());
                 }
                 return;
             }
-            (Some("property-change"), Some(name @ ("pause" | "paused-for-cache"))) => {
-                let Some(data) = bool_or_null(line.data.as_ref()) else {
+            (Some("property-change"), Some(n @ ("pause" | "paused-for-cache"))) => {
+                let on = data.and_then(Value::as_bool);
+                if data.is_some() && on.is_none() {
                     return;
-                };
-                if name == "pause" {
-                    memory.paused = data.unwrap_or(false);
+                }
+                let flag = if n == "pause" {
+                    &mut m.paused
                 } else {
-                    memory.starved = data.unwrap_or(false);
-                }
-                (name, json!({ "mpv": name, "data": data }), None)
-            }
-            (Some("property-change"), Some(name @ ("time-pos" | "duration"))) => {
-                let Some(data) = number_or_null(line.data.as_ref()) else {
-                    return;
+                    &mut m.starved
                 };
-                let at = data.filter(|_| name == "time-pos");
-                (name, json!({ "mpv": name, "data": data }), at)
+                *flag = on == Some(true);
+                json!({ "mpv": n, "data": on })
             }
-            (Some(name @ ("seek" | "playback-restart" | "start-file")), _) => {
-                if name == "seek" {
-                    memory.jumping = true;
-                } else if name == "playback-restart" {
-                    memory.jumping = false;
+            (Some("property-change"), Some(n @ ("time-pos" | "duration"))) => {
+                let num = data.and_then(Value::as_f64);
+                if data.is_some() && num.is_none() {
+                    return;
                 }
-                (name, json!({ "mpv": name }), None)
+                json!({ "mpv": n, "data": num })
             }
-            (Some("end-file"), _) => (
-                "end-file",
-                json!({ "mpv": "end-file", "reason": line.reason, "error": line.file_error }),
-                None,
-            ),
+            (Some(n @ ("seek" | "playback-restart" | "start-file")), _) => {
+                if n != "start-file" {
+                    m.jumping = n == "seek";
+                }
+                json!({ "mpv": n })
+            }
+            (Some("end-file"), _) => {
+                json!({ "mpv": "end-file", "reason": line.reason, "error": line.file_error })
+            }
             _ => return,
         };
-        memory.follow(what == "seek", at, self.freeze);
-        let last = memory.events.back();
-        let just_told = last.is_some_and(|(when, last)| {
-            last["mpv"] == "time-pos" && when.elapsed().is_ok_and(|time| time < PLACE_EVERY)
+        let what = event["mpv"].as_str().unwrap_or_default();
+        let at = event["data"].as_f64().filter(|_| what == "time-pos");
+        m.follow(what == "seek", at, self.freeze);
+        let just_told = m.events.back().is_some_and(|(w, e)| {
+            e["mpv"] == "time-pos" && w.elapsed().is_ok_and(|t| t < PLACE_EVERY)
         });
         if what != "time-pos" || !just_told {
-            memory.note(event);
+            m.note(event);
         }
     }
 
@@ -248,18 +233,18 @@ impl FieldNotes {
     pub fn end(&self, course: Course, now: Now, problem: Option<Problem>) {
         // Taken first, so that an app that closes waits for a line that is half done.
         let mut disk = self.disk.lock().unwrap();
-        let mut memory = self.memory.lock().unwrap();
-        // A wait ends with the video.
-        (memory.starved, memory.jumping) = (false, false);
-        memory.follow(false, None, self.freeze);
-        let Some(showing) = memory.showing.take() else {
+        let mut m = self.memory.lock().unwrap();
+        (m.starved, m.jumping) = (false, false);
+        m.follow(false, None, self.freeze);
+        let Some(showing) = m.showing.take() else {
             return;
         };
-        let events = std::mem::take(&mut memory.events);
-        let pending = std::mem::take(&mut memory.problems);
-        let version = memory.version.clone();
-        let secrets = memory.secrets.clone();
-        drop(memory);
+        let (events, pending) = (
+            std::mem::take(&mut m.events),
+            std::mem::take(&mut m.problems),
+        );
+        let (version, secrets) = (m.version.clone(), m.secrets.clone());
+        drop(m);
 
         let ended = match course.verdict(now) {
             Verdict::Nothing | Verdict::Place(_) => "closed",
@@ -288,14 +273,14 @@ impl FieldNotes {
             || matches!(ended, "flatline" | "fail");
         let mut lines: Vec<_> = pending
             .into_iter()
-            .filter_map(|(at, asked, of, problem)| {
-                Some(("problem", disk.problem(at, asked, of.as_deref(), problem)?))
-            })
+            .filter_map(|p| Some(("problem", disk.problem(p)?)))
             .collect();
         lines.push(("showing", line));
         if went_wrong {
-            let told = |(when, event)| json!([disk.utc(when), event]);
-            let events: Vec<_> = events.into_iter().map(told).collect();
+            let events: Vec<_> = events
+                .into_iter()
+                .map(|(w, e)| json!([disk.utc(w), e]))
+                .collect();
             lines.push(("events", json!({ "when": when, "events": events })));
         }
         self.write(&lines, &secrets);
@@ -316,30 +301,28 @@ impl FieldNotes {
     fn append(&self, text: &[u8]) -> io::Result<()> {
         ensure_private_folder(&self.folder)?;
         let path = self.folder.join(FILE);
-        let is_full = || -> io::Result<bool> {
-            match fs::symlink_metadata(&path) {
-                Ok(meta) => Ok(meta.file_type().is_file() && meta.len() + text.len() as u64 > FULL),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-                Err(e) => Err(e),
-            }
+        let is_full = || match fs::symlink_metadata(&path) {
+            Ok(meta) => Ok(meta.file_type().is_file() && meta.len() + text.len() as u64 > FULL),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
         };
         // Another copy of the app may find it full too. The first one puts it away, and the other finds that done.
         if is_full()? {
             let folder = File::open(&self.folder)?;
-            if folder.try_lock().is_ok() && is_full()? {
-                let old = self.folder.join(OLD_FILE);
-                if fs::rename(&path, &old).is_err() {
-                    let _ = fs::remove_file(&path);
-                }
+            if folder.try_lock().is_ok()
+                && is_full()?
+                && fs::rename(&path, self.folder.join(OLD_FILE)).is_err()
+            {
+                let _ = fs::remove_file(&path);
             }
         }
         // One write at the end of a file never lands in the middle of another's.
-        let mut file = OpenOptions::new()
-            .append(true)
+        let mut opts = OpenOptions::new();
+        opts.append(true)
             .create(true)
             .mode(0o600)
-            .custom_flags(O_NOFOLLOW)
-            .open(&path)?;
+            .custom_flags(O_NOFOLLOW);
+        let mut file = opts.open(&path)?;
         if !file.metadata()?.file_type().is_file() {
             return Ok(());
         }
@@ -367,10 +350,7 @@ impl Memory {
             return;
         }
         showing.jumps += u32::from(jumped);
-        showing.waited += showing
-            .since
-            .take()
-            .map_or(Duration::ZERO, |since| since.elapsed());
+        showing.waited += showing.since.take().map_or(Duration::ZERO, |s| s.elapsed());
         if self.starved || self.jumping {
             showing.since = (!self.paused).then(Instant::now);
             return;
@@ -390,32 +370,27 @@ impl Memory {
 }
 
 impl Disk {
-    fn problem(
-        &mut self,
-        at: SystemTime,
-        asked: &'static str,
-        of: Option<&str>,
-        problem: Problem,
-    ) -> Option<Value> {
+    fn problem(&mut self, (at, asked, of, problem): Deferred) -> Option<Value> {
         self.problems.retain(|_, last| last.elapsed() < QUIET);
         if self.problems.contains_key(&(asked, problem)) {
             return None;
         }
         self.problems.insert((asked, problem), Instant::now());
-        let (when, name) = (self.utc(at), problem.name());
         Some(
-            json!({ "when": when, "asked": asked, "for": of, "problem": name, "status": problem.status() }),
+            json!({ "when": self.utc(at), "asked": asked, "for": of, "problem": problem.name(), "status": problem.status() }),
         )
     }
 
     /// ISO 8601 with milliseconds, as Codename: Kaiju's log has it.
     fn utc(&self, time: SystemTime) -> String {
-        let time = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-        let words = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
-        let utc = self
-            .sqlite
-            .query_row(words, [time.as_millis() as i64], |row| row.get(0));
-        utc.unwrap_or_default()
+        let ms = time
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        let sql = "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1 / 1000.0, 'unixepoch')";
+        self.sqlite
+            .query_row(sql, [ms], |row| row.get(0))
+            .unwrap_or_default()
     }
 }
 
@@ -423,158 +398,76 @@ fn seconds(time: Duration) -> Value {
     (time.as_millis() as f64 / 1000.0).into()
 }
 
-fn bool_or_null(value: Option<&Value>) -> Option<Option<bool>> {
-    match value {
-        None | Some(Value::Null) => Some(None),
-        Some(Value::Bool(on)) => Some(Some(*on)),
-        _ => None,
-    }
-}
-
-fn number_or_null(value: Option<&Value>) -> Option<Option<f64>> {
-    match value {
-        None | Some(Value::Null) => Some(None),
-        Some(value) => value.as_f64().map(Some),
-    }
-}
-
 /// Everything that is known, with no address and no secret in any of its words, whoever they came from.
 fn clean(value: &Value, secrets: &[String]) -> Value {
     match value {
         Value::Array(all) => all.iter().map(|one| clean(one, secrets)).collect(),
-        Value::Object(fields) => {
-            let known = fields.iter().filter(|(_, value)| !value.is_null());
-            known
-                .map(|(name, value)| (name.clone(), clean(value, secrets)))
-                .collect()
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), clean(v, secrets)))
+            .collect(),
+        Value::String(text) => {
+            let words = text.split_whitespace().map(|w| clean_word(w, secrets));
+            let joined = words.collect::<Vec<_>>().join(" ");
+            joined.chars().take(LONGEST).collect::<String>().into()
         }
-        Value::String(text) => clean_text(text, secrets).into(),
         other => other.clone(),
     }
 }
 
-fn clean_text(text: &str, secrets: &[String]) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let hidden = hide_secrets(&one_line, secrets);
-    let words = hidden
-        .split_whitespace()
-        .map(|word| clean_word(word, secrets));
-    words
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(LONGEST)
-        .collect()
-}
-
-fn clean_word(word: &str, secrets: &[String]) -> String {
-    let decoded = percent_decode(&percent_decode(word));
-    let hidden = hide_secrets(&decoded, secrets);
-    if is_address(word) || is_address(&decoded) || is_address(&hidden) {
-        return "(address)".to_owned();
-    }
-    if hidden != decoded {
-        return hidden.split_whitespace().collect::<Vec<_>>().join(" ");
-    }
-    word.to_owned()
-}
-
-fn hide_secrets(text: &str, secrets: &[String]) -> String {
-    secrets.iter().fold(text.to_owned(), |text, secret| {
-        let bounded = secret.len() < 8 && !secret.contains(['.', ':', '/']);
-        replace_ci(&text, secret, bounded)
-    })
-}
-
-fn replace_ci(text: &str, pat: &str, bounded: bool) -> String {
-    let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
-    let mut from = 0;
-    while let Some(pos) = lower[from..].find(pat) {
-        let start = from + pos;
-        let end = start + pat.len();
-        let ok = !bounded
-            || (lower[..start]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !c.is_ascii_alphanumeric())
-                && lower[end..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric()));
-        if ok {
-            out.push_str(&text[from..start]);
-            out.push_str("(hidden)");
-            from = end;
+fn clean_word<'a>(word: &'a str, secrets: &[String]) -> &'a str {
+    let dec = unpercent(&unpercent(word)).to_ascii_lowercase();
+    let has_secret = secrets.iter().any(|pat| {
+        if pat.len() >= 8 || pat.contains(['.', ':', '/']) {
+            dec.contains(pat)
         } else {
-            let step = text[start..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&text[from..start + step]);
-            from = start + step;
+            dec.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|part| part == pat)
         }
+    });
+    if has_secret {
+        "(hidden)"
+    } else if is_address(&dec) || word.to_ascii_lowercase().contains("%2f") {
+        "(address)"
+    } else {
+        word
     }
-    out.push_str(&text[from..]);
-    out
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
+fn unpercent(text: &str) -> String {
+    let (bytes, mut out, mut i) = (text.as_bytes(), Vec::with_capacity(text.len()), 0);
     while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(hex) = text.get(i + 1..i + 3)
-            && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Ok(byte) = u8::from_str_radix(hex, 16)
-        {
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
+        let hex = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3)).flatten();
+        let byte = hex
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(byte.unwrap_or(bytes[i]));
+        i += if byte.is_some() { 3 } else { 1 };
     }
     String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Also one without its first part, with a login, query, IP, or a folder of the home.
 fn is_address(word: &str) -> bool {
-    let lower = word.to_ascii_lowercase();
-    let trimmed = word.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\'' | '"' | '`' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | ':' | '.'
-        )
-    });
-    let dot_word = |s: &str| {
-        s.split('.')
-            .nth(1)
-            .is_some_and(|t| t.chars().any(|c| c.is_ascii_alphabetic()))
+    let lower = word.replace('\\', "/");
+    let bare = lower.trim_matches(['\'', '"', '(', ')', '[', ']', ',', ';']);
+    let has_ip = |p: &str| {
+        p.parse::<IpAddr>().is_ok()
+            || p.split(':')
+                .next()
+                .is_some_and(|h| h.parse::<Ipv4Addr>().is_ok())
     };
-    [
-        "//",
-        "\\/",
-        "%2f",
-        "www.",
-        "~/",
-        "~\\",
-        "/home/",
-        "/users/",
-        "/root/",
-        "\\users\\",
-    ]
-    .iter()
-    .any(|sign| lower.contains(sign))
+    ["//", "www.", "~/", "/home/", "/users/", "/root/"]
+        .iter()
+        .any(|s| lower.contains(s))
         || (lower.contains('?') && lower.contains('='))
-        || trimmed.split_once('@').is_some_and(|(_, r)| !r.is_empty())
-        || (trimmed.starts_with('/') && trimmed.len() > 1)
-        || trimmed.matches('/').count() >= 2
-        || trimmed.split_once('/').is_some_and(|(a, b)| {
-            !a.is_empty() && !b.is_empty() && (dot_word(a) || dot_word(b) || a.contains(':'))
-        })
-        || word
-            .split(|c: char| !c.is_ascii_digit() && c != '.')
-            .any(|p| p.parse::<Ipv4Addr>().is_ok())
+        || bare.split_once('@').is_some_and(|(_, r)| !r.is_empty())
+        || (bare.starts_with('/') && bare.len() > 1)
+        || bare
+            .split_once('/')
+            .is_some_and(|(a, b)| b.contains('/') || a.contains(':') || bare.contains('.'))
         || word
             .split(|c: char| !c.is_ascii_hexdigit() && c != ':' && c != '.')
-            .any(|p| p.contains(':') && p.parse::<Ipv6Addr>().is_ok())
+            .any(has_ip)
 }
