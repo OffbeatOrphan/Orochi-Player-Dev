@@ -29,11 +29,60 @@ if plan.get('opening_sleep'):
 
 
 def obey(viewer):
+    start = None
+
     def say(**event):
         viewer.sendall((json.dumps(event) + '\n').encode())
 
     def see(name, data):
         say(event='property-change', name=name, data=data)
+
+    def end(reason):
+        say(event='end-file', reason=reason)
+        see('time-pos', None)
+        see('duration', None)
+
+    def jump(to, length):
+        """The real one tells the new spot before it has a picture from there, and when none ever comes."""
+        say(event='seek')
+        # Never past the end. A broken copy can say it is 0 seconds long.
+        see('time-pos', min(to, length or to))
+
+    def play(plan):
+        say(event='start-file')
+        see('idle-active', False)
+        if start is None:
+            see('time-pos', 0.0)
+        else:
+            jump(start, plan['length'])
+        see('duration', plan['length'])
+        say(event='playback-restart')
+        paused = False
+        for at in plan['at']:
+            if at == 'pause':
+                paused = True
+                see('pause', True)
+            elif isinstance(at, dict):
+                jump(at['jump'], plan['length'])
+                say(event='playback-restart')
+            else:
+                if paused:
+                    paused = False
+                    see('pause', False)
+                see('time-pos', at)
+            time.sleep(plan.get('seconds_between', 0))
+        if plan['then'] == 'close':
+            end('quit')
+            os._exit(0)
+        if plan['then'] == 'pause':
+            see('pause', True)
+        elif plan['then'] == 'reload':
+            # As a script does that loads the video anew: `mpv` is never idle.
+            end('stop')
+            play(plan['reload'])
+        elif plan['then'] != 'stay':
+            end(plan['then'])
+            see('idle-active', True)
 
     for line in viewer.makefile():
         command = json.loads(line)['command']
@@ -46,39 +95,11 @@ def obey(viewer):
         if plan.get('closed_while_waiting'):
             os._exit(0)
         if command[0] == 'observe_property':
-            see(command[2], True if command[2] == 'idle-active' else None)
+            see(command[2], {'idle-active': True, 'pause': False}.get(command[2]))
+        if command[:2] == ['set_property', 'start']:
+            start = None if command[2] == 'none' else float(command[2])
         if command[0] == 'loadfile':
-            say(event='start-file')
-            see('idle-active', False)
-            see('duration', plan['length'])
-            for at in plan['at']:
-                if at == 'pause':
-                    see('pause', True)
-                elif isinstance(at, dict):
-                    # `mpv` tells all of this for a broken copy too. Only a picture tells another spot after it.
-                    say(event='seek')
-                    see('time-pos', at['jump'])
-                    say(event='playback-restart')
-                else:
-                    see('time-pos', at)
-                time.sleep(plan.get('seconds_between', 0))
-            if plan['then'] == 'close':
-                os._exit(0)
-            if plan['then'] == 'pause':
-                see('pause', True)
-            elif plan['then'] == 'stop':
-                say(event='end-file', reason='stop')
-                see('idle-active', True)
-            elif plan['then'] == 'reload':
-                # As a script does that loads the video anew: `mpv` is never idle.
-                say(event='end-file', reason='stop')
-                say(event='start-file')
-                see('time-pos', plan['at'][-1] + 100)
-                say(event='end-file', reason='eof')
-                see('idle-active', True)
-            elif plan['then'] not in ('stay', 'hold'):
-                say(event='end-file', reason=plan['then'])
-                see('idle-active', True)
+            play(plan)
     if plan.get('ignore_quit'):
         while True:
             time.sleep(60)

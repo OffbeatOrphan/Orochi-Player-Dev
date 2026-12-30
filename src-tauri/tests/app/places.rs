@@ -60,6 +60,22 @@ fn a_jump_near_the_end_counts_as_watched_only_when_the_video_got_there() {
 }
 
 #[test]
+fn a_video_that_breaks_before_its_first_picture_changes_no_place() {
+    let window = Window::open_ready(&server());
+    let broken = json!({ "length": 9000.0, "at": [], "then": "error" });
+    window.mpv(broken.clone());
+    let answer = window.call("play", dune());
+    assert!(problem(answer).contains("stopped working"));
+    assert_eq!(window.call("place", dune()).unwrap(), Value::Null);
+
+    // A script of the viewer's loads it anew.
+    window.mpv(json!({ "length": 9000.0, "at": [4000.0], "then": "reload", "reload": broken }));
+    let answer = window.call("play", dune());
+    assert!(problem(answer).contains("stopped working"));
+    assert_eq!(window.call("place", dune()).unwrap()["at"], 4000.0);
+}
+
+#[test]
 fn a_place_is_kept_in_a_form_of_its_own_and_when_it_was_watched_stays() {
     let window = Window::open_ready(&seasons());
     let row = |at: f64| {

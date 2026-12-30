@@ -189,7 +189,7 @@ pub(crate) struct Mpv {
     title: String,
     /// The video was stopped. A script that loads it anew does that too, and then `mpv` is not idle after it.
     stopped: bool,
-    /// It was sent to another spot, and has not got there yet.
+    /// It was loaded or sent to another spot, and has not got there yet.
     jumping: bool,
     warned: bool,
 }
@@ -378,7 +378,8 @@ impl Mpv {
                 {
                     return Event::Closed;
                 }
-                (Some("start-file"), ..) => (self.stopped, self.jumping) = (false, false),
+                // The spot it starts from is told before there is a picture, like that of a jump.
+                (Some("start-file"), ..) => (self.stopped, self.jumping) = (false, true),
                 (Some("end-file"), ..) => match line.reason.as_deref() {
                     Some("eof") => return Event::Ended,
                     Some("error") => return Event::Failed,

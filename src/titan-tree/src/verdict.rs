@@ -75,13 +75,11 @@ impl Course {
             return Verdict::Fail;
         }
         let late = |at: f64| at >= of * WATCHED;
-        let at = match self.jump {
-            Some(to) if now == Now::Ended && to >= of - NOTHING_LEFT => return Verdict::Watched,
-            // Nobody saw the last part when the copy breaks on the way there.
-            Some(to) if late(to) => self.shown,
-            to => to.or(self.shown),
-        };
-        match (now, at) {
+        // A jump counts for nothing until there is a picture from there, unless it went to where no picture is left.
+        if now == Now::Ended && self.jump.is_some_and(|to| to >= of - NOTHING_LEFT) {
+            return Verdict::Watched;
+        }
+        match (now, self.shown) {
             // `mpv` can stand at the end of what there is of a broken copy.
             (Now::Failed, Some(at)) if late(at) => Verdict::Flatline(None),
             (_, Some(at)) if late(at) => Verdict::Watched,
@@ -121,20 +119,21 @@ mod tests {
             (None, Some(9000.0), Some(8549.0), None,         Open,   place(8549.0, 9000.0)),
             (None, Some(9000.0), Some(8550.0), None,         Open,   Watched),
             (half, Some(5400.0), Some(10.0),   None,         Open,   place(10.0, 5400.0)),
+            (half, Some(5400.0), None,         None,         Open,   Nothing),
             // It comes to its end, or breaks.
             (None, Some(9000.0), Some(8999.0), None,         Ended,  Watched),
             (None, Some(9000.0), Some(4000.0), None,         Ended,  flatline(4000.0, 9000.0)),
             (None, Some(9000.0), Some(4000.0), None,         Failed, flatline(4000.0, 9000.0)),
             (None, Some(9000.0), Some(8700.0), None,         Failed, Flatline(None)),
-            // A jump counts as Watched only when a picture came.
-            (None, Some(9000.0), Some(10.0),   Some(4000.0), Open,   place(4000.0, 9000.0)),
-            (None, Some(9000.0), Some(10.0),   Some(4000.0), Ended,  flatline(4000.0, 9000.0)),
+            // A jump counts only when a picture came.
+            (None, Some(9000.0), Some(10.0),   Some(4000.0), Open,   place(10.0, 9000.0)),
+            (None, Some(9000.0), Some(10.0),   Some(4000.0), Ended,  flatline(10.0, 9000.0)),
             (None, Some(9000.0), Some(10.0),   Some(8700.0), Open,   place(10.0, 9000.0)),
             (None, Some(9000.0), Some(10.0),   Some(8700.0), Ended,  flatline(10.0, 9000.0)),
             (None, Some(9000.0), Some(10.0),   Some(8700.0), Failed, flatline(10.0, 9000.0)),
             (None, Some(9000.0), None,         Some(8700.0), Ended,  Flatline(None)),
             (None, Some(9000.0), Some(8600.0), Some(8700.0), Ended,  Watched),
-            (None, Some(9000.0), Some(8700.0), Some(10.0),   Open,   place(10.0, 9000.0)),
+            (None, Some(9000.0), Some(8700.0), Some(10.0),   Open,   Watched),
             // Past the end there is no picture to wait for.
             (None, Some(9000.0), Some(10.0),   Some(9000.0), Ended,  Watched),
             (None, Some(9000.0), Some(10.0),   Some(9000.0), Failed, flatline(10.0, 9000.0)),
@@ -149,6 +148,7 @@ mod tests {
             (half, Some(4049.0), Some(4049.0), None,         Open,   Fail),
             (Some((60.0, 5400.0)), Some(120.0), Some(120.0), None, Ended, Fail),
             // Long enough to be the title, and broken.
+            (half, Some(5400.0), None,         None,         Failed, Flatline(None)),
             (half, Some(4500.0), Some(4500.0), None,         Failed, Flatline(None)),
             (None, Some(2.0),    Some(2.0),    None,         Failed, Flatline(None)),
             // Another cut, or a broken copy, that ends before the Place it starts from.

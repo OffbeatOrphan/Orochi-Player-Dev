@@ -362,7 +362,8 @@ fn a_script_that_loads_the_video_anew_does_not_end_the_series() {
     window
         .call("title_page", json!({ "kind": "series", "id": 1 }))
         .unwrap();
-    window.mpv(json!({ "length": 3000.0, "at": [2890.0], "then": "reload" }));
+    let again = json!({ "length": 3000.0, "at": [2990.0], "then": "eof" });
+    window.mpv(json!({ "length": 3000.0, "at": [2800.0], "then": "reload", "reload": again }));
     let last = window.call("play", first_episode()).unwrap();
     assert_eq!(last["episode"], json!({ "season": 2, "number": 1 }));
 }
