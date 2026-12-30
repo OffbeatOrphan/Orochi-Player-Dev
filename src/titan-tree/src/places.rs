@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::{Choice, TitanTree, database};
 
@@ -13,7 +13,7 @@ const WATCHED: f64 = 0.95;
 const FILE: &str = "places.sqlite";
 
 /// Both in seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Place {
     pub at: f64,
     pub of: f64,

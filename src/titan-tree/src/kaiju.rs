@@ -47,6 +47,12 @@ pub(crate) struct Stream {
     pub title: String,
 }
 
+impl Stream {
+    pub fn never_plays(&self) -> bool {
+        self.url.ends_with(NEVER_PLAYS)
+    }
+}
+
 impl InstallLink {
     pub fn read(text: &str) -> Result<Self, Problem> {
         let text = text.trim();
@@ -127,9 +133,6 @@ impl InstallLink {
     /// address of its own (`/play/v`). Anything served by the entry itself is a video that says why nothing plays.
     pub async fn wait_for_video(&self, http: &Client, entry: &str) -> Result<String, Problem> {
         let mut url = self.own(self.0.join(entry).ok())?;
-        if url.path().ends_with(NEVER_PLAYS) {
-            return Err(Problem::NeverPlays);
-        }
         for _ in 0..MOST_STEPS {
             if url.path().ends_with("/play/v") {
                 return Ok(url.into());
@@ -150,17 +153,21 @@ impl InstallLink {
         Err(Problem::NothingPlays)
     }
 
-    /// An address goes to `mpv` or is asked only when it stays under Codename: Kaiju's own link.
-    fn own(&self, url: Option<Url>) -> Result<Url, Problem> {
+    /// The address at this link's own host for what Codename: Kaiju names, which can have another address set for
+    /// itself. It goes to `mpv` or is asked only when it stays under the link.
+    fn own(&self, named: Option<Url>) -> Result<Url, Problem> {
+        let named = named
+            .filter(|named| named.username().is_empty() && named.password().is_none())
+            .ok_or(Problem::NothingPlays)?;
+        let mut url = self.0.clone();
+        url.set_path(named.path());
+        url.set_query(named.query());
         let base = self.0.path().trim_end_matches(MANIFEST);
-        let prefix = format!("{base}/");
-        url.filter(|url| {
-            url.origin() == self.0.origin()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.path().starts_with(&prefix)
-        })
-        .ok_or(Problem::NothingPlays)
+        if url.path().starts_with(&format!("{base}/")) {
+            Ok(url)
+        } else {
+            Err(Problem::NothingPlays)
+        }
     }
 }
 

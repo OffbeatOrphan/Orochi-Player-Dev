@@ -1,5 +1,5 @@
-"""What users read is in plain English: finds GLOSSARY terms in user-facing guides, release notes, and UI pages
-unless listed in tools/brain/plain-words.txt.
+"""What users read is in plain English: finds GLOSSARY terms in user-facing guides, release notes, UI pages, and the
+messages of the Rust code, unless listed in tools/brain/plain-words.txt.
 """
 import json
 import os
@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 GUIDES = ('README.md', 'INSTALLATION.md', 'SETUP.md')
 PAGES = ('ui/src/', 'src/')
+CORE = ('src/', 'src-tauri/src/')
 EVERYDAY = {'Version', 'Release', 'Indexer', 'Player', 'Stream', 'Step', 'Entry', 'List', 'Title', 'Provider', 'Install', 'Update', 'Setup', 'Level'}
 
 
@@ -37,6 +38,26 @@ def said(code):
         i = next(n for n in range(1, 5) if m[n] is not None)
         out = out[:m.start(i)] + re.sub(r'\$\{[^}]*\}', _blank, m[i]) + out[m.end(i):]
     return out
+
+
+# What is no message comes first, so that a quote inside it opens none: comments, attributes, single letters, and the
+# texts of a crash or a file error, which no viewer sees.
+RUST = re.compile(r'''//[^\n]*|/\*.*?\*/|\#!?\[(?:"(?:[^"\\]|\\.)*"|[^\]"])*\]|'(?:[^'\\]|\\[^\n]*?)'
+    |(?:\.expect\(|Error::new\(\s*[\w:]+,)\s*"(?:[^"\\]|\\.)*"
+    |\br(?P<marks>\#*)"(?P<raw>.*?)"(?P=marks)
+    |"(?P<text>(?:[^"\\]|\\.)*)"''', re.S | re.X)
+
+
+def said_in_rust(code):
+    """Only the texts in quotes, each on the line it starts on: a viewer can read any of them."""
+    out, end = [], 0
+    for m in RUST.finditer(code):
+        text = re.sub(r'\\\n\s*', '', m['raw'] or m['text'] or '')
+        text = re.sub(r'\{[^{}]*\}', _blank, text)
+        lines = m[0].count('\n') - text.count('\n')
+        out += ['\n' * code.count('\n', end, m.start()), text, ' ', '\n' * lines]
+        end = m.end()
+    return ''.join(out)
 
 
 def look(text, words, allowed=()):
@@ -66,6 +87,8 @@ def finds(repo, version, words_from=REPO):
             text = _read(repo, path)
         elif path.startswith(PAGES) and path.endswith(('.ts', '.tsx')):
             text = said(_read(repo, path))
+        elif path.startswith(CORE) and path.endswith('.rs'):
+            text = said_in_rust(_read(repo, path))
         else:
             continue
         out += [f'{path}:{line}: our own word "{word}": say it in plain English, or ask the owner whether it names a feature'

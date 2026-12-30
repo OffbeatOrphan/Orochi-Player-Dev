@@ -1,29 +1,21 @@
-# Triage Labels
+# Triage labels
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+The skills' five triage roles have the same names as our labels:
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
+| Label | Meaning |
+| --- | --- |
+| `needs-triage` | Nobody has looked at it yet |
+| `needs-info` | Waiting for an answer from whoever reported it |
+| `ready-for-agent` | Fully specified: an agent can build it alone |
+| `ready-for-human` | A person has to build it |
+| `wontfix` | Will not be done |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
+Three labels of our own, none of them with a triage label beside it:
 
-Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
+| Label | Meaning |
+| --- | --- |
+| `spec` | A spec: its sub-issues are the tickets, and it is never a ticket itself |
+| `chore` | A small step only the owner can do |
+| `idea` | An idea of the owner's for later: not worked on until the owner picks it up |
 
-## Other labels
-
-| Label  | Meaning                                |
-| ------ | -------------------------------------- |
-| `spec` | A spec: its sub-issues are the tickets |
-| `side-quest` | A side quest (GLOSSARY.md): shown in the status board's Side quests box, under Available until the owner accepts it with `/side-quest` or a new Milestone starts (`milestone.py start` takes the label off); the label starts nothing; it keeps its triage label |
-| `chore` | A small thing only the owner can do: shown in the status board's "When you have a minute", with the words of its text's last `` Say: `<words>` `` line; on no map, no triage label |
-| `milestone:current` | The map of the Milestone the status board draws as the main quest: one open map at a time. The three milestone labels are moved only by `tools/brain/milestone.py`, on the owner's word |
-| `milestone:paused` | The map of a Milestone put aside with everything kept: nothing of it is started until the owner goes back to it with `/milestone` |
-| `milestone:finished` | The map of a Milestone the owner said is finished, the date in its text: open and still current until the next one is set, then closed |
-| `idea` | An owner's "note to self" idea for later (rules.md, "Note to self is an idea for later"): on no map, no triage label, not worked on until the owner picks it up |
-
-A `spec` issue is never a ticket itself, so it carries no triage label. What can start now is every open ticket with no open blocker and no assignee, the current Milestone's first (`tools/brain/frontier.py`); a spec is built as one.
+What can start now is every open `ready-for-agent` ticket with no open blocker and nobody assigned.

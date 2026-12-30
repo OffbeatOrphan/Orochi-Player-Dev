@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { SaveCount } from './SaveCount';
 import { SourcesSheet } from './SourcesSheet';
 import { place, prepare, sameChoice, type Choice, type Place, type PlayProblem } from './titan';
 
@@ -15,6 +16,7 @@ export function PlayButton({ choice, player }: { choice: Choice; player: Player 
   const [stopped, setStopped] = useState<Place | null>(null);
   const [choosing, setChoosing] = useState(false);
   const name = JSON.stringify(choice);
+  const saves = useContext(SaveCount);
 
   useEffect(() => {
     if (playing) return;
@@ -28,7 +30,7 @@ export function PlayButton({ choice, player }: { choice: Choice; player: Player 
   useEffect(() => {
     // A problem here is told when Play is pressed.
     prepare(JSON.parse(name) as Choice).catch(() => {});
-  }, [name]);
+  }, [name, saves]);
 
   function press(source?: number) {
     setChoosing(false);

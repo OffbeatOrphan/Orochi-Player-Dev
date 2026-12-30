@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { SaveCount } from './SaveCount';
 
 interface Source<T> {
   saved: () => Promise<T | null>;
@@ -13,14 +14,16 @@ interface Shown<T> {
 /**
  * Shows what is saved at once and replaces it when the fresh answer comes. `name` says what is shown: when it changes,
  * a late answer to the old one is dropped. A problem is told only when there is nothing saved to show.
+ * After new settings it asks again: what is shown stays until the answer, but an old problem goes at once.
  */
 export function useSavedThenFresh<T>(name: string | null, { saved, fresh }: Source<T>, delay = 0): Shown<T> {
-  const [shown, setShown] = useState<Shown<T> & { name: string | null }>({ name: null });
+  const saves = useContext(SaveCount);
+  const [shown, setShown] = useState<Shown<T> & { name: string | null; saves: number }>({ name: null, saves });
 
   useEffect(() => {
     if (name === null) return;
     let current = true;
-    const show = (next: Shown<T>) => current && setShown({ name, ...next });
+    const show = (next: Shown<T>) => current && setShown({ name, saves, ...next });
     let value: T | undefined;
 
     void saved().then((answer) => {
@@ -43,7 +46,8 @@ export function useSavedThenFresh<T>(name: string | null, { saved, fresh }: Sour
       clearTimeout(timer);
     };
     // `name` stands for both calls.
-  }, [name]);
+  }, [name, saves]);
 
-  return shown.name === name ? shown : {};
+  const old = shown.name !== name || (shown.problem !== undefined && shown.saves !== saves);
+  return old ? {} : shown;
 }

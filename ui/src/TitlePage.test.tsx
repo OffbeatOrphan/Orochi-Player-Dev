@@ -1,5 +1,5 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App';
@@ -120,7 +120,7 @@ test('Play becomes Resume with the time left when mpv closes', async () => {
     place: () => stopped,
     play: ({ choice }) => {
       played.push(choice);
-      return new Promise<void>((done) => (close = done));
+      return new Promise((done) => (close = () => done(choice)));
     },
   });
   await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
@@ -142,6 +142,13 @@ test.each([
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
 });
 
+test('Play works again even after a failure that says nothing', async () => {
+  const user = await open('Dune', { title_page: () => PAGE, play: () => Promise.reject(null) });
+  await user.click(await screen.findByRole('button', { name: 'Play' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The video did not play. Try again.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Play' }).disabled).toBe(false);
+});
+
 test('Sources lists what there is over the page, and picking one plays it', async () => {
   const played: unknown[] = [];
   const user = await open('Dune', {
@@ -150,7 +157,10 @@ test('Sources lists what there is over the page, and picking one plays it', asyn
       { name: 'Pulse Hunt', details: 'The first that plays' },
       { name: '4K', details: 'Remux' },
     ],
-    play: ({ source }) => void played.push(source),
+    play: ({ choice, source }) => {
+      played.push(source);
+      return choice;
+    },
   });
   await user.click(await screen.findByRole('button', { name: 'Sources' }));
   await user.click(await screen.findByRole('button', { name: /4K.*Remux/ }));
@@ -217,7 +227,7 @@ test('every page and episode opened while mpv runs shows it, and is right when m
   const user = await open('Severance', {
     ...SEVERANCE,
     place: ({ choice }) => ((choice as { kind: string }).kind === 'series' ? stopped : null),
-    play: () => new Promise<void>((done) => (close = done)),
+    play: ({ choice }) => new Promise((done) => (close = () => done(choice))),
   });
   await user.click(await screen.findByRole('button', { name: 'Play S1 E1' }));
   await user.click(screen.getByRole('button', { name: /Part 1-2/ }));
@@ -276,22 +286,37 @@ test('a series that went on leaves the page of another title alone', async () =>
   expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy();
 });
 
-test('going back as the first episode comes does not open the page again', async () => {
+/** Does `act` when the first episode is drawn, before the page has picked it. */
+async function asTheFirstEpisodeComes(act: () => void) {
   let arrive: ((episodes: Episode[]) => void) | undefined;
-  await open('Severance', { ...SEVERANCE, season: () => new Promise<Episode[]>((done) => (arrive = done)) });
+  await open('Severance', {
+    ...SEVERANCE,
+    season: ({ season }) =>
+      season === 1 ? new Promise<Episode[]>((done) => (arrive = done)) : [episode(season, 1), episode(season, 2)],
+  });
   const list = await screen.findByRole('region', { name: 'Episodes' });
-  const back = screen.getByRole('button', { name: 'Back' });
-  // Presses Back when the episode is drawn, before the page has picked it.
-  const pressed = new Promise<void>((done) => {
+  const acted = new Promise<void>((done) => {
     new MutationObserver((_, watcher) => {
       watcher.disconnect();
-      back.click();
+      act();
       done();
     }).observe(list, { childList: true, subtree: true });
   });
   await vi.waitFor(() => expect(arrive).toBeDefined());
   arrive!([episode(1, 1)]);
-  await pressed;
+  await acted;
+}
+
+test('going back as the first episode comes does not open the page again', async () => {
+  await asTheFirstEpisodeComes(() => screen.getByRole('button', { name: 'Back' }).click());
   await screen.findByRole('searchbox');
   expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
+});
+
+test('a season chosen as the first episode comes stays chosen', async () => {
+  const seasons = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' });
+  await asTheFirstEpisodeComes(() => fireEvent.change(seasons(), { target: { value: '2' } }));
+  await screen.findByRole('button', { name: 'Play S1 E1' });
+  expect(await screen.findByRole('button', { name: /Part 2-1/ })).toBeTruthy();
+  expect(seasons().value).toBe('2');
 });

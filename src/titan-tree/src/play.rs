@@ -108,6 +108,17 @@ enum End {
     Finished,
 }
 
+/// The entry the viewer chose, or the first one, which is Pulse Hunt.
+fn entry_to_play(streams: &[Stream], source: Option<usize>) -> Result<&Stream, Problem> {
+    let entry = streams
+        .get(source.unwrap_or(0))
+        .ok_or(Problem::NothingFound)?;
+    if entry.never_plays() {
+        return Err(Problem::NeverPlays);
+    }
+    Ok(entry)
+}
+
 impl TitanTree {
     /// Asks for the list before Play is pressed: Codename: Kaiju starts to look for a copy that plays as soon as it is
     /// asked, so the video is ready, or nearly, when the viewer has read the page.
@@ -121,9 +132,7 @@ impl TitanTree {
     /// Everything Codename: Kaiju offers for it. Asked anew, as slow searches may have added to it.
     pub async fn sources(&self, choice: &Choice) -> Result<Vec<Source>, Problem> {
         let streams = self.streams(choice).await?;
-        if streams.is_empty() {
-            return Err(Problem::NothingFound);
-        }
+        entry_to_play(&streams, None)?;
         let source = |stream: Stream| Source {
             name: stream.name,
             details: stream.title,
@@ -144,6 +153,12 @@ impl TitanTree {
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
             return Err(failed(Problem::AlreadyPlaying));
         };
+        // What is known already is said before the window covers the screen.
+        let known = self.known_entry(choice, source);
+        known.map_err(|problem| {
+            self.forget_list(choice);
+            failed(problem)
+        })?;
         let opened = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await;
         let mut mpv = opened.map_err(failed)?;
         let mut now = choice.clone();
@@ -312,12 +327,18 @@ impl TitanTree {
     /// The title's list, asked for once however many wait for it, and kept.
     async fn streams(&self, choice: &Choice) -> Result<Vec<Stream>, Problem> {
         let of = choice.place_name();
-        let shared = self.once.fetch::<Vec<Stream>>(&format!("list:{of}"));
+        let name = format!("list:{of}");
+        let shared = self.once.fetch::<Vec<Stream>>(&name);
         let streams = shared.get_or_init(|| async {
             let wanted = self.wanted(choice).await?;
             let link = self.install_link()?;
             let streams = link.streams(&self.http, &wanted).await?;
             let mut listed = self.listed.lock().unwrap();
+            if !self.once.is_shared(&name, &shared) {
+                // The settings were saved meanwhile. This list is for whoever still waits for it, and no other: a newer
+                // one may be on the screen, and the viewer picks from that by number.
+                return Ok(streams);
+            }
             listed.retain(|_, list| list.at.elapsed() < LIST_KEPT);
             let list = Listed {
                 streams: streams.clone(),
@@ -341,21 +362,30 @@ impl TitanTree {
         self.listed.lock().unwrap().remove(&choice.place_name());
     }
 
-    /// Where the entry's video is, once it has one. The first entry of a list is Pulse Hunt.
+    /// The entry to play, or nothing when the list must be asked for first.
+    fn known_entry(
+        &self,
+        choice: &Choice,
+        source: Option<usize>,
+    ) -> Result<Option<Stream>, Problem> {
+        match (self.listed(choice), source) {
+            (Some(streams), _) => entry_to_play(&streams, source).cloned().map(Some),
+            (None, None) => Ok(None),
+            // The number is of a list that is gone.
+            (None, Some(_)) => Err(Problem::ListTooOld),
+        }
+    }
+
+    /// Where the entry's video is, once it has one.
     async fn address_to_play(
         &self,
         choice: &Choice,
         source: Option<usize>,
     ) -> Result<String, Problem> {
-        let streams = match (self.listed(choice), source) {
-            (Some(streams), _) => streams,
-            (None, None) => self.streams(choice).await?,
-            // The number is of a list that is gone.
-            (None, Some(_)) => return Err(Problem::ListTooOld),
+        let entry = match self.known_entry(choice, source)? {
+            Some(entry) => entry,
+            None => entry_to_play(&self.streams(choice).await?, source)?.clone(),
         };
-        let entry = streams
-            .get(source.unwrap_or(0))
-            .ok_or(Problem::NothingFound)?;
         self.install_link()?
             .wait_for_video(&self.http, &entry.url)
             .await
