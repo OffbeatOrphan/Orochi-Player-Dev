@@ -4,6 +4,7 @@ mod calls;
 mod limit;
 mod places;
 mod play;
+mod real_mpv;
 mod safety;
 mod saved;
 mod search;
