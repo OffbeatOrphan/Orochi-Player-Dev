@@ -13,7 +13,7 @@ const LATER: &str = "/stremio/secret-link/play/stream/play-entry?t=b";
 const VIDEO: &str = "/stremio/secret-link/play/v?path=x";
 
 /// Codename: Kaiju finds a copy after sending the asker round once.
-fn server() -> StandIn {
+pub fn server() -> StandIn {
     let server = working();
     server.answer(
         &format!("/3/movie/1?{EXTRAS}"),
