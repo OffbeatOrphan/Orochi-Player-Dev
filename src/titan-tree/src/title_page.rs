@@ -116,8 +116,12 @@ impl Details {
             .into_iter()
             .flat_map(|images| images.logos)
             .filter(|logo| logo.file_path.ends_with(".png"))
-            .min_by_key(|logo| Reverse(logo.iso_639_1.is_some()))
-            .map(|logo| logo.file_path);
+            .filter_map(|logo| {
+                let english = logo.iso_639_1.is_some();
+                tmdb::picture("w500", Some(logo.file_path)).map(|url| (english, url))
+            })
+            .min_by_key(|(english, _)| Reverse(*english))
+            .map(|(_, url)| url);
         let mut seasons: Vec<_> = self
             .seasons
             .into_iter()
@@ -132,14 +136,19 @@ impl Details {
             summary: self.overview,
             facts,
             backdrop: tmdb::picture("w1280", self.backdrop_path),
-            logo: tmdb::picture("w500", logo),
+            logo,
             seasons,
             imdb: self
                 .external_ids
                 .and_then(|ids| ids.imdb_id)
-                .filter(|id| id.starts_with("tt")),
+                .filter(|id| is_imdb_id(id)),
         }
     }
+}
+
+pub(crate) fn is_imdb_id(id: &str) -> bool {
+    id.strip_prefix("tt")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn length(minutes: Option<u32>) -> Option<String> {
@@ -162,7 +171,9 @@ fn season_name(id: u64, season: u32) -> String {
 impl TitanTree {
     /// The page as it was last time.
     pub fn saved_title_page(&self, kind: Kind, id: u64) -> Option<TitlePage> {
-        self.saved.get(&page_name(kind, id))
+        let mut page: TitlePage = self.saved.get(&page_name(kind, id))?;
+        page.imdb = page.imdb.filter(|imdb| is_imdb_id(imdb));
+        Some(page)
     }
 
     pub async fn title_page(&self, kind: Kind, id: u64) -> Result<TitlePage, Problem> {

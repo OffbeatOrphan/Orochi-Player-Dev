@@ -1,27 +1,190 @@
-//! The one place that talks to `mpv`, over the socket it opens for whoever started it.
+//! The one place that talks to `mpv`, over an unnamed socket pair handed directly to the child.
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
+use std::ffi::c_int;
+use std::io::{self, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream as StdUnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::process::{Child, Command};
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
 use crate::Problem;
 
-/// How long `mpv` may take to open its window, and to close when asked.
-const OPEN_TIME: Duration = Duration::from_secs(10);
-const CLOSE_TIME: Duration = Duration::from_secs(5);
+/// How long `mpv` may take to close when asked before it is stopped forcefully.
+const CLOSE_TIME: Duration = Duration::from_secs(2);
+const POLL_STEP: Duration = Duration::from_millis(20);
+const DROP_WAIT: Duration = Duration::from_millis(200);
+
+/// Tracks the `mpv` child started by one `TitanTree`, so closing stops only its own player.
+#[derive(Default)]
+pub(crate) struct Running(Mutex<RunningState>);
+
+#[derive(Default)]
+struct RunningState {
+    closing: bool,
+    current: Option<Arc<ActiveProcess>>,
+}
+
+struct ActiveProcess {
+    quit: Mutex<StdUnixStream>,
+    child: Mutex<Option<Child>>,
+}
+
+impl Running {
+    fn is_closing(&self) -> bool {
+        self.0.lock().unwrap().closing
+    }
+
+    fn register(&self, process: &Arc<ActiveProcess>) -> bool {
+        let mut state = self.0.lock().unwrap();
+        if state.closing {
+            return false;
+        }
+        state.current = Some(process.clone());
+        true
+    }
+
+    fn clear(&self, process: &Arc<ActiveProcess>) {
+        let mut state = self.0.lock().unwrap();
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, process))
+        {
+            state.current = None;
+        }
+    }
+
+    /// Stops only the `mpv` started by this instance, including one that is still opening or hung.
+    pub fn close_all(&self) {
+        let current = {
+            let mut state = self.0.lock().unwrap();
+            state.closing = true;
+            state.current.take()
+        };
+        if let Some(process) = current {
+            process.stop(CLOSE_TIME);
+        }
+    }
+}
+
+impl ActiveProcess {
+    fn send_quit(&self) {
+        let mut socket = self.quit.lock().unwrap();
+        let message = b"{\"command\":[\"quit\"]}\n";
+        let mut written = 0;
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while written < message.len() {
+            match socket.write(&message[written..]) {
+                Ok(0) => break,
+                Ok(n) => written += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn reap_if_exited(&self) -> bool {
+        let mut slot = self.child.lock().unwrap();
+        let Some(child) = slot.as_mut() else {
+            return true;
+        };
+        match child.try_wait() {
+            Ok(None) => false,
+            Ok(Some(_)) | Err(_) => {
+                *slot = None;
+                true
+            }
+        }
+    }
+
+    fn kill_and_reap(&self) {
+        let mut slot = self.child.lock().unwrap();
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn stop(&self, wait_limit: Duration) {
+        if self.reap_if_exited() {
+            return;
+        }
+        self.send_quit();
+        let deadline = Instant::now() + wait_limit;
+        while Instant::now() < deadline {
+            if self.reap_if_exited() {
+                return;
+            }
+            std::thread::sleep(POLL_STEP);
+        }
+        if !self.reap_if_exited() {
+            self.kill_and_reap();
+        }
+    }
+
+    async fn stop_async(&self, wait_limit: Duration) {
+        if self.reap_if_exited() {
+            return;
+        }
+        let deadline = Instant::now() + wait_limit;
+        while Instant::now() < deadline {
+            if self.reap_if_exited() {
+                return;
+            }
+            sleep(POLL_STEP).await;
+        }
+        if !self.reap_if_exited() {
+            self.kill_and_reap();
+        }
+    }
+}
+
+/// Clears `FD_CLOEXEC` on one file descriptor after `fork` and before `exec`.
+fn clear_cloexec(fd: RawFd) -> io::Result<()> {
+    // `F_SETFD` is 2 across Linux and POSIX (`<fcntl.h>`).
+    const F_SETFD: c_int = 2;
+    unsafe extern "C" {
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    }
+    // Safety: `fcntl(fd, F_SETFD, 0)` is async-signal-safe per POSIX, allocates nothing,
+    // and clears only `FD_CLOEXEC` on `fd`, which is the child end of our socket pair.
+    if unsafe { fcntl(fd, F_SETFD, 0) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 pub(crate) struct Mpv {
-    child: Child,
+    running: Arc<Running>,
+    active: Arc<ActiveProcess>,
     events: Lines<BufReader<OwnedReadHalf>>,
     socket: OwnedWriteHalf,
+    title: String,
+}
+
+impl Drop for Mpv {
+    fn drop(&mut self) {
+        self.running.clear(&self.active);
+        if !self.active.reap_if_exited() {
+            self.active.stop(DROP_WAIT);
+        }
+    }
 }
 
 pub(crate) enum Event {
@@ -44,23 +207,28 @@ struct Line {
     reason: Option<String>,
 }
 
-/// Where the socket is. The folder can be opened by the user only, so nobody else can steer `mpv`.
-pub(crate) fn socket(folder: &Path) -> PathBuf {
-    folder.join("mpv.sock")
-}
-
 impl Mpv {
     /// Opens the window at once, before there is anything to play.
-    pub async fn open(program: &Path, folder: &Path, title: &str) -> Result<Self, Problem> {
-        let socket = socket(folder);
-        let _ = std::fs::remove_file(&socket);
-        let mut option = std::ffi::OsString::from("--input-ipc-server=");
-        option.push(&socket);
+    pub async fn open(
+        program: &Path,
+        running: &Arc<Running>,
+        title: &str,
+    ) -> Result<Self, Problem> {
+        if running.is_closing() {
+            return Err(Problem::MpvFailed);
+        }
+        let (ours, theirs) = StdUnixStream::pair().map_err(|_| Problem::MpvFailed)?;
+        let child_fd = theirs.as_raw_fd();
+        let mut command = Command::new(program);
         // The address is never an argument: every user of the computer can read those.
-        let mut child = Command::new(program)
-            .arg(option)
+        command
+            .arg(format!("--input-ipc-client=fd://{child_fd}"))
             .arg(format!("--force-media-title={title}"))
             .args([
+                "--ytdl=no",
+                "--write-filename-in-watch-later-config=no",
+                "--load-unsafe-playlists=no",
+                "--demuxer-lavf-o-add=protocol_whitelist=\"http,https,tcp,tls,crypto\"",
                 "--idle=yes",
                 "--force-window=immediate",
                 "--fullscreen=yes",
@@ -71,28 +239,56 @@ impl Mpv {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| Problem::MpvMissing)?;
-        let connected = timeout(OPEN_TIME, async {
-            loop {
-                if let Ok(stream) = UnixStream::connect(&socket).await {
-                    return Some(stream);
-                }
-                if !matches!(child.try_wait(), Ok(None)) {
-                    return None;
-                }
-                sleep(Duration::from_millis(20)).await;
-            }
+            .stderr(Stdio::null());
+        // Safety: the closure calls only `clear_cloexec(child_fd)` (`fcntl(F_SETFD, 0)`), which is
+        // async-signal-safe, allocates nothing, and touches only `child_fd` (held open by `theirs`
+        // until after `spawn`, so no other code can close or reuse it during `fork`/`exec`).
+        unsafe {
+            command.pre_exec(move || clear_cloexec(child_fd));
+        }
+        let child = command.spawn().map_err(|_| Problem::MpvMissing)?;
+        drop(theirs);
+
+        let quit = ours.try_clone().map_err(|_| Problem::MpvFailed)?;
+        let active = Arc::new(ActiveProcess {
+            quit: Mutex::new(quit),
+            child: Mutex::new(Some(child)),
         });
-        let stream = connected.await.ok().flatten().ok_or(Problem::MpvFailed)?;
+        if !running.register(&active) {
+            active.stop(CLOSE_TIME);
+            return Err(Problem::MpvFailed);
+        }
+        if ours.set_nonblocking(true).is_err() {
+            running.clear(&active);
+            active.stop(CLOSE_TIME);
+            return Err(Problem::MpvFailed);
+        }
+        let stream = match UnixStream::from_std(ours) {
+            Ok(stream) => stream,
+            Err(_) => {
+                running.clear(&active);
+                active.stop(CLOSE_TIME);
+                return Err(Problem::MpvFailed);
+            }
+        };
         let (events, socket) = stream.into_split();
         let mut mpv = Self {
-            child,
+            running: running.clone(),
+            active,
             events: BufReader::new(events).lines(),
             socket,
+            title: title.to_owned(),
         };
+        mpv.tell(json!(["set_property", "save-watch-history", false]))
+            .await;
+        for (key, action) in [
+            ("Q", "quit"),
+            ("F8", "ignore"),
+            ("g-p", "ignore"),
+            ("g-r", "ignore"),
+        ] {
+            mpv.tell(json!(["keybind", key, action])).await;
+        }
         for (number, property) in ["time-pos", "duration", "pause"].iter().enumerate() {
             mpv.tell(json!(["observe_property", number + 1, property]))
                 .await;
@@ -106,6 +302,7 @@ impl Mpv {
     }
 
     pub async fn rename(&mut self, title: &str) {
+        self.title = title.to_owned();
         self.tell(json!(["set_property", "force-media-title", title]))
             .await;
     }
@@ -115,6 +312,8 @@ impl Mpv {
         let start = from.map_or("none".to_owned(), |from| format!("{from:.3}"));
         self.tell(json!(["set_property", "start", start])).await;
         self.tell(json!(["loadfile", address])).await;
+        self.tell(json!(["set_property", "playlist/0/title", &self.title]))
+            .await;
     }
 
     /// A socket that is gone is heard as `Closed`.
@@ -151,8 +350,7 @@ impl Mpv {
 
     pub async fn close(mut self) {
         self.tell(json!(["quit"])).await;
-        if timeout(CLOSE_TIME, self.child.wait()).await.is_err() {
-            let _ = self.child.kill().await;
-        }
+        self.active.stop_async(CLOSE_TIME).await;
+        self.running.clear(&self.active);
     }
 }

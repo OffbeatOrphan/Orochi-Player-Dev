@@ -1,10 +1,9 @@
-use std::io::Write;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::kaiju::Stream;
-use crate::mpv::{self, Event, Mpv};
+use crate::mpv::{Event, Mpv};
 use crate::places::Place;
 use crate::{Kind, Problem, TitanTree, TitlePage};
 
@@ -122,7 +121,7 @@ impl TitanTree {
         let Ok(_only_one) = self.one_at_a_time.try_lock() else {
             return Err(Problem::AlreadyPlaying);
         };
-        let mut mpv = Mpv::open(&self.mpv, &self.folder, &choice.window_title()).await?;
+        let mut mpv = Mpv::open(&self.mpv, &self.running_mpv, &choice.window_title()).await?;
         let mut now = choice.clone();
         let mut end = self.play_one(&mut mpv, &now, source).await;
         while let Ok(End::Finished) = end {
@@ -271,9 +270,7 @@ impl TitanTree {
     /// The app is closing: the place is saved and `mpv` closes with it.
     pub fn close(&self) {
         self.save_place();
-        if let Ok(mut socket) = std::os::unix::net::UnixStream::connect(mpv::socket(&self.folder)) {
-            let _ = socket.write_all(b"{\"command\":[\"quit\"]}\n");
-        }
+        self.running_mpv.close_all();
     }
 
     /// The title's list, asked for once however many wait for it, and kept.

@@ -5,6 +5,7 @@ use std::time::Duration;
 use reqwest::{Client, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
 
+use crate::title_page::is_imdb_id;
 use crate::{CHECK_TIME, Problem};
 
 const ADDON_ID: &str = "com.codenamekaiju.addon";
@@ -99,9 +100,10 @@ impl InstallLink {
 
     /// What Codename: Kaiju offers for a title (`movie/tt1160419`), best first.
     pub async fn streams(&self, http: &Client, id: &str) -> Result<Vec<Stream>, Problem> {
+        let target = StreamTarget::parse(id).ok_or(Problem::NothingFound)?;
         let mut url = self.0.clone();
         let base = self.0.path().trim_end_matches(MANIFEST);
-        url.set_path(&format!("{base}/stream/{id}.json"));
+        url.set_path(&format!("{base}/stream/{}.json", target.path_segment()));
         let answer = ask(http, url, LIST_TIME).await?;
         if !answer.status().is_success() {
             return Err(refusal(answer.status()));
@@ -139,10 +141,17 @@ impl InstallLink {
         Err(Problem::NothingPlays)
     }
 
-    /// An address goes to `mpv` or is asked only when it is Codename: Kaiju's own.
+    /// An address goes to `mpv` or is asked only when it stays under Codename: Kaiju's own link.
     fn own(&self, url: Option<Url>) -> Result<Url, Problem> {
-        url.filter(|url| url.origin() == self.0.origin())
-            .ok_or(Problem::NothingPlays)
+        let base = self.0.path().trim_end_matches(MANIFEST);
+        let prefix = format!("{base}/");
+        url.filter(|url| {
+            url.origin() == self.0.origin()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path().starts_with(&prefix)
+        })
+        .ok_or(Problem::NothingPlays)
     }
 }
 
@@ -157,5 +166,112 @@ fn refusal(status: StatusCode) -> Problem {
             Problem::LinkRefused
         }
         _ => Problem::KaijuSilent,
+    }
+}
+
+enum TitleId {
+    Imdb(String),
+    Tmdb(u64),
+}
+
+impl TitleId {
+    fn parse(raw: &str) -> Option<Self> {
+        if is_imdb_id(raw) {
+            return Some(Self::Imdb(raw.to_owned()));
+        }
+        let digits = raw.strip_prefix("tmdb:")?;
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            return digits.parse::<u64>().ok().map(Self::Tmdb);
+        }
+        None
+    }
+
+    fn as_segment(&self) -> String {
+        match self {
+            Self::Imdb(id) => id.clone(),
+            Self::Tmdb(id) => format!("tmdb:{id}"),
+        }
+    }
+}
+
+enum StreamTarget {
+    Movie(TitleId),
+    Series {
+        title: TitleId,
+        season: u32,
+        number: u32,
+    },
+}
+
+impl StreamTarget {
+    fn parse(raw: &str) -> Option<Self> {
+        if let Some(rest) = raw.strip_prefix("movie/") {
+            return TitleId::parse(rest).map(Self::Movie);
+        }
+        if let Some(rest) = raw.strip_prefix("series/") {
+            let (before_ep, ep_str) = rest.rsplit_once(':')?;
+            let (title_str, season_str) = before_ep.rsplit_once(':')?;
+            let title = TitleId::parse(title_str)?;
+            if !season_str.bytes().all(|b| b.is_ascii_digit())
+                || !ep_str.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let season = season_str.parse::<u32>().ok()?;
+            let number = ep_str.parse::<u32>().ok()?;
+            return Some(Self::Series {
+                title,
+                season,
+                number,
+            });
+        }
+        None
+    }
+
+    fn path_segment(&self) -> String {
+        match self {
+            Self::Movie(title) => format!("movie/{}", title.as_segment()),
+            Self::Series {
+                title,
+                season,
+                number,
+            } => format!("series/{}:{season}:{number}", title.as_segment()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StreamTarget;
+
+    #[test]
+    fn stream_target_accepts_only_validated_movie_and_series_ids() {
+        assert_eq!(
+            StreamTarget::parse("movie/tt1160419").map(|t| t.path_segment()),
+            Some("movie/tt1160419".to_owned())
+        );
+        assert_eq!(
+            StreamTarget::parse("movie/tmdb:42").map(|t| t.path_segment()),
+            Some("movie/tmdb:42".to_owned())
+        );
+        assert_eq!(
+            StreamTarget::parse("series/tt1160419:2:3").map(|t| t.path_segment()),
+            Some("series/tt1160419:2:3".to_owned())
+        );
+        assert_eq!(
+            StreamTarget::parse("series/tmdb:1:2:3").map(|t| t.path_segment()),
+            Some("series/tmdb:1:2:3".to_owned())
+        );
+        for bad in [
+            "movie/tt/../../../api/escape",
+            "movie/tt",
+            "movie/tt123abc",
+            "movie/tmdb:+1",
+            "series/tt1160419:1:2/../x",
+            "series/tt/../../x:1:2",
+            "other/tt1160419",
+        ] {
+            assert!(StreamTarget::parse(bad).is_none(), "accepted {bad}");
+        }
     }
 }

@@ -13,9 +13,7 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
+*.sqlite*
 *.log
 .scratch/
 

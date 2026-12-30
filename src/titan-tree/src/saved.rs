@@ -1,7 +1,5 @@
 //! What was fetched before, so a page seen before is there at once.
 
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -9,18 +7,25 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::settings::{prepare_private_db, tighten_private_db};
+
 /// How many answers are kept. The ones saved longest ago go first.
 const KEPT: u32 = 5000;
+const FILE: &str = "saved.sqlite";
 
 pub(crate) struct Saved(Mutex<Connection>);
 
 impl Saved {
     /// A disk that can't be written only means nothing is there at once next time.
     pub fn open(folder: &Path) -> Self {
-        let _ = DirBuilder::new().recursive(true).mode(0o700).create(folder);
-        let db = Self::ready(Connection::open(folder.join("saved.sqlite")))
-            .or_else(|_| Self::ready(Connection::open_in_memory()))
-            .expect("a database in memory always opens");
+        let on_disk = prepare_private_db(folder, FILE).ok().and_then(|path| {
+            let db = Self::ready(Connection::open(path)).ok()?;
+            tighten_private_db(folder, FILE);
+            Some(db)
+        });
+        let db = on_disk.unwrap_or_else(|| {
+            Self::ready(Connection::open_in_memory()).expect("a database in memory always opens")
+        });
         Self(Mutex::new(db))
     }
 

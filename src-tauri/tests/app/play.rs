@@ -418,11 +418,11 @@ fn a_series_plays_on_into_its_next_season_in_the_same_window_until_nothing_is_le
 #[test]
 fn the_next_episode_is_prepared_near_the_end_and_not_before() {
     let server = seasons();
-    let window = Window::open_ready(&server);
-    window
-        .call("title_page", json!({ "kind": "series", "id": 1 }))
-        .unwrap();
     for (at, asked) in [(1000.0, 0), (2900.0, 1)] {
+        let window = Window::open_ready(&server);
+        window
+            .call("title_page", json!({ "kind": "series", "id": 1 }))
+            .unwrap();
         window.mpv(json!({ "length": 3000.0, "at": [at], "then": "stay" }));
         thread::scope(|scope| {
             let caller = window.caller();
