@@ -83,6 +83,9 @@ export interface Place {
 /** Where the viewer stopped, or nothing when it starts at the beginning. */
 export const place = (choice: Choice) => invoke<Place | null>('place', { choice });
 
+/** The episode a series opens on, or nothing when none was ever started. */
+export const leftOff = (id: number) => invoke<Choice['episode']>('left_off', { id });
+
 /** Lets Codename: Kaiju start looking for a copy that plays before Play is pressed. */
 export const prepare = (choice: Choice) => invoke<void>('prepare', { choice });
 

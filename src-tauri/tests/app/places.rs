@@ -165,3 +165,31 @@ fn a_place_that_cannot_be_saved_is_said_over_the_video_once_and_playing_goes_on(
         assert_eq!(said(), 1);
     }
 }
+
+#[test]
+fn a_series_opens_where_the_viewer_left_off() {
+    let server = seasons();
+    let season = "/3/tv/1/season/2?api_key=secretkey";
+    server.answer(season, 200, r#"{"episodes":[{"episode_number":1}]}"#);
+    let window = Window::open_ready(&server);
+    let left_off = || window.call("left_off", json!({ "id": 1 })).unwrap();
+    let watch = |season: u32, number: u32, at: f64| {
+        let mut choice = first_episode();
+        choice["choice"]["episode"] = json!({ "season": season, "number": number });
+        window.mpv(json!({ "length": 3000.0, "at": [at], "then": "close" }));
+        window.call("play", choice).unwrap();
+    };
+    assert_eq!(left_off(), Value::Null);
+    watch(2, 1, 600.0);
+    watch(1, 2, 700.0);
+    assert_eq!(left_off(), json!({ "season": 1, "number": 2 }));
+    // Its season ends with it.
+    watch(1, 2, 2999.0);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 1 }));
+    // Nothing comes after it, until there is a new episode.
+    watch(2, 1, 2999.0);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 1 }));
+    let more = r#"{"episodes":[{"episode_number":1},{"episode_number":2}]}"#;
+    server.answer(season, 200, more);
+    assert_eq!(left_off(), json!({ "season": 2, "number": 2 }));
+}

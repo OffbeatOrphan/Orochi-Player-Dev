@@ -59,6 +59,7 @@ async function open(name: string, answers: Answers) {
     saved_season: () => null,
     place: () => null,
     prepare: () => null,
+    left_off: () => null,
     ...answers,
   };
   mockIPC((command, args) => {
@@ -197,6 +198,40 @@ test('what the button would play is prepared as soon as it is known, and only th
     { season: 1, number: 1 },
     { season: 1, number: 2 },
   ]);
+});
+
+test('a series opens where the viewer left off, and nothing of its first episode is asked for', async () => {
+  const asked: unknown[] = [];
+  await open('Severance', {
+    title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    left_off: () => ({ season: 2, number: 2 }),
+    season: ({ season }) => {
+      asked.push(season);
+      return [episode(season, 1), episode(season, 2)];
+    },
+    place: () => ({ at: 600, of: 4800 }),
+    prepare: ({ choice }) => void asked.push((choice as { episode: unknown }).episode),
+  });
+  expect(await screen.findByRole('button', { name: 'Resume S2 E2 · 1 h 10 min left' })).toBeTruthy();
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Season' }).value).toBe('2');
+  const row = await screen.findByRole('button', { name: /Part 2-2/ });
+  expect(row.getAttribute('aria-pressed')).toBe('true');
+  expect(asked).toHaveLength(2);
+  expect(asked).toEqual(expect.arrayContaining([2, { season: 2, number: 2 }]));
+});
+
+test('a series page seen before is there while it is still looked up where the viewer left off', async () => {
+  let answer = (_episode: unknown) => {};
+  await open('Severance', {
+    ...SEVERANCE,
+    saved_title_page: () => ({ ...PAGE, name: 'Severance', seasons: SEASONS }),
+    left_off: () => new Promise((done) => (answer = done)),
+  });
+  expect(await screen.findByText('Sand.')).toBeTruthy();
+  expect(getComputedStyle(screen.getByText('Play')).visibility).toBe('hidden');
+  expect(screen.queryByRole('region', { name: 'Episodes' })).toBeNull();
+  answer(null);
+  expect(await screen.findByRole('button', { name: 'Play S1 E1' })).toBeTruthy();
 });
 
 test('a title that cannot be prepared says nothing until Play is pressed', async () => {

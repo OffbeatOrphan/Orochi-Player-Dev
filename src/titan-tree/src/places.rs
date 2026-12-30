@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 
 use crate::verdict::{Place, Verdict};
-use crate::{Choice, Kind, TitanTree, database};
+use crate::{Choice, EpisodeNumber, Kind, TitanTree, database};
 
 const FILE: &str = "places.sqlite";
 
@@ -121,6 +121,22 @@ impl Places {
             ),
         );
         saved.is_ok() && self.lasts
+    }
+
+    /// The episode with the newest change, and whether that was its end.
+    pub fn newest_episode(&self, series: u64) -> Option<(EpisodeNumber, bool)> {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT season, episode, place IS NULL FROM places WHERE kind = 'series' AND tmdb = ?1
+             ORDER BY changed DESC LIMIT 1",
+            [series as i64],
+            |row| {
+                let (season, number) = (row.get(0)?, row.get(1)?);
+                Ok((EpisodeNumber { season, number }, row.get(2)?))
+            },
+        )
+        .optional()
+        .ok()?
     }
 }
 

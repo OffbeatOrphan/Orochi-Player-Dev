@@ -255,6 +255,31 @@ impl TitanTree {
         }
     }
 
+    /// The episode a series opens on: the one with the newest Place, or the one after it when that was Watched. Nothing
+    /// when none was ever started.
+    pub async fn left_off(&self, id: u64) -> Option<EpisodeNumber> {
+        let (last, watched) = self.places.newest_episode(id)?;
+        if !watched {
+            return Some(last);
+        }
+        let last_choice = Choice {
+            kind: Kind::Series,
+            id,
+            name: String::new(),
+            episode: Some(last),
+        };
+        let mut next = self.next_episode(&last_choice).await;
+        if next.is_none() {
+            // What is saved can be older than the newest episode.
+            let _ = tokio::join!(
+                self.title_page(Kind::Series, id),
+                self.season(id, last.season)
+            );
+            next = self.next_episode(&last_choice).await;
+        }
+        next.map_or(Some(last), |next| next.episode)
+    }
+
     /// The episode after this one, in the next season when this was the last of its own. Specials lead nowhere.
     async fn next_episode(&self, choice: &Choice) -> Option<Choice> {
         let EpisodeNumber { season, number } = choice.episode?;
