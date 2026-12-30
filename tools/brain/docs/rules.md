@@ -94,7 +94,7 @@ Questions to the owner go in the chat in plain English (never `AskUserQuestion` 
 
 ### Three chimes when the owner is needed
 
-Whenever the owner is needed (a question, a choice, a click or a command only they can give, or work that stopped for them) the session they talk to plays three chimes on the Dell (`~/.local/bin/kf-chime`), once each time, as it tells them in the chat.
+Whenever the owner is needed to continue (work cannot go on without their answer, choice, click or command) the session they talk to plays three chimes on the Dell (`~/.local/bin/kf-chime`), once each time, as it tells them in the chat.
 
-- **Why:** the owner wants to hear it every time, so work does not wait unnoticed (owner, 2026-12-30).
+- **Why:** the owner wants to hear it every time work needs them to continue, so it does not wait unnoticed (owner, 2026-12-30).
 - **Enforced by:** no tool; by hand.
