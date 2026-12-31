@@ -248,6 +248,8 @@ function read(file: string): State {
   for (const show of Object.values(saved.shows ?? {})) {
     if (show.played === undefined && show.minutes === 30) show.fetchedAt = 0;
     show.played ??= null;
+    show.skipped ??= [];
+    show.seen ??= {};
   }
   return structuredClone({
     ...FRESH,

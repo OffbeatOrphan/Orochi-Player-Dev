@@ -18,6 +18,8 @@ export interface Block {
   start: string;
   end: string;
   mustSee: boolean;
+  /** The episode somebody chose for this very block. It is on first, and its show stays where it is. */
+  pick?: EpisodeNumber & { used: boolean };
   /** Only once Lock In is through with it. */
   lock?: Lock;
 }
@@ -33,6 +35,8 @@ export interface Lock {
 export interface Planned extends Episode {
   /** It had its turn already. */
   used: boolean;
+  /** It was chosen for this block, so it does not move its show on. */
+  picked?: true;
 }
 
 /** An answer of Codename: Kaiju about an episode, and when it came. It is remembered for good, so that nothing is searched twice. */
@@ -141,11 +145,8 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
     if (!offers.has(showId)) offers.set(showId, onOffer(state, showId));
     const planned: Planned[] =
       lock?.episodes ??
-      take(following(state, showId, pointers[showId], offers.get(showId)!), episodesIn(state, block, now, isFollowed)).map((episode) => ({
-        ...episode,
-        used: false,
-      }));
-    const last = planned.at(-1);
+      plan(state, block, pointers[showId], offers.get(showId)!, episodesIn(state, block, now, isFollowed));
+    const last = planned.findLast(({ picked }) => !picked);
     // One that is through already had its part in the pointer.
     if (last && !last.used) pointers[showId] = after(state, showId, last) ?? last;
     found.set(
@@ -166,6 +167,32 @@ export function minutesOf({ minutes, played }: Show): number | null {
 
 /** What is planned for an episode nobody knows the length of. */
 const UNKNOWN_MINUTES = 60;
+
+/** So many episodes for a block that is not locked: the one that was chosen for it, and then those its show goes on with. */
+function plan(state: State, block: Block, from: EpisodeNumber | undefined, offer: Set<Episode>, count: number): Planned[] {
+  const picked = count > 0 ? pickOf(state, block) : null;
+  const rest = take(following(state, block.showId, from, offer), picked ? count - 1 : count);
+  return [
+    ...(picked ? [{ ...picked, used: false, picked: true as const }] : []),
+    ...rest.map((episode) => ({ ...episode, used: false })),
+  ];
+}
+
+/** The episode that was chosen for a block, while it is still to come and nothing speaks against it. */
+function pickOf(state: State, { showId, pick, lock }: Block): Episode | null {
+  if (lock) return lock.episodes.find(({ picked, used }) => picked && !used) ?? null;
+  if (!pick || pick.used || known(state, showId, pick) === false) return null;
+  return state.shows[showId]?.episodes.find((episode) => order(episode, pick) === 0) ?? null;
+}
+
+/** The episodes of a show that come into question at all: without the seasons that are skipped. */
+export function episodesOf(state: State, showId: string): Episode[] {
+  const { episodes = [], skipped = [] } = state.shows[showId] ?? {};
+  if (!skipped.length) return episodes;
+  const used = episodes.filter(({ season }) => !skipped.includes(season));
+  // The site can have taken away the last season that was left.
+  return used.length ? used : episodes;
+}
 
 /**
  * How many episodes of the usual length, each with the break after it, begin in a block from now on. The one that plays
@@ -202,7 +229,7 @@ export function copy(state: State, from: string, days: number, to: string[], now
   const sourceSet = new Set(source);
   const blocks = to.flatMap((date) =>
     source
-      .map(({ lock: _, ...block }) => ({ ...block, id: randomUUID(), date: addDays(date, daysBetween(from, block.date)) }))
+      .map(({ lock: _, pick: __, ...block }) => ({ ...block, id: randomUUID(), date: addDays(date, daysBetween(from, block.date)) }))
       .filter((block) => endsAt(block) > now && endsAt(block) > startsAt(block)),
   );
   const copySpans = blocks.map((block) => ({ block, span: spanOf(block) })).sort((a, b) => a.span[0] - b.span[0]);
@@ -251,7 +278,8 @@ export function copy(state: State, from: string, days: number, to: string[], now
  * the show's pointer is at, or the next one after it that is on offer. When none is, it is the pointer's all the same.
  */
 export function nextEpisode(state: State, turn: Turn): Episode | null {
-  const planned = blockOf(state, turn)?.lock?.episodes.find(({ used }) => !used);
+  const own = blockOf(state, turn);
+  const planned = (own && pickOf(state, own)) ?? own?.lock?.episodes.find(({ used }) => !used);
   if (planned) {
     const { season, episode, title } = planned;
     return { season, episode, title };
@@ -265,9 +293,15 @@ export function nextEpisode(state: State, turn: Turn): Episode | null {
 /** An episode is used up, played or failed: its show goes on with the one after it. */
 export function pass(state: State, turn: Turn, passed: EpisodeNumber, now: number): void {
   const { showId } = turn;
+  const own = blockOf(state, turn);
+  const picked = own ? pickOf(state, own) : null;
+  if (own?.pick && picked && order(picked, passed) === 0) {
+    own.pick.used = true;
+    for (const planned of own.lock?.episodes ?? []) if (planned.picked) planned.used = true;
+    return;
+  }
   const next = after(state, showId, passed);
   if (next) state.pointers[showId] = next;
-  const own = blockOf(state, turn);
   // A show of the safety net uses up nothing that is locked, also when it is a show of the schedule.
   if (!own) return;
   const isOpen = (block: Block) => block.showId === showId && block.lock?.episodes.some(({ used }) => !used);
@@ -312,7 +346,7 @@ function onOffer(state: State, showId: string): Set<Episode> {
   const there: { episode: Episode; round: number }[] = [];
   const open: { episode: Episode; round: number }[] = [];
   let [season, round, nothing, isGood] = [0, 0, 0, false];
-  const episodes = state.shows[showId]?.episodes ?? [];
+  const episodes = episodesOf(state, showId);
   const isOnlySeason = episodes.at(0)?.season === episodes.at(-1)?.season;
   for (const episode of episodes) {
     if (episode.season !== season) [season, round, nothing, isGood] = [episode.season, 0, 0, false];
@@ -333,7 +367,7 @@ function onOffer(state: State, showId: string): Set<Episode> {
 
 /** The episodes of a show from one on, without end: after the last comes the first. */
 function* everything(state: State, showId: string, from: EpisodeNumber | undefined): Generator<Episode, undefined> {
-  const episodes = state.shows[showId]?.episodes ?? [];
+  const episodes = episodesOf(state, showId);
   if (!episodes.length) return;
   const first = from ? episodes.findIndex((episode) => order(episode, from) >= 0) : 0;
   for (let at = Math.max(0, first); ; at = (at + 1) % episodes.length) yield episodes[at]!;
@@ -360,7 +394,7 @@ function take(episodes: Iterable<Episode>, count: number): Episode[] {
 }
 
 function after(state: State, showId: string, passed: EpisodeNumber): EpisodeNumber | null {
-  const episodes = state.shows[showId]?.episodes ?? [];
+  const episodes = episodesOf(state, showId);
   const next = episodes.find((episode) => order(episode, passed) > 0) ?? episodes[0];
   return next ? { season: next.season, episode: next.episode } : null;
 }

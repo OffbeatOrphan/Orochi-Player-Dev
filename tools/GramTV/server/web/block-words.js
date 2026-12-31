@@ -43,9 +43,10 @@ export function blockTitle(block) {
 }
 
 /** `✓ S1 E4`, the check green, once Codename: Kaiju came up with a video for it. */
-export function episodeMark({ season, episode, title, checked, used }, withTitle = false) {
+export function episodeMark({ season, episode, title, checked, used, picked }, withTitle = false) {
   const mark = make('span', { className: used ? 'episode used' : 'episode', title });
   if (checked) mark.append(make('span', { className: 'good', role: 'img', ariaLabel: 'Checked:' }, '✓'), ' ');
-  mark.append(withTitle ? `Season ${season}, episode ${episode}: ${title}` : `S${season} E${episode}`);
+  const label = withTitle ? `Season ${season}, episode ${episode}: ${title}` : `S${season} E${episode}`;
+  mark.append(picked ? `${label} (picked)` : label);
   return mark;
 }

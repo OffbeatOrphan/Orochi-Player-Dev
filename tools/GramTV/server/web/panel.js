@@ -33,6 +33,8 @@ export function makePanel(place, week, on) {
   const art = make('div', { className: 'panel-poster' });
   const name = make('h2', { id: 'panel-name' });
   const about = messageLine();
+  const openShow = make('button', { type: 'button', className: 'second-button show-open-btn', onclick: () => draft && on.openShow(draft.show, draft.block) }, 'Seasons & episodes');
+  const pickedBox = make('div', { className: 'picked-box', hidden: true });
   const marks = make('div', { className: 'panel-marks' });
   const standing = make('div', { className: 'standing' });
   const mustSee = make('button', { type: 'button', className: 'mark clock', title: MUST_WATCH, onclick: () => touch({ mustSee: !draft.mustSee }) }, icon('clock'), 'Must-watch');
@@ -54,9 +56,13 @@ export function makePanel(place, week, on) {
   const remove = make('button', { type: 'button', className: 'second-button take-off', onclick: takeOff }, icon('close'), removeText);
   const everywhere = make('details', { className: 'everywhere' });
 
+  const panelHead = make('div', { className: 'panel-head', title: 'See seasons and episodes', onclick: () => draft && on.openShow(draft.show, draft.block) }, art, make('div', {}, name, about));
+
   place.append(
     make('button', { type: 'button', className: 'round-button close', ariaLabel: 'Close', title: 'Close', onclick: () => shut() }, icon('close')),
-    make('div', { className: 'panel-head' }, art, make('div', {}, name, about)),
+    panelHead,
+    openShow,
+    pickedBox,
     // First what is looked for most: how to be rid of it.
     make('div', { className: 'panel-first' }, remove, another),
     everywhere,
@@ -153,6 +159,19 @@ export function makePanel(place, week, on) {
       scope.press((isForAll) => isForAll === draft.isForAll);
       standing.replaceChildren(...tell(block));
     } else standing.replaceChildren();
+
+    openShow.textContent = block && !isOver ? 'Seasons, episodes & pick…' : 'Seasons & episodes…';
+    if (block?.pick && !isOver) {
+      const pickedEp = info?.episodes.find(({ season, episode }) => season === block.pick.season && episode === block.pick.episode);
+      pickedBox.hidden = false;
+      pickedBox.replaceChildren(
+        make('span', {}, `Picked: S${block.pick.season} E${block.pick.episode}${pickedEp ? ` — ${pickedEp.title}` : ''}`),
+        make('button', { type: 'button', className: 'link', onclick: () => on.clearPick(block) }, 'Clear'),
+      );
+    } else {
+      pickedBox.hidden = true;
+      pickedBox.replaceChildren();
+    }
 
     if (document.activeElement !== start) start.value = timeAt(draft.start);
     if (document.activeElement !== until) until.value = timeAt(end);

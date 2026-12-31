@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { Clock } from './clock.ts';
 import type { Hub, HubEpisode, HubProblem } from './hub.ts';
-import { ahead, checkKey, endsAt, hasNothing } from './schedule.ts';
+import { ahead, checkKey, endsAt, episodesOf, hasNothing } from './schedule.ts';
 import type { Ahead, Block, Check } from './schedule.ts';
 import type { State, Store } from './store.ts';
 
@@ -221,8 +221,8 @@ export class LockIn {
         candidates.push({ showId: block.showId, season: unknown.season, episode: unknown.episode });
       }
       if (undecided.has(block.showId)) continue;
-      const planned = episodes.map(({ season, episode, title }) => ({ season, episode, title, used: false }));
-      done.push({ ...block, lock: { episodes: planned, nothing: hasNothing(state, block.showId) } });
+      const planned = episodes.map(({ checked: _, ...episode }) => ({ ...episode, used: false }));
+      done.push({ ...block, lock: { episodes: planned, nothing: !episodes.length && hasNothing(state, block.showId) } });
     }
     if (done.length) {
       this.#store.note((state) => {
@@ -283,8 +283,9 @@ function open(state: State, ids: string[], isRunning: boolean, now: number, wait
 }
 
 /** The episodes of a show, first those that were passed over, then those whose answer is the oldest. */
-function longestNotAsked({ shows, lockIn }: State, showId: string): string[] {
-  const keys = shows[showId]!.episodes.map((episode) => checkKey(showId, episode));
+function longestNotAsked(state: State, showId: string): string[] {
+  const { lockIn } = state;
+  const keys = episodesOf(state, showId).map((episode) => checkKey(showId, episode));
   return keys.sort((a, b) => (lockIn.checks[a]?.at ?? 0) - (lockIn.checks[b]?.at ?? 0));
 }
 

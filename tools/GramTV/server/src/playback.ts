@@ -486,6 +486,8 @@ export class Playback {
     this.#store.note((state) => {
       const { blocks, playback } = state;
       this.#use(state, play);
+      const show = state.shows[play.showId];
+      if (show) show.seen[`${play.season}:${play.episode}`] = dateOf(this.#clock.now());
       playback.silent = null;
       update(playback, play.playId, { status: 'started', at: this.#clock.now(), before: takeRow(playback, play) });
       if (play.blockId !== null && playback.owed === play.blockId) playback.owed = null;

@@ -7,6 +7,7 @@ export interface MadeUpShow {
   name: string;
   year?: string;
   runtime?: string;
+  description?: string;
   /** How many episodes each season has. */
   seasons: number[];
   /** Episodes on top of those, as the site writes them. */
@@ -39,7 +40,8 @@ export class StandInTitles {
         season: season + 1,
         episode: at + 1,
         name: `${show.name} ${season + 1}x${at + 1}`,
-        released: '1990-01-01T00:00:00.000Z',
+        overview: `About ${show.name} ${season + 1}x${at + 1}.`,
+        released: `199${season}-0${Math.min(9, at + 1)}-15T00:00:00.000Z`,
       })),
     );
     json({
@@ -48,6 +50,7 @@ export class StandInTitles {
         name: show.name,
         releaseInfo: show.year,
         runtime: show.runtime ?? '22 min',
+        description: show.description ?? `The story of ${show.name}.`,
         videos: [{ season: 0, episode: 1, name: 'A special' }, ...videos, ...(show.more ?? [])],
       },
     });

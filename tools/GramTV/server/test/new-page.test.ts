@@ -762,3 +762,49 @@ test('the cards are saved as they are typed, and the TV gets them', { skip }, as
   await until(() => page.run(`document.querySelector('[name=signature]')?.value === '<i>The lamp shop</i>'`));
   assert.deepEqual(page.errors, []);
 });
+
+test('the show page shows info, sets where to start, skips a season, checks an episode, and picks one for a slot', { skip }, async (t) => {
+  const h = await home(t, { checkPauseMs: 0 });
+  await h.connect();
+  const block = await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  const page = await browse(t, h.url);
+
+  // Open the block's panel, then open the show page.
+  await press(page, `#block-${block.id}`);
+  await page.click('Seasons, episodes & pick…', '#panel');
+  await page.shows('The story of The Lamp Makers.');
+  await page.shows('About The Lamp Makers 1x1.');
+  await page.shows('Slot: Tuesday, 9:00 to 10:00 AM');
+
+  // Switch to Season 2 and start at Season 2, Episode 2.
+  await page.click('Season 2', '#show');
+  await page.shows('The Lamp Makers 2x2');
+  await press(page, '#show .episode-row:nth-child(2) .second-button');
+  await page.shows('Next up for The Lamp Makers: Season 2, episode 2.');
+  await until(async () => (await h.get(`/api/show?id=${LAMPS.id}`)).body.next.season === 2);
+
+  // Check an episode live right from the show page.
+  await press(page, '#show .episode-row:nth-child(2) .link');
+  await page.shows('✓ Ready');
+
+  // Skip Season 1 via its switch.
+  await page.click('Season 1', '#show');
+  await press(page, '[name="skip-season-1"]');
+  await page.shows('Season 1 of The Lamp Makers is skipped.');
+  assert.deepEqual((await h.get(`/api/show?id=${LAMPS.id}`)).body.skipped, [1]);
+
+  // Pick a specific episode (Season 1, Episode 3) for Tuesday's slot.
+  await press(page, '#show .episode-row:nth-child(3) .main-button');
+  await page.shows('Picked for Tuesday, 9:00 to 10:00 AM: Season 1, episode 3.');
+  await page.shows('Picked to play first: Season 1, Episode 3');
+  assert.deepEqual((await h.get(`/api/blocks?from=${TUESDAY}`)).body.blocks[0].pick, { season: 1, episode: 3, used: false });
+
+  // Closing the show page with Escape returns to the panel, showing the picked episode with Clear.
+  await key(page, 'Escape', 'Escape', 27);
+  assert.equal(await page.run(`document.querySelector('#show').hidden`), true);
+  await page.shows('Picked: S1 E3 — The Lamp Makers 1x3');
+  await page.click('Clear', '#panel');
+  await page.shows('Tuesday, 9:00 to 10:00 AM is back to normal order.');
+  assert.equal((await h.get(`/api/blocks?from=${TUESDAY}`)).body.blocks[0].pick, undefined);
+  assert.deepEqual(page.errors, []);
+});

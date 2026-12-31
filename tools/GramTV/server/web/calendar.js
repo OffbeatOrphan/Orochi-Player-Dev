@@ -16,6 +16,7 @@ import { loadPlan, planNow, starButton } from './plan.js';
 import { posterCards } from './poster.js';
 import { loadNet, netRow, onNet, ringButton, turn } from './safety-net.js';
 import { say } from './said.js';
+import { makeShowPage } from './show.js';
 import { inTheWay, spanOn, usualLength } from './times.js';
 
 /** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view needs. */
@@ -82,9 +83,20 @@ $('calendar').append(needs, toolbar, line, shown);
 
 const chooser = makeChooser({ box: $('search'), place: $('found'), shows: () => last?.shows ?? [], pick });
 const builder = weekBuilder(chooser, propose);
+const showPage = makeShowPage($('show'), { changed: refresh, takeBack });
 const panel = makePanel(panelPlace, () => ({ ...last, monday: mondayOf(date), day: view === 'day' ? date : null }), {
   change,
   preview: draw,
+  openShow: (show, block) => showPage.open(show, block),
+  async clearPick(block) {
+    try {
+      const { undo } = await post('/api/blocks/pick', { id: block.id, season: null, episode: null });
+      say(`${weekday(block.date)}, ${timesOf(block)} is back to normal order.`, () => takeBack(undo));
+    } catch (error) {
+      say(error.message, null, 'bad');
+    }
+    await refresh();
+  },
   another: (block) =>
     chooser.ask({
       title: `What is on instead of ${block.show}?`,
@@ -412,7 +424,7 @@ addEventListener('keydown', (event) => {
   if (event.key !== 'Delete' && event.key !== 'Backspace') return;
   // In a field it is about what is typed. The search box has nothing to lose while it is empty.
   const isTyping = event.target.matches?.('input, select') && !(event.target === $('search') && !event.target.value);
-  if (isTyping || document.querySelector('dialog[open]') || !$('found').hidden) return;
+  if (isTyping || document.querySelector('dialog[open]') || !$('found').hidden || !$('show').hidden) return;
   const focused = /^block-(.+)$/.exec(document.activeElement?.id ?? '')?.[1];
   const ids = selected.length ? selected : [panel.editing ?? focused];
   const blocks = last ? blocksOf(ids) : [];
@@ -537,6 +549,7 @@ async function refresh() {
     if (isNewShelf) drawShelf();
     line.say('');
     panel.update();
+    showPage.sync(last.blocks);
     draw();
   } catch (error) {
     line.say(error.message, 'bad');

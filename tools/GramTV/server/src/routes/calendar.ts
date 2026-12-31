@@ -10,7 +10,7 @@ import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
 import { weekOf } from '../repeat.ts';
 import type { Changed, WeekBlock } from '../repeat.ts';
-import { ahead, blocksBetween, copy, endsAt, minutesOf, nextEpisode, overlap, startsAt } from '../schedule.ts';
+import { ahead, blocksBetween, copy, endsAt, minutesOf, nextEpisode, order, overlap, startsAt } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
@@ -25,7 +25,7 @@ const MOST_BLOCKS = 5_000;
 const MOST_AT_ONCE = 340;
 const MOST_CHANGES = 50;
 
-export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Parts): Routes {
+export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, playback }: Parts): Routes {
   /** The newest changes, which can be taken back one by one, each with what repeated every week before it. */
   const changes: (Changed & { undo: string; repeated: State['repeat'] })[] = [];
 
@@ -58,8 +58,10 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Pa
     if (new Set(named).size !== named.length) throw new Refusal(400, 'One block is named twice.');
     const blocks = wanted.map((block): Block => {
       const old = there.get(block.id as string);
-      if (old && isDeepStrictEqual({ ...block, lock: old.lock }, { lock: undefined, ...old })) return old;
-      return { ...block, id: old?.id ?? randomUUID() };
+      if (old && isDeepStrictEqual({ ...block, lock: old.lock, pick: old.pick }, { lock: undefined, pick: undefined, ...old })) return old;
+      // An episode that was chosen for it stays, wherever it goes.
+      const pick = old?.showId === block.showId ? old.pick : undefined;
+      return { ...block, id: old?.id ?? randomUUID(), ...(pick && { pick }) };
     });
     const fresh = blocks.filter((block) => there.get(block.id) !== block);
     if (fresh.some((block) => endsAt(block) <= now)) throw new Refusal(400, 'That time is over already.');
@@ -138,6 +140,14 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Pa
     return { from, to };
   }
 
+  /** Drops what is prepared for a show when its next episode changed. */
+  function dropIfChanged(showId: string): void {
+    const offered = playback.offered;
+    if (!offered || offered.showId !== showId) return;
+    const wanted = nextEpisode(store.state, offered);
+    if (!wanted || order(wanted, offered) !== 0) playback.drop();
+  }
+
   return {
     'GET /api/shows': async ({ query }) => {
       const words = textOf(query.get('search'), 100);
@@ -147,11 +157,103 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Pa
 
     'GET /api/show': async ({ query }) => {
       const { id, show } = await showOf(titles, query.get('id'));
-      const { name, year, episodes } = show;
-      const state = { ...store.state, shows: { [id]: show } };
+      const { name, year, episodes, skipped, seen } = show;
+      const state = { ...store.state, shows: { ...store.state.shows, [id]: show } };
       const next = nextEpisode(state, { showId: id, blockId: null })!;
       const breakMinutes = store.state.settings.upNextMs / 60_000;
-      return { id, name, year, minutes: minutesOf(show), breakMinutes, episodes, next: { season: next.season, episode: next.episode } };
+      const checks: Record<string, boolean> = {};
+      const prefix = `${id}:`;
+      for (const [key, { available }] of Object.entries(store.state.lockIn.checks)) {
+        if (key.startsWith(prefix)) checks[key.slice(prefix.length)] = available;
+      }
+      const wantsAbout = query.get('about') === '1' || query.get('about') === 'true';
+      const aboutInfo = wantsAbout ? await titles.about(id).catch(() => null) : null;
+      return {
+        id,
+        name,
+        year,
+        minutes: minutesOf(show),
+        breakMinutes,
+        episodes,
+        next: { season: next.season, episode: next.episode },
+        skipped: [...skipped],
+        seen: { ...seen },
+        checks,
+        ...(wantsAbout && { about: { text: aboutInfo?.text ?? '', episodes: aboutInfo ? Object.fromEntries(aboutInfo.episodes) : {} } }),
+      };
+    },
+
+    /** Sets which episode a show goes on with next. */
+    'POST /api/show/start': async ({ body: { showId, season, episode } }) => {
+      const { id, show } = await showOf(titles, showId);
+      if (!isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
+      if (!show.episodes.some((item) => item.season === season && item.episode === episode)) {
+        throw new Refusal(404, 'That episode is not in this show.');
+      }
+      const now = clock.now();
+      const previous = store.state.pointers[id] ?? null;
+      const next = store.change((state) => {
+        state.shows[id] ??= show;
+        if (state.shows[id]!.skipped.includes(season)) {
+          throw new Refusal(400, `Season ${season} is skipped. Turn it back on first.`);
+        }
+        state.pointers[id] = { season, episode };
+        unlockShow(state, id, now);
+        return nextEpisode(state, { showId: id, blockId: null })!;
+      });
+      dropIfChanged(id);
+      return { next: { season: next.season, episode: next.episode }, previous };
+    },
+
+    /** Sets which seasons of a show are skipped in normal order. */
+    'POST /api/show/skip': async ({ body: { showId, skipped } }) => {
+      const { id, show } = await showOf(titles, showId);
+      const seasons = new Set(show.episodes.map(({ season }) => season));
+      if (!Array.isArray(skipped) || !skipped.every((season) => typeof season === 'number' && Number.isInteger(season) && seasons.has(season))) {
+        throw new Refusal(400, 'Choose seasons of this show.');
+      }
+      const clean = [...new Set(skipped)].sort((a, b) => a - b);
+      if (clean.length >= seasons.size) throw new Refusal(400, 'Keep at least one season.');
+      const now = clock.now();
+      const previousSkipped = [...(store.state.shows[id]?.skipped ?? [])];
+      const previousPointer = store.state.pointers[id] ?? null;
+      const next = store.change((state) => {
+        state.shows[id] = { ...(state.shows[id] ?? show), skipped: clean };
+        delete state.lockIn.looks[id];
+        if (state.pointers[id] && clean.includes(state.pointers[id]!.season)) {
+          const moved = nextEpisode(state, { showId: id, blockId: null });
+          if (moved) state.pointers[id] = { season: moved.season, episode: moved.episode };
+        }
+        unlockShow(state, id, now);
+        return nextEpisode(state, { showId: id, blockId: null })!;
+      });
+      dropIfChanged(id);
+      return { skipped: clean, next: { season: next.season, episode: next.episode }, previousSkipped, previousPointer };
+    },
+
+    /** Picks one episode for a specific block, or clears its pick when season and episode are null. */
+    'POST /api/blocks/pick': ({ body: { id, season = null, episode = null } }) => {
+      const now = clock.now();
+      const before = store.state.blocks.find((block) => block.id === id);
+      if (!before) throw new Refusal(404, GONE);
+      if (endsAt(before) <= now) throw new Refusal(400, 'That time is over already.');
+      const clearing = season === null && episode === null;
+      if (!clearing) {
+        if (!isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
+        const show = store.state.shows[before.showId];
+        if (!show?.episodes.some((item) => item.season === season && item.episode === episode)) {
+          throw new Refusal(404, 'That episode is not in this show.');
+        }
+      }
+      const { lock: _, pick: __, ...base } = before;
+      const after: Block = clearing ? base : { ...base, pick: { season, episode, used: false } };
+      const block = store.change((state) => {
+        state.blocks = state.blocks.map((item) => (item.id === id ? after : item));
+        state.lockIn.asked = state.lockIn.asked.filter((asked) => asked !== id);
+        return shown(state, [after], now)[0]!;
+      });
+      if (playback.offered?.blockId === id) playback.drop();
+      return { block, undo: canUndo([before], [after]) };
     },
 
     'GET /api/blocks': ({ query }) => {
@@ -289,7 +391,7 @@ export async function showOf(titles: Titles, id: unknown): Promise<{ id: string;
 function shown(state: State, blocks: Block[], now: number) {
   const episodes = ahead(state, now);
   return blocks.map((block) => {
-    const { id, showId, date, start, end, mustSee, lock } = block;
+    const { id, showId, date, start, end, mustSee, pick, lock } = block;
     const { name, year } = state.shows[showId]!;
     const again = lock?.nothing && endsAt(block) > now ? state.lockIn.looks[showId]?.at : undefined;
     return {
@@ -301,6 +403,7 @@ function shown(state: State, blocks: Block[], now: number) {
       start,
       end,
       mustSee,
+      ...(pick && { pick }),
       over: endsAt(block) <= now,
       lock: lock?.nothing ? 'nothing' : lock ? 'locked' : isWaiting(state, block, now) ? 'checking' : 'open',
       /** When a flagged block has its next look. */
@@ -325,6 +428,18 @@ function isOnAlready(name: string, { date, start, end }: Block): string {
 function onTheClock(time: string): string {
   const hour = Number(time.slice(0, 2));
   return `${hour % 12 || 12}${time.slice(2)} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+/** Unlocks future blocks of a show that have not started yet, keeping remembered checks. */
+function unlockShow(state: State, showId: string, now: number): void {
+  const unlocked = new Set<string>();
+  state.blocks = state.blocks.map((block) => {
+    if (block.showId !== showId || !block.lock || endsAt(block) <= now || state.playback.shown.includes(block.id)) return block;
+    unlocked.add(block.id);
+    const { lock: _, ...open } = block;
+    return open;
+  });
+  if (unlocked.size) state.lockIn.asked = state.lockIn.asked.filter((id) => !unlocked.has(id));
 }
 
 function siteAway(error: unknown): never {

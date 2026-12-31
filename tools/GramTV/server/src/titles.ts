@@ -19,10 +19,21 @@ export interface Show {
   minutes: number | null;
   /** For one without: how long the last episode was that the TV played. */
   played: number | null;
+  /** The seasons that are never played, looked for or locked in. */
+  skipped: number[];
+  /** When each episode was on last, by `1:2`, as a date. */
+  seen: Record<string, string>;
   /** First to last, without specials and without those that were not shown yet. */
   episodes: Episode[];
   /** When this list was fetched. */
   fetchedAt: number;
+}
+
+/** What the page of a show tells besides: texts of the site, only cut to length. They are not kept in the state. */
+export interface About {
+  text: string;
+  /** By `1:2`. A date or a text that the site does not have is empty. */
+  episodes: Map<string, { date: string; text: string }>;
 }
 
 export interface Found {
@@ -41,6 +52,10 @@ const HOUR = 60 * 60_000;
 const OLD_AFTER = 7 * 24 * HOUR;
 /** The newest answers that are kept in memory for an hour: searches, and shows that nobody put on yet. */
 const MOST_KEPT = 200;
+const MOST_ABOUTS = 10;
+/** So much of a text from the site is shown. */
+const ABOUT_LETTERS = 800;
+const EPISODE_LETTERS = 300;
 
 /** The site with the shows did not answer. */
 export class TitlesAway extends Error {}
@@ -55,8 +70,9 @@ export class Titles {
   readonly #url: string;
   readonly #base: URL;
   readonly #site?: SiteOptions;
-  readonly #searches = new Recent<Found[]>();
-  readonly #shows = new Recent<Show | null>();
+  readonly #searches = new Recent<Found[]>(MOST_KEPT);
+  readonly #shows = new Recent<Show | null>(MOST_KEPT);
+  readonly #abouts = new Recent<About>(MOST_ABOUTS);
   /** When each show's list was last asked for to make it new. */
   readonly #renewedAt = new Map<string, number>();
 
@@ -96,8 +112,25 @@ export class Titles {
     if (!kept || now - kept.fetchedAt < OLD_AFTER || now - (this.#renewedAt.get(id) ?? 0) < HOUR) return;
     this.#renewedAt.set(id, now);
     this.#fetch(id)
-      .then((show) => show && this.#store.note((state: State) => (state.shows[id] = { ...show, played: state.shows[id]?.played ?? null })))
+      .then((show) => show && this.#store.note((state: State) => (state.shows[id] = { ...show, ...ownOf(state.shows[id]) })))
       .catch(() => console.log(`The episode list of ${id} could not be made new. The old one stays.`));
+  }
+
+  /** What a show and its episodes are about, asked for when somebody opens its page. */
+  about(id: string): Promise<About> {
+    return this.#abouts.get(id, this.#clock.now(), async () => {
+      const meta = field(await this.#ask(`/meta/series/${id}.json`), 'meta');
+      const episodes: About['episodes'] = new Map();
+      const videos = field(meta, 'videos');
+      for (const video of Array.isArray(videos) ? videos : []) {
+        const [season, episode] = [field(video, 'season'), field(video, 'episode')];
+        if (!isCount(season) || !isCount(episode)) continue;
+        const released = Date.parse(String(field(video, 'released') ?? ''));
+        const text = textOf(field(video, 'overview'), EPISODE_LETTERS) || textOf(field(video, 'description'), EPISODE_LETTERS);
+        episodes.set(`${season}:${episode}`, { date: Number.isNaN(released) ? '' : new Date(released).toISOString().slice(0, 10), text });
+      }
+      return { text: textOf(field(meta, 'description'), ABOUT_LETTERS), episodes };
+    });
   }
 
   /** An episode of a show played, and the TV told how long it is. */
@@ -113,7 +146,7 @@ export class Titles {
     const name = nameOf(meta);
     const episodes = this.#episodes(field(meta, 'videos'));
     if (!name || !episodes.length) return null;
-    return { name, year: yearOf(meta), minutes: minutesOf(field(meta, 'runtime')), played: null, episodes, fetchedAt: this.#clock.now() };
+    return { name, year: yearOf(meta), minutes: minutesOf(field(meta, 'runtime')), played: null, skipped: [], seen: {}, episodes, fetchedAt: this.#clock.now() };
   }
 
   #episodes(videos: unknown): Episode[] {
@@ -136,8 +169,18 @@ export class Titles {
   }
 }
 
+/** What of a show is from this home, and stays when its list is made new. */
+function ownOf(show: Show | undefined): Pick<Show, 'played' | 'skipped' | 'seen'> {
+  return { played: show?.played ?? null, skipped: show?.skipped ?? [], seen: show?.seen ?? {} };
+}
+
 /** Answers of the last hour. One that failed is not kept. */
 class Recent<T> {
+  readonly #most: number;
+  constructor(most: number) {
+    this.#most = most;
+  }
+
   readonly #kept = new Map<string, { at: number; answer: Promise<T> }>();
 
   get(name: string, now: number, ask: () => Promise<T>): Promise<T> {
@@ -147,7 +190,7 @@ class Recent<T> {
     entry.answer.catch(() => this.#kept.get(name) === entry && this.#kept.delete(name));
     this.#kept.delete(name);
     this.#kept.set(name, entry);
-    if (this.#kept.size > MOST_KEPT) this.#kept.delete(this.#kept.keys().next().value!);
+    if (this.#kept.size > this.#most) this.#kept.delete(this.#kept.keys().next().value!);
     return entry.answer;
   }
 }
