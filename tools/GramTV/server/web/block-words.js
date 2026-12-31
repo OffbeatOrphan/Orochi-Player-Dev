@@ -49,8 +49,3 @@ export function episodeMark({ season, episode, title, checked, used }, withTitle
   mark.append(withTitle ? `Season ${season}, episode ${episode}: ${title}` : `S${season} E${episode}`);
   return mark;
 }
-
-/** One colour for each show, so that a week can be read at a glance. */
-export function hueOf(showId) {
-  return Math.round(((Number(showId.replace(/\D/g, '')) * 0.618034) % 1) * 360);
-}

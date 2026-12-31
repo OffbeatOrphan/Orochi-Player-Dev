@@ -266,6 +266,7 @@ test('a block is dragged to another time and day, and its lower edge makes it lo
 
   // Near the end of another one it begins right there.
   await pull(page, [await at('2026-03-05', '12:15'), await at('2026-03-04', '13:00'), await at(TUESDAY, '14:46')]);
+  await page.shows('Moved: Ferry Lane, Tuesday, 2:25 to 2:55 PM.');
   await becomes(h, [other, `${TUESDAY} 14:25-14:55 Ferry Lane`]);
   assert.equal((await h.get('/api/blocks')).body.blocks[1].id, block.id);
   await page.click('Undo');

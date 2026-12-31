@@ -16,13 +16,13 @@ tools/GramTV/server/gramtv.sh install
 
 It starts now, and with the computer from then on. Then open `http://<that computer>:1350` and:
 
-1. Under **Codename: Kaiju**, paste the install link of a Biome that only this TV uses. The TV gets its videos from the address in this link, so it has to be the one on the home network, not `localhost`.
-2. In the week, click a free time, choose a show, and give it its times. An end before the start is on the next day. A click on a block changes it or takes it off.
-3. **Copy** at a day and **Copy Week** repeat what is there on as many days or weeks as you tick. When something is in the way, the page says what goes before anything changes.
-4. **Lock In** checks in the background that Codename: Kaiju comes up with a video for every episode of the week, day or month that is shown, as if somebody pressed play on each. A block with a green check is ready; one with a red frame has nothing to play for now, and is looked at again by itself after an hour and then once a day. The page says how long it still takes, and holds the rest after each check.
-5. Put a few shows in the **safety net**. They take turns, one episode each, when nothing is scheduled and when a show fails again and again. Without them the TV can have nothing to play.
+1. Under **Settings**, paste the install link of a Biome that only this TV uses. The TV gets its videos from the address in this link, so it has to be the one on the home network, not `localhost`.
+2. Click **Build my week** and pick the shows. A star makes one a favorite, for the peak hours and more often. A clock makes it must-watch, on at a time you set. Choose from when to when the TV is watched, and the whole week stands there as a proposal: a click on a show swaps it, **Shuffle** makes another one. Then put it on the schedule. With **Repeat every week** on, the weeks to come fill themselves, four ahead, and are locked in.
+3. Change what you like. A click on a free time asks for a show. A click on a block shows its days, time and length, and each choice counts at once. Blocks can be dragged, and pulled at their lower edge. **Undo** and Ctrl+Z take back one change after the other. While the weeks repeat, a change is for its week only, until you click **From now on**.
+4. Give a few shows a life ring: they are the **safety net**. They take turns, one episode each, when nothing is scheduled and when a show fails again and again. Without them the TV can have nothing to play.
+5. **Lock In** checks in the background that Codename: Kaiju comes up with a video for every episode of the week, day or month that is shown, as if somebody pressed play on each. A block with a green check is ready; one with a red cross has nothing to play for now, and is looked at again by itself after an hour and then once a day. The line beside it says what it looks for, how many are ready and how long it still takes.
 
-**Now playing** at the top shows what the TV does and its last problems, and has three buttons: Skip Episode, Switch Now (to what the schedule says at this moment) and the subtitles. Under **Cards on the TV** are the greetings, the signature and the break between episodes.
+The bar at the bottom shows what the TV does. It can skip the episode, go to what the schedule has for this moment, and turn the subtitles on or off; its last problems are behind it. Under **Settings** are also the greetings and the signature of the cards, the break between episodes, and the rest after each check.
 
 | Command | What it does |
 |---|---|
@@ -63,14 +63,16 @@ The types are for the editor and for `tsc --noEmit`. For the latter, install `ty
 |---|---|
 | `main.ts` | Starts it with the settings from outside. |
 | `src/` | The modules of API.md, and `app.ts`, which puts them together. `http.ts` is who may ask, `ask.ts` reads what others answer. |
-| `src/routes/` | `calendar.ts`: shows, blocks, copies and the check of an episode. `lockin.ts`: Lock In and its pace. `now.ts`: the Now Playing bar. `settings.ts`: the install link, the safety net and the cards. `tv.ts`: the TV's calls. |
-| `web/` | `index.html` holds one element for each part of the page, and the script of the same name fills it. `page.js` is what all of them use, `show-picker.js` the search by name. `calendar.js` puts the calendar together from `day-grid.js` (week and day), `month.js`, `block-form.js`, `copy-form.js` and `lockin.js`; `calendar.css` is its look. |
+| `src/routes/` | `calendar.ts`: shows, blocks, copies and the check of an episode. `lockin.ts`: Lock In and its pace. `now.ts`: the Now Playing bar. `settings.ts`: the install link, the safety net and the cards. `plan.ts`: what Build my week keeps. `tv.ts`: the TV's calls. |
+| `web/` | Plain HTML, CSS and JavaScript, and Inter, the letters of Orochi Player, with its licence. `calendar.js` puts the main page together: `day-grid.js` (week and day), `month.js`, `panel.js` (one show or block), `chooser.js` with `search.js` (choosing a show), `builder.js` and `build-week.js` (Build my week: its first step, and the proposal), `copy.js`, `lockin.js` and `drag.js`. `now.js` is the bar at the bottom, `settings.js` the settings page. `plan.js` and `safety-net.js` hold the marks of the shows, `layers.js` closes what is open, `said.js` says what was done and undoes it, `times.js` finds free times, `page.js` is what all of them use. |
 | `test/harness/` | What a test starts with: `home(t)` gives the real server on a free port, a stand-in Hub with an answer of its own for each episode, stand-ins of Cinemeta and of the OpenSubtitles add-on with made-up shows and subtitles, a clock the test sets, and a folder of its own. `StandInTv` plays the TV's part by itself. `browse(t, url)` opens the page in Chrome. |
 
 What the modules promise each other:
 
-- `schedule.ts` works on the state it is given. `blockAt` is what is on at a moment, `nextEpisode` what a show goes on with, and `pass` moves it on once an episode was used. `ahead` is the same rule for every block to come: the page shows it, and Lock In checks it. `onOffer` is the one place that says which episodes of a show come into question, and so what is passed over.
+- `schedule.ts` works on the state it is given. `blockAt` is what is on at a moment, `blockFor` the block an episode that begins then belongs to, `nextEpisode` what a show goes on with, and `pass` moves it on once an episode was used. `ahead` is the same rule for every block to come: the page shows it, and Lock In checks it. `onOffer` is the one place that says which episodes of a show come into question, and so what is passed over.
 - `lockin.ts` keeps no list of what is left to check: it asks `ahead` again after each answer, so a changed schedule, a restart and an episode that played meanwhile need nothing of their own.
+- `repeat.ts` fills the weeks to come from the week that repeats, and only where they are free. `onward` makes one change count in all of them.
+- `routes/calendar.ts` changes the schedule in one place, `change`: all of it or nothing, and it remembers how to take it back.
 - `playback.ts` decides whose turn it is in one place, `#inTurn`. It asks `schedule.ts` for the episode and `hub.ts` for its video. A show of the safety net has no block, also when it stands in for one. `safetyNet` in the state is the order of their turns: `#use` puts a show at its end.
 - `remote.ts` is the TV as the page sees it: its heartbeats, and which button was heard and done. `current` is the one answer to what the TV has.
 - `hub.ts` has one queue. `hunt` is for the TV and goes first; from then on, `available` waits until playback calls `release`.
