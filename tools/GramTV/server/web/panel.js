@@ -19,7 +19,7 @@ const REST_MS = 700;
 /**
  * `week()` gives what is on: `{ monday, day, blocks, today, time }`; `day` is the one day that is shown, or null. `on`
  * has what the panel needs: `change(put, remove, text)`, `preview()` when that changed, `another()` for a click on
- * "Another show", and `shut()`.
+ * "Another show", `removeShow(show, to)` for all of its blocks up to a date, or for good without one, and `shut()`.
  */
 export function makePanel(place, week, on) {
   /** `{ show, info, block, days, start, isStartChosen, length, end, mustSee, isForAll }`, null while it is closed. */
@@ -50,11 +50,16 @@ export function makePanel(place, week, on) {
   const add = make('button', { type: 'button', className: 'main-button', onclick: put });
   const paint = make('p', { className: 'quiet' }, 'Or click or drag in the week, as often as you like.');
   const another = make('button', { type: 'button', className: 'second-button', onclick: () => on.another(draft.block) }, 'Another show');
-  const remove = make('button', { type: 'button', className: 'danger', onclick: takeOff }, 'Take it off');
+  const removeText = make('span', {});
+  const remove = make('button', { type: 'button', className: 'second-button take-off', onclick: takeOff }, icon('close'), removeText);
+  const everywhere = make('details', { className: 'everywhere' });
 
   place.append(
     make('button', { type: 'button', className: 'round-button close', ariaLabel: 'Close', title: 'Close', onclick: () => shut() }, icon('close')),
     make('div', { className: 'panel-head' }, art, make('div', {}, name, about)),
+    // First what is looked for most: how to be rid of it.
+    make('div', { className: 'panel-first' }, remove, another),
+    everywhere,
     marks,
     standing,
     scope,
@@ -64,7 +69,6 @@ export function makePanel(place, week, on) {
     instead,
     add,
     paint,
-    make('div', { className: 'panel-foot' }, another, remove),
   );
 
   start.oninput = () => start.value && touch({ start: minutesOf(start.value), isStartChosen: true }, REST_MS);
@@ -174,7 +178,8 @@ export function makePanel(place, week, on) {
     for (const element of [another, remove]) element.hidden = block === null;
     add.textContent = dates.length ? `Add to ${daysName(dates)}, ${onTheClock(timeAt(draft.start))} to ${onTheClock(timeAt(end))}` : 'Add';
     add.ariaDisabled = String(trouble.textContent !== '');
-    remove.textContent = block && draft.isForAll && there.length > 1 ? `Take all ${there.length} off` : 'Take it off';
+    everywhere.hidden = block === null;
+    removeText.textContent = block && draft.isForAll && there.length > 1 ? `Take all ${there.length} off` : 'Take it off';
     on.preview();
   }
 
@@ -243,15 +248,30 @@ export function makePanel(place, week, on) {
     return on.change([], blocks.map(({ id }) => id), `Taken off: ${show}, ${daysName(blocks.map(({ date }) => date).sort())}.`);
   }
 
+  /** Two ways to be rid of a show altogether. */
+  function drawEverywhere(show) {
+    const choice = (text, to) =>
+      make('button', { type: 'button', className: 'second-button', onclick: () => (shut(), on.removeShow(show, to)) }, text);
+    everywhere.open = false;
+    everywhere.replaceChildren(
+      make('summary', {}, `Remove ${show.name} everywhere…`),
+      make('div', { className: 'choices' }, choice('Only this week', dayAt(6)), choice('From now on, for good', null)),
+    );
+  }
+
   function begin(show, more) {
     clearTimeout(waiting);
     draft = { show, info: null, block: null, days: [], start: 0, isStartChosen: false, length: habit.length, end: '', mustSee: false, isForAll: false, problem: '', ...more };
     const own = draft;
     place.hidden = false;
     art.replaceChildren(poster(show));
+    drawEverywhere(show);
     marks.replaceChildren(starButton(show, 'Favorite'), mustSee, ringButton(show, 'Safety net'));
     // A show that was picked goes wherever somebody clicks in the week.
-    opened(place, shut, (target) => !draft?.block && target.closest('#schedule .line'));
+    // With Shift, a click on another block selects both.
+    opened(place, shut, (target, { shiftKey }) =>
+      draft?.block ? shiftKey && target.closest('.block') : target.closest('#schedule .line'),
+    );
     draw();
     get(`/api/show?id=${encodeURIComponent(show.id)}`).then(
       (info) => {

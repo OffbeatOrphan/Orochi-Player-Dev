@@ -1055,3 +1055,86 @@ dialog small {
   font-size: 10px;
   line-height: 13px;
 }
+
+/* Taking off */
+.block .off {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgb(19 18 20 / 0.92);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.block:hover .off,
+.block:focus-within .off {
+  opacity: 1;
+}
+
+.block .off:hover {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.dragging .off {
+  display: none;
+}
+
+#panel .take-off {
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 22px;
+  border-color: var(--problem);
+  background: none;
+  color: var(--problem);
+}
+
+#panel .take-off:hover {
+  background: rgb(255 105 97 / 0.16);
+}
+
+.everywhere summary {
+  color: var(--text-soft);
+}
+
+.everywhere .choices {
+  margin-top: 10px;
+}
+
+#selection {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--foot-height) + 80px);
+  z-index: 39;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px 8px 24px;
+  border-radius: 30px;
+  background: var(--higher);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 12px 40px rgb(0 0 0 / 0.5);
+  transform: translateX(-50%);
+}
+
+.panel-first {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.panel-first:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.panel-first .second-button {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 22px;
+}

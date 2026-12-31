@@ -141,6 +141,41 @@ test('from now on is taken back with one Undo, as is the switch itself', async (
   assert.equal(alone.length, 1);
 });
 
+test('a show is taken off everywhere, for a week or for good, also where the week that repeats would bring it back', async (t) => {
+  const h = await home(t);
+  await h.block(FERRY, MONDAY, '09:00-10:00');
+  await h.block(LAMPS, '2026-03-04', '09:00-10:00');
+  await h.block(FERRY, '2026-03-05', '09:00-10:00');
+  await post(h, '/api/repeat', { on: true, from: MONDAY });
+  h.at('2026-03-03 08:00');
+  const before = await schedule(h);
+  const takeOff = (more: object) => post(h, '/api/schedule/remove-show', { showId: FERRY.id, from: MONDAY, ...more });
+
+  const week = await takeOff({ to: '2026-03-08' });
+  // What was on yesterday stays.
+  assert.equal(week.removed, 1);
+  assert.deepEqual(await schedule(h, MONDAY, '2026-03-08'), ['2026-03-02 09:00 Ferry Lane', '2026-03-04 09:00 The Lamp Makers']);
+  assert.equal((await schedule(h)).length, before.length - 1);
+  await post(h, '/api/undo', { undo: week.undo });
+  assert.deepEqual(await schedule(h), before);
+
+  await takeOff({});
+  assert.deepEqual((await schedule(h, '2026-03-03')).filter((block) => block.includes('Ferry')), []);
+  h.at('2026-03-10 08:00');
+  await h.restartServer();
+  assert.deepEqual(await schedule(h, '2026-04-06', '2026-04-12'), ['2026-04-08 09:00 The Lamp Makers']);
+
+  // Without any other show nothing repeats any more, and Undo brings that back too.
+  const last = await post(h, '/api/schedule/remove-show', { showId: LAMPS.id, from: '2026-03-10' });
+  assert.equal(await repeat(h), null);
+  await post(h, '/api/undo', { undo: last.undo });
+  assert.deepEqual(await repeat(h), { until: '2026-04-12' });
+  for (const bad of [{ showId: 'x' }, { from: 'today' }, { to: 'never' }]) {
+    assert.equal((await h.post('/api/schedule/remove-show', { showId: LAMPS.id, from: MONDAY, ...bad })).status, 400);
+  }
+  assert.equal((await h.post('/api/schedule/remove-show', { showId: GARDEN.id, from: MONDAY })).status, 404);
+});
+
 test('the weeks are locked in by themselves, also what is changed from now on', async (t) => {
   const h = await home(t, { checkPauseMs: 0 });
   await h.connect();

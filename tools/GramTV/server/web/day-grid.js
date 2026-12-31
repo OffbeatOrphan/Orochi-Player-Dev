@@ -14,14 +14,14 @@ const USUAL = { from: 8 * HOUR, to: DAY };
 let known = new Map();
 
 /**
- * `act` has what a click does: `place(date, start)` for a free time, `open(block)`, `copyDay(date)` and `showDay(date)`;
+ * `act` has what a click does: `place(date, start)` for a free time, `open(block, event)`, `takeOff(block)`, `copyDay(date)` and `showDay(date)`;
  * and what the mouse begins when it goes down on a block, `move(event, block)`, on its lower edge, `stretch(event, block)`, or on a
  * free time, `paint(event)`.
  * `proposed` are blocks that are not on the schedule yet, and `swap(block)` is a click on one. `preview` is what the
  * picked show would add, `{ show, dates, start, minutes, isTaken }`, or where the mouse drags something, with `spans` of
- * `{ date, from, to }`. `lifted` is the block that is dragged. `detailed` is for one day, with the name of every episode.
+ * `{ date, from, to }`. `lifted` is the block that is dragged, `selected` are the ids of those that a key takes off. `detailed` is for one day, with the name of every episode.
  */
-export function dayGrid({ dates, blocks, proposed = [], preview = null, editing = null, lifted = null, today, time }, act, detailed = false) {
+export function dayGrid({ dates, blocks, proposed = [], preview = null, editing = null, lifted = null, selected = [], today, time }, act, detailed = false) {
   const ghosts = preview?.spans ?? preview?.dates.map((date) => ({ date, from: preview.start, to: preview.start + preview.minutes })) ?? [];
   const spans = [...[...blocks, ...proposed].filter(({ date }) => dates.includes(date)).map(spanOf), ...ghosts.filter(({ date }) => dates.includes(date))];
   const from = Math.floor(Math.min(USUAL.from, ...spans.map((span) => span.from)) / HOUR) * HOUR;
@@ -108,7 +108,7 @@ export function dayGrid({ dates, blocks, proposed = [], preview = null, editing 
     const title = blockTitle(block);
     const button = make(
       'button',
-      { type: 'button', id: `block-${id}`, title, ariaLabel: title, onclick: () => act.open(block), onpointerdown: (event) => over || act.move(event, block) },
+      { type: 'button', id: `block-${id}`, title, ariaLabel: title, onclick: (event) => act.open(block, event), onpointerdown: (event) => over || act.move(event, block) },
       picture(`${id} ${showId}`, { id: showId, name: show }),
       make(
         'span',
@@ -121,7 +121,8 @@ export function dayGrid({ dates, blocks, proposed = [], preview = null, editing 
       lock === 'locked' ? make('span', { className: 'lock good' }, icon('check')) : lock === 'nothing' ? make('span', { className: 'lock bad' }, icon('cross')) : '',
     );
     const edge = over ? '' : make('span', { className: 'edge', title: 'Pull to make it longer or shorter', onpointerdown: (event) => act.stretch(event, block) });
-    return place(make('li', { className: `block ${lock} ${over ? 'over' : ''} ${id === editing ? 'editing' : ''} ${id === lifted ? 'lifted' : ''}` }, button, edge), span.from, span.to);
+    const off = make('button', { type: 'button', className: 'off', title: `Take ${show} off`, ariaLabel: `Take ${show} off, ${weekday(block.date)}, ${timesOf(block)}`, onclick: () => act.takeOff(block) }, icon('close'));
+    return place(make('li', { className: `block ${lock} ${over ? 'over' : ''} ${id === editing || selected.includes(id) ? 'editing' : ''} ${id === lifted ? 'lifted' : ''}` }, button, off, edge), span.from, span.to);
   }
 
   function proposedItem(block) {

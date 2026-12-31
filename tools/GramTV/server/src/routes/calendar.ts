@@ -179,6 +179,30 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Pa
       return { block: blocks[0], undo };
     },
 
+    /**
+     * Takes a show off everywhere from a date on, up to `to` or for good: then it does not come back with the week that
+     * repeats either. What is over stays.
+     */
+    'POST /api/schedule/remove-show': ({ body: { showId, from, to = null } }) => {
+      if (!isShowId(showId)) throw new Refusal(400, 'Choose a show first.');
+      if (!isDate(from) || (to !== null && !isDate(to))) throw new Refusal(400, 'Those are no dates.');
+      const now = clock.now();
+      const before = store.state.repeat;
+      const took = store.state.blocks.filter(
+        (block) => block.showId === showId && block.date >= from && (to === null || block.date <= to) && endsAt(block) > now,
+      );
+      const isRepeated = to === null && (before?.week.some((block) => block.showId === showId) ?? false);
+      if (!took.length && !isRepeated) throw new Refusal(404, 'It is not on the schedule then.');
+      store.change((state) => {
+        const ids = new Set(took.map(({ id }) => id));
+        state.blocks = state.blocks.filter(({ id }) => !ids.has(id));
+        if (!isRepeated) return;
+        const week = state.repeat!.week.filter((block) => block.showId !== showId);
+        state.repeat = week.length ? { ...state.repeat!, week } : null;
+      });
+      return { removed: took.length, undo: canUndo(took, [], before) };
+    },
+
     'POST /api/blocks/remove': ({ body: { id } }) => change([], [id]),
 
     /** Takes back the last change, then the one before it, and so on. */

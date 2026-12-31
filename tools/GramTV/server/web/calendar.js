@@ -51,6 +51,8 @@ let timer;
 let proposal = null;
 /** What the mouse drags: `{ show, spans, isTaken, lifted }`, null while it does not. */
 let dragged = null;
+/** The blocks that were selected with Shift, by their ids. */
+let selected = [];
 
 const line = messageLine();
 const title = make('h2', {});
@@ -91,6 +93,16 @@ const panel = makePanel(panelPlace, () => ({ ...last, monday: mondayOf(date), da
         change([{ ...sent(block), showId: show.id }], [], `${show.name} is on instead of ${block.show}.`);
       },
     }),
+  async removeShow({ id, name }, to) {
+    try {
+      const { undo } = await post('/api/schedule/remove-show', { showId: id, from: to ? mondayOf(date) : last.today, to });
+      const isAsked = to !== null && last.repeat && mondayOf(date) <= last.repeat.until;
+      say(to ? `${name} is off this week.` : `${name} is off for good.`, () => takeBack(undo), '', isAsked ? fromNowOn(undo) : null);
+    } catch (error) {
+      say(error.message, null, 'bad');
+    }
+    await refresh();
+  },
   shut() {
     putAway();
     shelf.hidden = false;
@@ -111,10 +123,12 @@ const act = {
       },
     });
   },
-  open(block) {
+  open(block, { shiftKey } = {}) {
+    if (shiftKey) return select(block);
     shelf.hidden = true;
     panel.edit(block);
   },
+  takeOff: (block) => takeOff([block]),
   swap(block) {
     if (block.mustSee) return say(`${block.show} is must-watch, so it stays at its time.`);
     proposal.blocks = swapShow(proposal.blocks, block, planNow().shows, proposal.isMixed);
@@ -357,6 +371,56 @@ addEventListener('pointerdown', (down) => {
   });
 });
 
+// Selecting blocks: a click selects one, which opens its panel, and Shift adds more. Delete takes them off.
+const selectedText = make('b', {});
+const selection = make(
+  'div',
+  { id: 'selection', hidden: true },
+  selectedText,
+  make('button', { type: 'button', className: 'main-button', onclick: () => takeOff(blocksOf(selected)) }, 'Take them off'),
+  make('button', { type: 'button', className: 'round-button', ariaLabel: 'Close', title: 'Close', onclick: () => clearSelection() }, icon('close')),
+);
+document.body.append(selection);
+
+const blocksOf = (ids) => last.blocks.filter(({ id }) => ids.includes(id));
+
+function select({ id }) {
+  const all = [...new Set([...selected, panel.editing].filter(Boolean))];
+  const now = all.includes(id) ? all.filter((other) => other !== id) : [...all, id];
+  panel.shut();
+  if (!now.length) return clearSelection();
+  selected = now;
+  opened(selection, clearSelection, (target, { shiftKey }) => shiftKey && target.closest('.block'));
+  draw();
+}
+
+function clearSelection() {
+  selected = [];
+  closed(selection);
+  draw();
+}
+
+function takeOff(blocks) {
+  if (!blocks.length) return;
+  const [{ show, date, start }] = blocks;
+  if (selected.length) clearSelection();
+  if (panel.editing) panel.shut();
+  return change([], blocks.map(({ id }) => id), blocks.length === 1 ? `Taken off: ${show}, ${weekday(date)}, ${onTheClock(start)}.` : `Taken off: ${blocks.length} blocks.`);
+}
+
+addEventListener('keydown', (event) => {
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+  // In a field it is about what is typed. The search box has nothing to lose while it is empty.
+  const isTyping = event.target.matches?.('input, select') && !(event.target === $('search') && !event.target.value);
+  if (isTyping || document.querySelector('dialog[open]') || !$('found').hidden) return;
+  const focused = /^block-(.+)$/.exec(document.activeElement?.id ?? '')?.[1];
+  const ids = selected.length ? selected : [panel.editing ?? focused];
+  const blocks = last ? blocksOf(ids) : [];
+  if (!blocks.length) return;
+  event.preventDefault();
+  takeOff(blocks);
+});
+
 const showOf = ({ showId, show, year }) => ({ id: showId, name: show, year });
 
 function lift(what) {
@@ -511,6 +575,8 @@ function draw() {
     instead.checked = proposal.isInstead;
     repeatNewText.textContent = last.repeat ? 'From now on, every week' : 'Repeat every week';
   }
+  selection.hidden = !selected.length;
+  selectedText.textContent = selected.length === 1 ? '1 block selected' : `${selected.length} blocks selected`;
   lockIn.update(last, view);
   title.textContent = VIEWS[view].title(date);
   views.press((key) => key === view);
@@ -529,6 +595,7 @@ function draw() {
     proposed: proposal ? proposed() : [],
     preview: dragged ?? panel.preview,
     lifted: dragged?.lifted ?? null,
+    selected,
     editing: panel.editing,
     today: last.today,
     time: last.time,

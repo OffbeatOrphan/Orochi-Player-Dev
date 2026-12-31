@@ -2,7 +2,7 @@
 const open = [];
 let isClosing = false;
 
-/** `isInside` tells of places elsewhere on the page that belong to it. */
+/** `isInside(target, event)` tells of places elsewhere on the page that belong to it. */
 export function opened(element, close, isInside = () => false) {
   closed(element);
   open.push({ element, close, isInside });
@@ -25,10 +25,11 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener(
   'pointerdown',
-  ({ target }) => {
+  (event) => {
+    const { target } = event;
     isClosing = false;
     const last = open.at(-1);
-    if (!last || last.element.contains(target) || last.isInside(target) || target.closest('dialog, #said')) return;
+    if (!last || last.element.contains(target) || last.isInside(target, event) || target.closest('dialog, #said')) return;
     isClosing = true;
     last.close();
   },

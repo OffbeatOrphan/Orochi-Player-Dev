@@ -282,6 +282,69 @@ test('a block is dragged to another time and day, and its lower edge makes it lo
   assert.deepEqual(page.errors, []);
 });
 
+test('shows are taken off with the cross, with a key, several at once, and one show everywhere', { skip }, async (t) => {
+  const h = await home(t);
+  const ferry = await h.block(FERRY, TUESDAY, '09:00-10:00');
+  const lamps = await h.block(LAMPS, TUESDAY, '10:00-11:00');
+  const later = await h.block(LAMPS, '2026-03-05', '10:00-11:00');
+  await h.block(FERRY, '2026-03-06', '09:00-10:00');
+  const all = await schedule(h);
+  const page = await browse(t, h.url);
+  await until(async () => (await count(page, '.block')) === 4);
+  const undo = async () => {
+    await page.click('Undo');
+    await page.shows('Undone.');
+    await becomes(h, all);
+  };
+
+  // The cross is there while the mouse is on the block.
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(await spot(page, TUESDAY, '09:30')) });
+  await mouse(page, '.block:hover .off');
+  await page.shows('Taken off: Ferry Lane, Tuesday, 9:00 AM.');
+  assert.equal((await schedule(h)).length, 3);
+  await undo();
+
+  await mouse(page, `#block-${ferry.id}`);
+  await key(page, 'Delete', 'Delete', 46);
+  await page.shows('Taken off: Ferry Lane, Tuesday, 9:00 AM.');
+  assert.equal(await page.run(`document.querySelector('#panel').hidden`), true);
+  await undo();
+
+  // In a field the key only changes what is typed.
+  await mouse(page, `#block-${lamps.id}`);
+  await page.run(`document.querySelector('#panel [name=start]').focus()`);
+  await key(page, 'Backspace', 'Backspace', 8);
+  assert.equal((await schedule(h)).length, 4);
+  await key(page, 'Escape', 'Escape', 27);
+
+  // With Shift there are more of them.
+  const shiftClick = async (date: string, time: string) => {
+    const place = await spot(page, date, time);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await page.send('Input.dispatchMouseEvent', { type, ...place, button: 'left', clickCount: 1, modifiers: 8 });
+    }
+  };
+  await mouse(page, `#block-${lamps.id}`);
+  await shiftClick(later.date, '10:30');
+  await page.shows('2 blocks selected');
+  await shiftClick(TUESDAY, '09:30');
+  await page.shows('3 blocks selected');
+  await shiftClick(TUESDAY, '09:30');
+  await page.shows('2 blocks selected');
+  await key(page, 'Backspace', 'Backspace', 8);
+  await page.shows('Taken off: 2 blocks.');
+  assert.deepEqual(await schedule(h), all.filter((block) => block.includes('Ferry')));
+  await undo();
+
+  await mouse(page, `#block-${ferry.id}`);
+  await press(page, '.everywhere summary');
+  await page.click('From now on, for good');
+  await page.shows('Ferry Lane is off for good.');
+  assert.deepEqual(await schedule(h), all.filter((block) => block.includes('Lamp')));
+  await undo();
+  assert.deepEqual(page.errors, []);
+});
+
 test('a picked show is painted over free time, and a poster is dropped on the week', { skip }, async (t) => {
   const h = await home(t);
   await h.block(FERRY, '2026-03-06', '10:00-10:30');
