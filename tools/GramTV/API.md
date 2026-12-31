@@ -49,7 +49,7 @@ JSON over HTTP. Times are milliseconds. An unknown field is ignored.
 
 ### `POST /api/tv/next`
 
-`{"after": "<playId>" | null, "wake": true | false}`: what to play once `after` is over, or now. `wake` is true on the first call after the app came to the front (power on, wake, app start).
+`{"after": "<playId>" | null, "inMs": 0, "wake": true | false}`: what to play once `after` is over, or now. `inMs` is how long `after` still runs: the server chooses by the clock at that moment. `wake` is true on the first call after the app came to the front (power on, wake, app start).
 
 The same question gives the same Play until it has started, failed or been dropped, so asking again is safe. It answers at once:
 
@@ -71,9 +71,15 @@ Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`
 
 ### `settings`
 
-`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prewarmMs": 20000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
+`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prepareMs": 240000, "prewarmMs": 20000, "upNextMs": 5000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
 
 They come with every answer, so the TV app holds no timing or choice of its own beyond the same defaults.
+
+## From one episode to the next
+
+1. `prepareMs` before the end the TV asks for the next episode, and again until it is `ready`. The server does all the slow work then: the Hub's list, Pulse Hunt, the subtitle.
+2. `prewarmMs` before the end the TV loads its beginning, while the current one plays to its last picture.
+3. The "Up Next" card shows for `upNextMs`, and the episode starts the moment the card goes. The card stays longer only when the episode is still not ready.
 
 ## Subtitles
 
