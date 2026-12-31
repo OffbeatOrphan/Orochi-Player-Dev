@@ -15,8 +15,10 @@ export interface Show {
   name: string;
   /** `1991` or `1991–1999`: many old shows share a name. Can be empty. */
   year: string;
-  /** The usual length of an episode. */
-  minutes: number;
+  /** The usual length of an episode, `null` when the site does not say it: some are garbled there, as `50S min`. */
+  minutes: number | null;
+  /** For one without: how long the last episode was that the TV played. */
+  played: number | null;
   /** First to last, without specials and without those that were not shown yet. */
   episodes: Episode[];
   /** When this list was fetched. */
@@ -34,7 +36,7 @@ export const CINEMETA = 'https://v3-cinemeta.strem.io';
 const ASK_MS = 15_000;
 const LIMIT = 16 * 1024 * 1024;
 const MOST_FOUND = 25;
-const USUAL_MINUTES = 30;
+const MOST_MINUTES = 600;
 const HOUR = 60 * 60_000;
 const OLD_AFTER = 7 * 24 * HOUR;
 /** The newest answers that are kept in memory for an hour: searches, and shows that nobody put on yet. */
@@ -94,8 +96,16 @@ export class Titles {
     if (!kept || now - kept.fetchedAt < OLD_AFTER || now - (this.#renewedAt.get(id) ?? 0) < HOUR) return;
     this.#renewedAt.set(id, now);
     this.#fetch(id)
-      .then((show) => show && this.#store.note((state: State) => (state.shows[id] = show)))
+      .then((show) => show && this.#store.note((state: State) => (state.shows[id] = { ...show, played: state.shows[id]?.played ?? null })))
       .catch(() => console.log(`The episode list of ${id} could not be made new. The old one stays.`));
+  }
+
+  /** An episode of a show played, and the TV told how long it is. */
+  learn(id: string, ms: number): void {
+    const minutes = Math.round(ms / 60_000);
+    const show = this.#store.state.shows[id];
+    if (!show || show.minutes !== null || show.played === minutes || minutes < 1 || minutes > MOST_MINUTES) return;
+    this.#store.note((state: State) => (state.shows[id]!.played = minutes));
   }
 
   async #fetch(id: string): Promise<Show | null> {
@@ -103,7 +113,7 @@ export class Titles {
     const name = nameOf(meta);
     const episodes = this.#episodes(field(meta, 'videos'));
     if (!name || !episodes.length) return null;
-    return { name, year: yearOf(meta), minutes: minutesOf(field(meta, 'runtime')), episodes, fetchedAt: this.#clock.now() };
+    return { name, year: yearOf(meta), minutes: minutesOf(field(meta, 'runtime')), played: null, episodes, fetchedAt: this.#clock.now() };
   }
 
   #episodes(videos: unknown): Episode[] {
@@ -156,8 +166,8 @@ function yearOf(meta: unknown): string {
 }
 
 /** From `22 min` or `1h 5min`. */
-function minutesOf(runtime: unknown): number {
-  const [, hours = 0, minutes = 0] = /^(?:(\d+) ?h)? ?(?:(\d+) ?min)?/.exec(textOf(runtime, 20)) ?? [];
+function minutesOf(runtime: unknown): number | null {
+  const [, hours = 0, minutes = 0] = /^(?:(\d+) ?h)? ?(?:(\d+) ?min)?$/.exec(textOf(runtime, 20)) ?? [];
   const total = Number(hours) * 60 + Number(minutes);
-  return total > 0 && total < 1000 ? total : USUAL_MINUTES;
+  return total > 0 && total <= MOST_MINUTES ? total : null;
 }

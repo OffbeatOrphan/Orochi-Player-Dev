@@ -46,8 +46,8 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-/** The one other place the page gets anything from: the posters of the shows. */
-const POSTERS = 'https://images.metahub.space';
+/** The only other places the page gets anything from: the posters of the shows. The first sends some on to the second. */
+const POSTERS = 'https://images.metahub.space https://live.metahub.space';
 
 const HEADERS = {
   'cache-control': 'no-store',

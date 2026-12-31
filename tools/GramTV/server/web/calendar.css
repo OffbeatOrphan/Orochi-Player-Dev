@@ -785,3 +785,11 @@ progress::-moz-progress-bar {
     min-width: 900px;
   }
 }
+
+#needs {
+  padding: 12px 0 4px;
+}
+
+#needs a {
+  color: var(--text);
+}

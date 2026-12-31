@@ -15,9 +15,9 @@ const WHY_NOT = {
 
 export function nowRoutes({ store, clock, playback, remote }: Parts): Routes {
   /** An episode with the time it starts, `null` when it plays or as soon as it is ready. */
-  const shown = ({ playId, show, season, episode, title, why, status, playsAt }: Play) => {
+  const shown = ({ playId, showId, show, season, episode, title, why, status, playsAt }: Play) => {
     const isLater = status !== 'started' && playsAt > clock.now();
-    return { playId, show, season, episode, title, why, startsAt: isLater ? when(playsAt) : null };
+    return { playId, showId, show, season, episode, title, why, startsAt: isLater ? when(playsAt) : null };
   };
 
   const now = () => {

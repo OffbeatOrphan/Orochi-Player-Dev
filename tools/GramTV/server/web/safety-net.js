@@ -14,13 +14,19 @@ export function onNet(tell) {
   tell(net);
 }
 
-export function setNet({ safetyNet }) {
+function setNet({ safetyNet }) {
+  if (JSON.stringify(net) === JSON.stringify(safetyNet)) return;
   net = safetyNet;
   drawRings();
   listeners.forEach((tell) => tell(net));
 }
 
-export const loadNet = async () => setNet(await get('/api/settings'));
+/** Gives all the settings: the net comes with them. */
+export async function loadNet() {
+  const settings = await get('/api/settings');
+  setNet(settings);
+  return settings;
+}
 
 const isIn = (id) => net.some((show) => show.id === id);
 

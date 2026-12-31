@@ -66,7 +66,8 @@ const panelPlace = make('section', { id: 'panel', hidden: true });
 const known = make('div', {});
 shelf.append(known, netRow(() => chooser.ask({ title: 'Pick a show for the safety net', pick: (show) => (chooser.shut(), turn(show, true)) })));
 $('side').append(shelf, panelPlace);
-$('calendar').append(toolbar, line, shown);
+const needs = make('p', { id: 'needs', className: 'bad', hidden: true });
+$('calendar').append(needs, toolbar, line, shown);
 
 const chooser = makeChooser({ box: $('search'), place: $('found'), shows: () => last?.shows ?? [], pick });
 const builder = weekBuilder(chooser, propose);
@@ -121,7 +122,22 @@ addEventListener('visibilitychange', () => document.hidden || refresh());
 readAddress();
 refresh();
 loadPlan().catch(({ message }) => say(message, null, 'bad'));
-loadNet().catch(({ message }) => say(message, null, 'bad'));
+look();
+setInterval(() => document.hidden || look(), LOOK_AGAIN_MS);
+
+/** The safety net, and whether the TV can get its videos at all. */
+async function look() {
+  try {
+    const { hub } = await loadNet();
+    needs.hidden = hub !== null && hub.problem !== 'refused';
+    needs.replaceChildren(
+      hub ? 'Codename: Kaiju does not know the install link any more, so nothing can play. ' : 'Nothing can play yet: the install link of Codename: Kaiju is missing. ',
+      make('a', { href: '/settings.html' }, 'Put it in the settings'),
+    );
+  } catch {
+    // The week says it.
+  }
+}
 
 function readAddress() {
   const [, key, day] = /^#(week|day|month)\/(2\d{3}-\d\d-\d\d)$/.exec(location.hash) ?? [];

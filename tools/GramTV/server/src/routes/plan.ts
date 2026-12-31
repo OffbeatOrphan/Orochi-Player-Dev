@@ -3,6 +3,7 @@ import type { Parts } from '../app.ts';
 import { isTime } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
+import { minutesOf } from '../schedule.ts';
 import type { Plan } from '../store.ts';
 import { showOf } from './calendar.ts';
 
@@ -14,8 +15,8 @@ export function planRoutes({ store, titles }: Parts): Routes {
     return {
       ...plan,
       shows: plan.shows.map((own) => {
-        const { name, year, minutes } = shows[own.id]!;
-        return { ...own, name, year, minutes };
+        const show = shows[own.id]!;
+        return { ...own, name: show.name, year: show.year, minutes: minutesOf(show) };
       }),
     };
   };

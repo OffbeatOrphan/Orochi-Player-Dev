@@ -46,7 +46,7 @@ const isFavorite = (id) => plan.shows.some((show) => show.id === id && show.isFa
 export function pickShow(show, more = {}) {
   if (isPicked(show.id)) return changeShow(show.id, more);
   const { id, name, year } = show;
-  return changePlan({ shows: [...plan.shows, { id, name, year, minutes: 30, isFavorite: false, mustWatch: null, ...more }] });
+  return changePlan({ shows: [...plan.shows, { id, name, year, minutes: null, isFavorite: false, mustWatch: null, ...more }] });
 }
 
 export const leaveOut = (id) => changePlan({ shows: plan.shows.filter((show) => show.id !== id) });

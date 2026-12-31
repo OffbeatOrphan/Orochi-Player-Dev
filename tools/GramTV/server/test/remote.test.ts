@@ -40,6 +40,7 @@ test('the bar knows what plays, how far it is and why, and what comes next', asy
   assert.deepEqual(now.tv, { state: 'on', since: at('09:10'), doing: 'playing' });
   assert.deepEqual(now.play, {
     playId: play.playId,
+    showId: LAMPS.id,
     show: 'The Lamp Makers',
     season: 1,
     episode: 1,

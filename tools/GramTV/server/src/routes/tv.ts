@@ -12,7 +12,7 @@ import { subtitlePath } from './subtitles.ts';
 
 const EVENTS: readonly unknown[] = ['started', 'ended', 'failed'] satisfies TvEvent[];
 
-export function tvRoutes({ store, clock, hub, subtitles, playback, remote }: Parts): Routes {
+export function tvRoutes({ store, clock, hub, subtitles, playback, remote, titles }: Parts): Routes {
   const settings = () => {
     const { subtitlesOn, prepareMs, prewarmMs, upNextMs, welcomeMs, stallMs, retryMs, heartbeatMs } = store.state.settings;
     const subtitles = { on: subtitlesOn, language: 'en', preferHearingImpaired: true };
@@ -33,8 +33,11 @@ export function tvRoutes({ store, clock, hub, subtitles, playback, remote }: Par
       return { state: 'ready', play: { playId, show, season, episode, title, url, subtitle }, settings: settings() };
     },
 
-    'POST /api/tv/event': async ({ body: { playId, event, reason } }) => {
+    'POST /api/tv/event': async ({ body: { playId, event, reason, durationMs } }) => {
       if (typeof playId !== 'string' || !EVENTS.includes(event)) throw new Refusal(400, 'That is no event of a Play.');
+      const play = playback.play(playId);
+      // A video that failed can be another one than the episode.
+      if (play && event !== 'failed') titles.learn(play.showId, msOf(durationMs) ?? 0);
       await playback.event(playId, event as TvEvent, hub.redact(textOf(reason, 200)));
       return {};
     },

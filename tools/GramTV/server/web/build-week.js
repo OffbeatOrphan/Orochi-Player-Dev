@@ -7,6 +7,8 @@ const SHORT = 60;
 const LONG = 120;
 /** Longer than this, and an hour holds only one episode. */
 const LONG_EPISODE = 35;
+/** For an episode nobody knows the length of. */
+const UNKNOWN = 60;
 /** What is left of a block between two others is worth it from here on. */
 const LEAST = 30;
 /** How much more often a favorite comes. */
@@ -52,7 +54,7 @@ export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed,
 
 const after = (minutes, start) => (minutes > start ? minutes : minutes + DAY);
 
-const usualLength = ({ minutes }) => (minutes > LONG_EPISODE ? LONG : SHORT);
+const usualLength = ({ minutes }) => ((minutes ?? UNKNOWN) > LONG_EPISODE ? LONG : SHORT);
 
 const timesOn = (date, from, to) => ({ date: addDays(date, Math.floor(from / DAY)), start: timeAt(from), end: timeAt(to) });
 

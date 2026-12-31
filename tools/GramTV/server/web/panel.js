@@ -89,7 +89,7 @@ export function makePanel(place, week, on) {
   const others = () => week().blocks.filter(({ id }) => !draft.block || !mine().some((block) => block.id === id));
 
   /** One episode with the break after it, in steps of 5 minutes, so that a second one does not begin. */
-  const episodeLength = () => (draft.info ? Math.max(5, Math.floor((draft.info.minutes + draft.info.breakMinutes) / 5) * 5) : 30);
+  const episodeLength = () => (draft.info ? Math.max(5, Math.floor(((draft.info.minutes ?? 60) + draft.info.breakMinutes) / 5) * 5) : 30);
 
   function minutes() {
     if (draft.length === 'episode') return episodeLength();
@@ -126,7 +126,7 @@ export function makePanel(place, week, on) {
 
     name.textContent = show.name;
     if (draft.problem) about.say(draft.problem, 'bad');
-    else about.say(info ? `${info.episodes.length} ${info.episodes.length === 1 ? 'episode' : 'episodes'} of about ${info.minutes} minutes` : show.year);
+    else about.say(info ? `${info.episodes.length} ${info.episodes.length === 1 ? 'episode' : 'episodes'}${info.minutes ? ` of about ${info.minutes} minutes` : ''}` : show.year);
     mustSee.ariaPressed = String(draft.mustSee);
 
     weekLine.textContent = weekName(week().monday);
@@ -153,8 +153,9 @@ export function makePanel(place, week, on) {
     untilLabel.hidden = draft.length !== 'until';
     lengths.press((length) => length === draft.length);
     for (const element of [start, until, ...lengths.buttons, mustSee]) element.disabled = isOver;
-    const each = info && Math.ceil(long / (info.minutes + info.breakMinutes));
-    fits.textContent = info ? `${each === 1 ? '1 episode' : `About ${each} episodes`}, until ${onTheClock(timeAt(end))}.` : '';
+    // How many fit is only said when the length of one is known.
+    const each = info?.minutes ? Math.ceil(long / (info.minutes + info.breakMinutes)) : 0;
+    fits.textContent = `${each ? `${each === 1 ? '1 episode' : `About ${each} episodes`}, until` : 'Until'} ${onTheClock(timeAt(end))}.`;
 
     const free = taken.length ? firstFree(others(), dates, long, draft.start) : null;
     if (isOver) trouble.textContent = '';

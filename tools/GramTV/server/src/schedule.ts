@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { addDays, dateOf, daysBetween, momentOf, wall } from './clock.ts';
 import type { State } from './store.ts';
-import type { Episode } from './titles.ts';
+import type { Episode, Show } from './titles.ts';
 
 export interface EpisodeNumber {
   season: number;
@@ -144,9 +144,18 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
   return found;
 }
 
+/** How long an episode of a show is, `null` when neither the site with the shows nor the TV said it. */
+export function minutesOf({ minutes, played }: Show): number | null {
+  return minutes ?? played;
+}
+
+/** What is planned for an episode nobody knows the length of. */
+const UNKNOWN_MINUTES = 60;
+
 /** How many episodes of the usual length, each with the break after it, begin in a block from now on, or after the one that plays. */
 function episodesIn(state: State, block: Block, now: number): number {
-  const length = (state.shows[block.showId]?.minutes ?? 30) * 60_000 + state.settings.upNextMs;
+  const show = state.shows[block.showId];
+  const length = ((show && minutesOf(show)) ?? UNKNOWN_MINUTES) * 60_000 + state.settings.upNextMs;
   const playing = state.playback.plays.findLast(({ status, blockId }) => status === 'started' && blockId === block.id);
   const from = Math.max(startsAt(block), now, playing ? playing.at + length : 0);
   return Math.max(0, Math.ceil((endsAt(block) - from) / length));

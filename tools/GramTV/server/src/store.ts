@@ -238,6 +238,11 @@ function read(file: string): State {
   // An older file has two fallback shows, each for a case of its own, instead of the safety net.
   const { comfort, ...saved } = parsed as Partial<State> & { comfort?: Record<'overnight' | 'backup', string | null> };
   for (const play of saved.playback?.plays ?? []) if (/^(overnight|backup)$/.test(play.why)) play.why = 'safety-net';
+  // An older file has 30 minutes for each show whose length nobody knew. Those are asked for anew.
+  for (const show of Object.values(saved.shows ?? {})) {
+    if (show.played === undefined && show.minutes === 30) show.fetchedAt = 0;
+    show.played ??= null;
+  }
   return structuredClone({
     ...FRESH,
     ...saved,

@@ -8,7 +8,7 @@ import { addDays, dateOf, isDate, isTime, mondayOf, timeOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
-import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap, startsAt } from '../schedule.ts';
+import { ahead, blocksBetween, copy, endsAt, minutesOf, nextEpisode, overlap, startsAt } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
@@ -130,11 +130,11 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
 
     'GET /api/show': async ({ query }) => {
       const { id, show } = await showOf(titles, query.get('id'));
-      const { name, year, minutes, episodes } = show;
+      const { name, year, episodes } = show;
       const state = { ...store.state, shows: { [id]: show } };
       const next = nextEpisode(state, { showId: id, blockId: null }, clock.now())!;
       const breakMinutes = store.state.settings.upNextMs / 60_000;
-      return { id, name, year, minutes, breakMinutes, episodes, next: { season: next.season, episode: next.episode } };
+      return { id, name, year, minutes: minutesOf(show), breakMinutes, episodes, next: { season: next.season, episode: next.episode } };
     },
 
     'GET /api/blocks': ({ query }) => {

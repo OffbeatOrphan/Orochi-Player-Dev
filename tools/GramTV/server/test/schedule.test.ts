@@ -301,3 +301,50 @@ test('what is over stays for a year, to be copied, and then goes with the next t
   await h.beat(null);
   assert.deepEqual(await schedule(h), ['2026-03-03 09:00-10:00 Ferry Lane', '2027-03-02 09:00-10:00 Ferry Lane']);
 });
+
+test('a length the show site does not say is not made up: an hour is planned, until the TV played an episode', async (t) => {
+  const h = await home(t);
+  await h.connect();
+  h.titles.show({ id: 'tt0000005', name: 'The Raincoat', year: '1971', runtime: '50S min', seasons: [9] });
+  const minutes = async () => (await h.get('/api/show?id=tt0000005')).body.minutes;
+  assert.equal(await minutes(), null);
+  await h.block({ id: 'tt0000005' }, TUESDAY, '09:00-13:00');
+  assert.deepEqual(await episodes(h), ['1x1 1x2 1x3 1x4']);
+
+  h.at(`${TUESDAY} 09:00`);
+  const play = await h.play();
+  await h.event(play.playId, 'started', { durationMs: 0 });
+  assert.equal(await minutes(), null);
+  await h.event(play.playId, 'ended', { positionMs: 5_520_000, durationMs: 5_520_000 });
+  assert.equal(await minutes(), 92);
+  await h.block({ id: 'tt0000005' }, '2026-03-04', '09:00-13:00');
+  assert.equal((await episodes(h, '2026-03-04'))[0]!.split(' ').length, 3);
+
+  // What the site does say stays, whatever a copy is like; what was learned stays over a restart and a new list.
+  await h.block(LAMPS, TUESDAY, '13:00-14:00');
+  h.at(`${TUESDAY} 13:00`);
+  await h.event((await h.play(play.playId)).playId, 'ended', { durationMs: 5_520_000 });
+  assert.equal((await h.get(`/api/show?id=${LAMPS.id}`)).body.minutes, 22);
+  await h.stopServer();
+  h.edit((state) => (state.shows.tt0000005!.fetchedAt = 0));
+  h.titles.asked.length = 0;
+  await h.startServer();
+  await until(() => h.titles.asked.includes('/meta/series/tt0000005.json'));
+  assert.equal(await minutes(), 92);
+});
+
+test('an older state file, where 30 minutes can have been made up, asks for those shows anew', async (t) => {
+  const h = await home(t);
+  h.titles.show({ id: 'tt0000005', name: 'The Raincoat', year: '1971', runtime: '50S min', seasons: [9] });
+  await h.block({ id: 'tt0000005' }, TUESDAY, '09:00-13:00');
+  await h.block(LAMPS, TUESDAY, '13:00-14:00');
+  await h.stopServer();
+  h.edit((state) => {
+    state.shows.tt0000005!.minutes = 30;
+    for (const show of Object.values(state.shows)) delete (show as Partial<typeof show>).played;
+  });
+  h.titles.asked.length = 0;
+  await h.startServer();
+  await until(async () => (await h.get('/api/show?id=tt0000005')).body.minutes === null);
+  assert.deepEqual(h.titles.asked, ['/meta/series/tt0000005.json']);
+});

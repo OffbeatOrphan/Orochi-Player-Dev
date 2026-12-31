@@ -86,6 +86,6 @@ test('the page may show posters from the one site that has them, and nothing els
   const h = await home(t);
   const rules = (await fetch(h.url)).headers.get('content-security-policy')!.split('; ');
   assert.ok(rules.includes("default-src 'self'"));
-  assert.ok(rules.includes("img-src 'self' https://images.metahub.space"));
+  assert.ok(rules.includes("img-src 'self' https://images.metahub.space https://live.metahub.space"));
   assert.equal(rules.filter((rule) => /https?:|unsafe|data:|\*/.test(rule)).length, 1);
 });
