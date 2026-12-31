@@ -52,11 +52,17 @@ export class Subtitles {
     this.#site = site;
   }
 
-  /** Looks for one that fits the video of a Play. It gives up when that takes too long and when anything goes wrong. */
-  async find(play: HubEpisode & { playId: string }, video: HubVideo, dropped: AbortSignal): Promise<void> {
-    const stop = AbortSignal.any([dropped, AbortSignal.timeout(this.#store.state.settings.subtitleMs)]);
+  /** Looks for one that fits the video of a Play. Uses up to `budgetMs` (at least `subtitleMs`, at most 30s) when preparing ahead. */
+  async find(
+    play: HubEpisode & { playId: string },
+    video: HubVideo,
+    dropped: AbortSignal,
+    budgetMs = this.#store.state.settings.subtitleMs,
+  ): Promise<void> {
+    const limit = Math.max(this.#store.state.settings.subtitleMs, Math.min(budgetMs, 30_000));
+    const stop = AbortSignal.any([dropped, AbortSignal.timeout(limit)]);
     try {
-      const found = await this.#find(play, video, stop);
+      const found = await this.#find(play, video, stop, limit);
       if (!found || stop.aborted) return;
       this.#found.set(play.playId, found);
       if (this.#found.size > MOST_KEPT) this.#found.delete(this.#found.keys().next().value!);
@@ -70,8 +76,8 @@ export class Subtitles {
     return this.#found.get(playId) ?? null;
   }
 
-  async #find(play: HubEpisode & { playId: string }, { url, listed }: HubVideo, stop: AbortSignal): Promise<FoundSubtitle | null> {
-    const file = await readFile(url, this.#shortly(stop));
+  async #find(play: HubEpisode & { playId: string }, { url, listed }: HubVideo, stop: AbortSignal, limit: number): Promise<FoundSubtitle | null> {
+    const file = await readFile(url, this.#shortly(stop, limit));
     const video = file ? `${file.hash} ${file.bytes}` : play.playId;
     const before = [...this.#found.values()].find((found) => found.video === video);
     if (before) return before;
@@ -79,7 +85,7 @@ export class Subtitles {
     const releases = releasesOf(file, listed, play);
     const kinds = new Set(releases.map(({ kind }) => kind));
     const offers = await this.#offers(play, file, releases, stop);
-    const fit = choose(await this.#read(toRead(offers, kinds), stop), file?.length ?? null, kinds);
+    const fit = choose(await this.#read(toRead(offers, kinds), stop, limit), file?.length ?? null, kinds);
     if (stop.aborted) return null;
     const what = fit ? `one fits, by ${BECAUSE[fit.because]}` : 'none fits';
     console.log(`Subtitles for ${play.showId} ${play.season}x${play.episode}: ${offers.length} in English, ${what}.`);
@@ -106,12 +112,12 @@ export class Subtitles {
   }
 
   /** For one step of the search, so that a step that gets no answer leaves time for the next. */
-  #shortly(stop: AbortSignal): AbortSignal {
-    return AbortSignal.any([stop, AbortSignal.timeout(Math.ceil(this.#store.state.settings.subtitleMs / 3))]);
+  #shortly(stop: AbortSignal, limit: number): AbortSignal {
+    return AbortSignal.any([stop, AbortSignal.timeout(Math.ceil(limit / 3))]);
   }
 
-  async #read(offers: Offer[], stop: AbortSignal): Promise<Candidate[]> {
-    const signal = this.#shortly(stop);
+  async #read(offers: Offer[], stop: AbortSignal, limit: number): Promise<Candidate[]> {
+    const signal = this.#shortly(stop, limit);
     const read = await Promise.all(
       offers.map(async ({ url, claim, release }) => {
         try {

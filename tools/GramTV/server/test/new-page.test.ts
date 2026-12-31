@@ -111,6 +111,7 @@ test('while somebody types, posters come; the keys walk them, and Enter takes th
 test('a show is put on several days with a few clicks, the next one after it, and a taken time offers a free one', { skip }, async (t) => {
   const h = await home(t);
   const page = await browse(t, h.url);
+  await page.shows('Nothing is on this week yet');
   await type(page, 'ferry');
   await poster(page, FERRY);
   await page.click('Weekdays', '#panel');
@@ -263,6 +264,7 @@ test('a block is dragged to another time and day, and its lower edge makes it lo
   await page.shows('Saved: Ferry Lane, Thursday, 12:00 to 2:30 PM.');
   await becomes(h, [other, '2026-03-05 12:00-14:30 Ferry Lane']);
   await pull(page, [await at('2026-03-05', '14:29'), await at('2026-03-05', '13:30'), await at('2026-03-05', '11:00')]);
+  await page.shows('Saved: Ferry Lane, Thursday, 12:00 to 12:30 PM.');
   await becomes(h, [other, '2026-03-05 12:00-12:30 Ferry Lane']);
 
   // Near the end of another one it begins right there.

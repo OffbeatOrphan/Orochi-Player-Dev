@@ -127,7 +127,7 @@ export function makePanel(place, week, on) {
   }
 
   function draw() {
-    if (!draft) return;
+    if (!draft || !week().blocks) return;
     settle();
     const { show, block, info } = draft;
     const long = minutes();
@@ -291,7 +291,7 @@ export function makePanel(place, week, on) {
     opened(place, shut, (target, { shiftKey }) =>
       draft?.block ? shiftKey && target.closest('.block') : target.closest('#schedule .line'),
     );
-    draw();
+    // Start loading show details before draw() so an early click cannot skip the request.
     get(`/api/show?id=${encodeURIComponent(show.id)}`).then(
       (info) => {
         own.info = info;
@@ -302,6 +302,7 @@ export function makePanel(place, week, on) {
       },
       (error) => ((own.problem = error.message), own === draft && draw()),
     );
+    draw();
   }
 
   function shut() {

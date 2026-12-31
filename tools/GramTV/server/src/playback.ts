@@ -444,7 +444,10 @@ export class Playback {
     this.#hub
       .hunt(play, stop.signal)
       .then(async (hunt) => {
-        if (hunt.got === 'video') await this.#subtitles.find(play, hunt, stop.signal);
+        if (hunt.got === 'video') {
+          const headroom = play.playsAt - this.#store.state.settings.prewarmMs - this.#clock.now();
+          await this.#subtitles.find(play, hunt, stop.signal, headroom);
+        }
         done(hunt);
       })
       .catch((error: Error) => {
