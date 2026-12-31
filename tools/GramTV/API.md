@@ -53,7 +53,7 @@ JSON over HTTP. Times are milliseconds. An unknown field is ignored.
 
 The same question gives the same Play until it has started, failed or been dropped, so asking again is safe. It answers at once:
 
-- `{"state": "ready", "play": {"playId", "show", "season", "episode", "title", "url", "subtitle"}, "settings"}`. `subtitle` is `{"url", "hearingImpaired", "fits"}` or null (see Subtitles).
+- `{"state": "ready", "play": {"playId", "show", "season", "episode", "title", "url", "subtitle"}, "settings"}`. `subtitle` is `{"url", "hearingImpaired"}` or null (see Subtitles).
 - `{"state": "preparing", "show", "retryMs", "settings"}`: show "Up Next: <show>" and ask again.
 - `{"state": "waiting", "retryMs", "settings"}`: the Hub is away, or nothing is set up. Show "One moment..." and ask again.
 
@@ -77,15 +77,14 @@ They come with every answer, so the TV app holds no timing or choice of its own 
 
 ## Subtitles
 
-Hearing impaired (SDH) comes first, wherever it is. The TV takes the first of these that is there, in English:
+Those inside the video always come first, as they are timed to that very copy. The TV takes the first of these that is there, in English:
 
-1. SDH inside the video, as text.
-2. The server's, when it is SDH and `fits` is true.
-3. Full text inside the video.
-4. Pictures inside the video, SDH first.
-5. The server's, whatever it is.
+1. SDH (hearing impaired) inside the video, as text.
+2. Full text inside the video.
+3. Pictures inside the video, SDH first.
+4. The server's.
 
-A forced track never stands in for a full one. The server's comes from OpenSubtitles through the add-on that Stremio uses. `fits` means made for this very copy: the exact file, or the same release group and kind (WEB, Blu-ray, DVD). Among equals SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
+A forced track never stands in for a full one. The server's is only for a video that has none. It comes from OpenSubtitles through the add-on that Stremio uses, chosen by how well it fits the copy being played: the exact file, then the same release group and kind (WEB, Blu-ray, DVD), then the rest. Among those that fit equally well SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
 
 ## What plays
 
