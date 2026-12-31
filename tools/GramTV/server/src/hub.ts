@@ -119,7 +119,8 @@ export class Hub {
    */
   async hunt(episode: HubEpisode, dropped: AbortSignal): Promise<Hunt> {
     const { huntMs, unstartedMs } = this.#store.state.settings;
-    this.#hold();
+    clearTimeout(this.#holdEnds);
+    this.#held = true;
     const found = await this.#ask<Hunt>(true, async (stop) => {
       const limit = AbortSignal.timeout(huntMs);
       let isThere = false;
@@ -137,8 +138,15 @@ export class Hub {
     });
     // Another hunt can have begun while a dropped one came to its end: the hold is that one's.
     if (dropped.aborted) return { got: 'stopped' };
-    if (found.got === 'video') this.#holdEnds = setTimeout(() => this.release(), unstartedMs).unref();
+    if (found.got === 'video') this.hold(unstartedMs);
     return found;
+  }
+
+  /** Checks stand still for an episode that is ready: until `release`, or until it was not started in time. */
+  hold(ms: number): void {
+    clearTimeout(this.#holdEnds);
+    this.#held = true;
+    this.#holdEnds = setTimeout(() => this.release(), ms).unref();
   }
 
   /** The TV needs nothing more for now: checks may go on. */
@@ -177,11 +185,6 @@ export class Hub {
     clearTimeout(this.#holdEnds);
     this.#waiting.length = 0;
     this.#running?.stop.abort();
-  }
-
-  #hold(): void {
-    clearTimeout(this.#holdEnds);
-    this.#held = true;
   }
 
   // The queue

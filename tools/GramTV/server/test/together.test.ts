@@ -121,3 +121,27 @@ test('Lock In stands still from the moment the TV asks for its next episode, 9 m
   await until(async () => !(await status(h)).running);
   assert.equal((await left(h))[1], 'Harbor Nights locked 1x1 1x2 1x3 1x4 1x5 1x6 1x7');
 });
+
+test('a restart of the server changes nothing about that: Lock In waits for the prepared or half prepared episode', async (t) => {
+  for (const isReady of [true, false]) {
+    const h = await ready(t);
+    await h.block(LAMPS, MONDAY, '09:00-12:00');
+    await h.block(HARBOR, TUESDAY, '09:00-09:20');
+    h.at(`${MONDAY} 09:00`);
+    const first = await h.watch(null, true);
+    const open = h.hub.hold(`${LAMPS.id}:1:2`);
+    if (isReady) open();
+    await (isReady ? h.play(first.playId) : h.next(first.playId));
+    await until(() => h.hub.asked.length === 2);
+    assert.equal((await h.post('/api/lock-in', { from: TUESDAY, to: TUESDAY })).status, 200);
+    await h.restartServer();
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal((await status(h)).standing, 'tv');
+    assert.ok(!h.hub.asked.includes(`${HARBOR.id}:1:1`));
+    open();
+    const next = await h.play(first.playId);
+    assert.equal(named(next), 'The Lamp Makers 1x2');
+    await h.event(next.playId, 'started');
+    await until(async () => !(await status(h)).running);
+  }
+});

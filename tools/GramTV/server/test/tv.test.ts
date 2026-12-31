@@ -357,3 +357,14 @@ test('an episode that was being prepared when the server went off is forgotten w
   await h.startServer();
   assert.equal((await h.play()).show, 'Ferry Lane');
 });
+
+test('an error nobody thought of costs an episode and never the server, and the page hears of it', async (t) => {
+  const h = await home(t, { huntMs: -1 });
+  await onAir(h);
+  const said = t.mock.method(console, 'error', () => {});
+  assert.equal((await h.settled()).state, 'waiting');
+  const { problems } = (await h.get('/api/now')).body;
+  assert.equal(problems.at(-1).what, 'GramTV stumbled over it. Its log says more.');
+  assert.match(String(said.mock.calls[0]!.arguments[0]), /RangeError/);
+  assert.deepEqual(h.hub.asked, []);
+});

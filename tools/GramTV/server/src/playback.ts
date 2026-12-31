@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { addDays, dateOf } from './clock.ts';
 import type { Clock } from './clock.ts';
+import type { Listed } from './copy.ts';
 import type { Hub, HubProblem, Hunt } from './hub.ts';
 import { blockAt, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
 import type { EpisodeNumber, Turn } from './schedule.ts';
@@ -28,6 +29,8 @@ export interface Play extends Choice, Episode {
   status: 'preparing' | 'ready' | 'started' | 'ended' | 'failed' | 'skipped' | 'dropped';
   /** Where the TV finds the video, once ready. It holds the install link's key. */
   url: string | null;
+  /** While it is ready: the releases on the Hub's list, to look up its subtitle again after a restart. */
+  listed?: Listed[];
   /** What went wrong, in plain words. */
   reason: string | null;
   /** When its status last changed. */
@@ -102,6 +105,8 @@ export class Playback {
   readonly #subtitles: Subtitles;
   /** The hunt that is under way for the Play that is being prepared. */
   #hunting: { playId: string; stop: AbortController } | null = null;
+  /** Ends the search for a subtitle that a restart lost. */
+  readonly #closing = new AbortController();
   /** The trouble with the Hub that is among the problems already. */
   #noted: HubProblem | null = null;
 
@@ -237,7 +242,17 @@ export class Playback {
     this.#store.note(({ playback }) => this.#problem(playback, what, null));
   }
 
+  /** After a start of the server: the TV's episode goes on being prepared, or keeps the Hub to itself until it plays. */
+  resume(): void {
+    const play = this.offered;
+    if (!play || this.#isStale(play)) return;
+    if (play.status === 'preparing') return this.#hunt(play);
+    this.#hub.hold(play.at + this.#store.state.settings.unstartedMs - this.#clock.now());
+    void this.#subtitles.find(play, { url: play.url!, listed: play.listed ?? [] }, this.#closing.signal);
+  }
+
   close(): void {
+    this.#closing.abort();
     const hunting = this.#hunting;
     // What was being prepared stays so, and is prepared anew after the start.
     this.#hunting = null;
@@ -388,18 +403,28 @@ export class Playback {
   #hunt(play: Play): void {
     const stop = new AbortController();
     this.#hunting = { playId: play.playId, stop };
-    void this.#hub.hunt(play, stop.signal).then(async (hunt) => {
-      if (hunt.got === 'video') await this.#subtitles.find(play, hunt, stop.signal);
+    const done = (hunt: Hunt) => {
       if (this.#hunting?.playId !== play.playId) return;
       this.#hunting = null;
       this.#found(play, hunt);
-    });
+    };
+    this.#hub
+      .hunt(play, stop.signal)
+      .then(async (hunt) => {
+        if (hunt.got === 'video') await this.#subtitles.find(play, hunt, stop.signal);
+        done(hunt);
+      })
+      .catch((error: Error) => {
+        console.error(this.#hub.redact(error.stack ?? error.message));
+        // A Fail, so that it is not tried again and again without a pause.
+        done({ got: 'fail', reason: 'GramTV stumbled over it. Its log says more.' });
+      });
   }
 
   #found(play: Play, hunt: Hunt): void {
     if (hunt.got === 'video') {
       this.#noted = null;
-      const ready = { status: 'ready', url: hunt.url, at: this.#clock.now() } as const;
+      const ready = { status: 'ready', url: hunt.url, listed: hunt.listed, at: this.#clock.now() } as const;
       return this.#store.note(({ playback }) => update(playback, play.playId, ready));
     }
     const failed = hunt.got === 'fail' ? hunt.reason : null;
@@ -499,7 +524,10 @@ function isOpen(play: Play | null): play is Play {
 }
 
 function update(playback: PlaybackState, playId: string, change: Partial<Play>): void {
-  Object.assign(playback.plays.find((play) => play.playId === playId) ?? {}, change);
+  const play = playback.plays.find((play) => play.playId === playId);
+  if (!play) return;
+  Object.assign(play, change);
+  if (play.status !== 'ready') delete play.listed;
 }
 
 function takeRow(playback: PlaybackState, turn: Turn): Row {

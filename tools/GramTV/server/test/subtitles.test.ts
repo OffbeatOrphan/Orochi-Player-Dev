@@ -298,7 +298,7 @@ test('the same file again asks nothing again', async (t) => {
   assert.equal(h.subtitles.asked.length, asked);
 });
 
-test('the 10 newest are kept, and after a restart what was ready plays without', async (t) => {
+test('the 10 newest are kept, and after a restart the one of the prepared episode is looked up again', async (t) => {
   const h = await onAir(t);
   h.titles.show({ ...LAMPS, seasons: [12] });
   await h.block(LAMPS, '2026-03-20', '09:00-23:00');
@@ -321,7 +321,20 @@ test('the 10 newest are kept, and after a restart what was ready plays without',
   const ready = await h.play(plays.at(-1).playId);
   assert.ok(ready.subtitle);
   await h.restartServer();
-  assert.deepEqual((await h.next(plays.at(-1).playId)).play, { ...ready, subtitle: null });
+  await until(async () => (await h.next(plays.at(-1).playId)).play.subtitle);
+  assert.deepEqual((await h.next(plays.at(-1).playId)).play, ready);
+  assert.match(await text(h, ready), /^1\n00:00:02,000 /);
+});
+
+test('after a restart one that fits by its release is found again without another list of the Hub', async (t) => {
+  const h = await withList(t, [{ name: OAK, size: '210 KB' }]);
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt() });
+  const ready = await h.play();
+  assert.ok(ready.subtitle);
+  await h.restartServer();
+  await until(async () => (await h.next()).play.subtitle);
+  assert.equal(await text(h, ready), srt());
+  assert.deepEqual(h.hub.asked, [EPISODE]);
 });
 
 test('switched off, the TV hears so, and the subtitle is there for when it is on again', async (t) => {
