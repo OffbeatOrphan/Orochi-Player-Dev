@@ -209,6 +209,74 @@ test('everything about a block counts at once, on its day or on all days that ar
   assert.deepEqual(page.errors, []);
 });
 
+/** Where a time of a day is on the screen. */
+const spot = (page: Page, date: string, time: string): Promise<{ x: number; y: number }> =>
+  page.run(`(() => {
+    const line = document.querySelector('.line[data-date="${date}"]');
+    const box = line.getBoundingClientRect();
+    const [hour, minute] = '${time}'.split(':').map(Number);
+    return { x: box.x + box.width / 2, y: box.y + ((hour * 60 + minute - line.dataset.from) / 60 / line.dataset.hours) * box.height };
+  })()`);
+
+/** The mouse goes down at the first place, by the others, and is let go at the last. */
+async function pull(page: Page, places: { x: number; y: number }[], end = 'mouseReleased'): Promise<void> {
+  const go = (type: string, { x, y }: { x: number; y: number }, buttons: number) =>
+    page.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
+  await go('mouseMoved', places[0]!, 0);
+  await go('mousePressed', places[0]!, 1);
+  for (const place of places.slice(1)) await go('mouseMoved', place, 1);
+  if (end) await go(end, places.at(-1)!, 0);
+}
+
+test('a block is dragged to another time and day, and its lower edge makes it longer or shorter', { skip }, async (t) => {
+  const h = await home(t);
+  const block = await h.block(FERRY, TUESDAY, '09:00-10:00');
+  await h.block(LAMPS, TUESDAY, '14:00-14:25');
+  const page = await browse(t, h.url);
+  await until(async () => (await count(page, '.block')) === 2);
+  const at = (date: string, time: string) => spot(page, date, time);
+  const other = `${TUESDAY} 14:00-14:25 The Lamp Makers`;
+
+  // It is held in its middle, so it begins half an hour before the mouse, and it goes by half hours.
+  await pull(page, [await at(TUESDAY, '09:30'), await at(TUESDAY, '10:30'), await at('2026-03-05', '12:38')]);
+  await page.shows('Moved: Ferry Lane, Thursday, 12:00 to 1:00 PM.');
+  await becomes(h, [other, '2026-03-05 12:00-13:00 Ferry Lane']);
+  assert.equal(await page.run(`document.querySelector('#panel').hidden`), true);
+
+  // Where another one is it goes back, and with Esc too.
+  await pull(page, [await at('2026-03-05', '12:30'), await at(TUESDAY, '14:30')]);
+  await page.shows('Another show is on there already.');
+  await pull(page, [await at('2026-03-05', '12:30'), await at('2026-03-06', '12:30')], '');
+  assert.equal(await count(page, '.ghost'), 1);
+  await key(page, 'Escape', 'Escape', 27);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...(await at('2026-03-06', '12:30')), button: 'left', clickCount: 1 });
+  assert.equal(await count(page, '.ghost'), 0);
+  await becomes(h, [other, '2026-03-05 12:00-13:00 Ferry Lane']);
+
+  // Its edge goes by half hours too, never to nothing, and not over the next one.
+  await pull(page, [await at('2026-03-05', '12:59'), await at('2026-03-05', '13:30'), await at('2026-03-05', '14:22')]);
+  await page.shows('Saved: Ferry Lane, Thursday, 12:00 to 2:30 PM.');
+  await becomes(h, [other, '2026-03-05 12:00-14:30 Ferry Lane']);
+  await pull(page, [await at('2026-03-05', '14:29'), await at('2026-03-05', '13:30'), await at('2026-03-05', '11:00')]);
+  await becomes(h, [other, '2026-03-05 12:00-12:30 Ferry Lane']);
+
+  // Near the end of another one it begins right there.
+  await pull(page, [await at('2026-03-05', '12:15'), await at('2026-03-04', '13:00'), await at(TUESDAY, '14:46')]);
+  await becomes(h, [other, `${TUESDAY} 14:25-14:55 Ferry Lane`]);
+  assert.equal((await h.get('/api/blocks')).body.blocks[1].id, block.id);
+  await page.click('Undo');
+  await becomes(h, [other, '2026-03-05 12:00-12:30 Ferry Lane']);
+  await page.shows('Undone.');
+
+  // A click without a move still opens it.
+  await mouse(page, `#block-${block.id}`);
+  await page.shows('4 episodes of about 22 minutes');
+  // So does one on another block, which closes this one first.
+  await mouse(page, '.block button:not(.editing button)');
+  await page.shows('5 episodes of about 22 minutes');
+  assert.deepEqual(page.errors, []);
+});
+
 test('what opened closes with Esc, with its X and with a click beside it, which does nothing else', { skip }, async (t) => {
   const h = await home(t);
   const block = await h.block(FERRY, TUESDAY, '12:00-13:00');

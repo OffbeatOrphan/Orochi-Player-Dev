@@ -6,6 +6,7 @@ import { makeChooser } from './chooser.js';
 import { copyDay, copyWeek } from './copy.js';
 import { addDays, addMonths, datesFrom, daysBetween, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
 import { dayGrid } from './day-grid.js';
+import { drag, placeAt, snapped } from './drag.js';
 import { closed, hasJustClosed, opened } from './layers.js';
 import { lockInBar } from './lockin.js';
 import { monthTable, weeksOf } from './month.js';
@@ -15,6 +16,7 @@ import { loadPlan, planNow, starButton } from './plan.js';
 import { posterCards } from './poster.js';
 import { loadNet, netRow, onNet, ringButton, turn } from './safety-net.js';
 import { say } from './said.js';
+import { inTheWay, spanOn } from './times.js';
 
 /** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view needs. */
 const VIEWS = {
@@ -33,6 +35,7 @@ const VIEWS = {
     move: addMonths,
   },
 };
+const DAY = 24 * 60;
 const LOOK_AGAIN_MS = 20_000;
 const LOCKING_IN_MS = 3_000;
 
@@ -46,6 +49,8 @@ let last = null;
 let timer;
 /** The proposal of "Build my week": `{ blocks, isMixed, isInstead }`, null while there is none. */
 let proposal = null;
+/** What the mouse drags: `{ show, spans, isTaken, lifted }`, null while it does not. */
+let dragged = null;
 
 const line = messageLine();
 const title = make('h2', {});
@@ -113,6 +118,42 @@ const act = {
     if (block.mustSee) return say(`${block.show} is must-watch, so it stays at its time.`);
     proposal.blocks = swapShow(proposal.blocks, block, planNow().shows, proposal.isMixed);
     draw();
+  },
+  /** A block goes to another time or day. */
+  move(down, block) {
+    const own = spanOf(block);
+    const long = own.to - own.from;
+    const held = placeAt(down.clientX, down.clientY).minutes - own.from;
+    const others = last.blocks.filter(({ id }) => id !== block.id);
+    drag(down, {
+      move(event) {
+        const place = placeAt(event.clientX, event.clientY);
+        if (!place) return lift({ lifted: block.id, show: showOf(block), spans: [], isTaken: false });
+        // It holds on to the end of the one before it, and to the beginning of the one after it.
+        const edges = others.filter(({ date }) => date === place.date).map(spanOf).flatMap(({ from, to }) => [to, from - long]);
+        const from = Math.max(0, Math.min(DAY - 30, snapped(place.minutes - held, edges)));
+        lift({ lifted: block.id, show: showOf(block), spans: [{ date: place.date, from, to: from + long }], isTaken: inTheWay(others, [place.date], from, long).length > 0 });
+      },
+      drop: () => letGo(block, 'Moved'),
+      leave: () => lift(null),
+    });
+  },
+  /** Its lower edge is pulled, as far as the next block. */
+  stretch(down, block) {
+    const { from } = spanOf(block);
+    const others = last.blocks.filter(({ id }) => id !== block.id);
+    const next = Math.min(from + DAY, ...inTheWay(others, [block.date], from, DAY).map((other) => spanOn(other, block.date).from));
+    drag(down, {
+      move(event) {
+        // Only up and down count.
+        const place = placeAt(down.clientX, event.clientY);
+        if (!place) return;
+        const to = Math.min(next, Math.max(from + 30, snapped(place.minutes, [next])));
+        lift({ lifted: block.id, show: showOf(block), spans: [{ date: block.date, from, to }], isTaken: false });
+      },
+      drop: () => letGo(block, 'Saved'),
+      leave: () => lift(null),
+    });
   },
   copyDay: (date) => copyDay(date, last.today, copied),
   copyWeek: (monday) => copyWeek(monday, last.today, copied),
@@ -232,6 +273,27 @@ function put(show, date, start, minutes, mustSee = false) {
   return change([block], [], `Added: ${show.name}, ${weekday(date)}, ${timesOf(block)}.`);
 }
 
+const showOf = ({ showId, show, year }) => ({ id: showId, name: show, year });
+
+function lift(what) {
+  dragged = what;
+  // Let go or given up: the week shows at once how it is.
+  if (!what) isPressed = false;
+  draw();
+}
+
+/** The mouse let go of a block: where it is now, it is on. */
+function letGo(block, word) {
+  const { spans, isTaken } = dragged;
+  lift(null);
+  if (isTaken) return say('Another show is on there already.', null, 'bad');
+  for (const { date, from, to } of spans) {
+    const now = { ...sent(block), date, start: timeAt(from), end: timeAt(to) };
+    if (date === block.date && now.start === block.start && now.end === block.end) return;
+    change([now], [], `${word}: ${block.show}, ${weekday(date)}, ${timesOf(now)}.`);
+  }
+}
+
 /** A show that was just found, or one of the shelf. */
 function pick(show) {
   chooser.shut();
@@ -344,6 +406,17 @@ function drawShelf() {
 }
 
 let drawn = '';
+/** While the mouse is down the week is not drawn anew: what it clicks would be gone before it is let go. */
+let isPressed = false;
+addEventListener('pointerdown', () => (isPressed = true), true);
+for (const end of ['pointerup', 'pointercancel']) {
+  addEventListener(end, () => {
+    isPressed = false;
+    // The click itself comes first.
+    setTimeout(draw);
+  }, true);
+}
+
 function draw() {
   if (!last) return;
   toolbar.hidden = proposal !== null;
@@ -370,13 +443,14 @@ function draw() {
   const grid = {
     blocks: proposal ? kept() : withSeason(last.blocks, last.lockIn),
     proposed: proposal ? proposed() : [],
-    preview: panel.preview,
+    preview: dragged ?? panel.preview,
+    lifted: dragged?.lifted ?? null,
     editing: panel.editing,
     today: last.today,
     time: last.time,
   };
   const text = JSON.stringify([view, date, grid]);
-  if (text === drawn) return;
+  if (text === drawn || (isPressed && !dragged)) return;
   drawn = text;
   const focused = document.activeElement?.id;
   if (view === 'month') shown.replaceChildren(monthTable({ ...last, date }, act));

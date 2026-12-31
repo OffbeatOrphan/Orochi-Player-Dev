@@ -962,3 +962,44 @@ dialog small {
 .lock-in p {
   max-width: none;
 }
+
+/* Dragging */
+.block button {
+  cursor: grab;
+}
+
+.block.proposed button,
+.block.over button {
+  cursor: pointer;
+}
+
+.block .edge {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  z-index: 1;
+  height: 11px;
+  cursor: ns-resize;
+}
+
+.block:hover .edge::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.7);
+}
+
+.block.lifted {
+  opacity: 0.35;
+}
+
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
