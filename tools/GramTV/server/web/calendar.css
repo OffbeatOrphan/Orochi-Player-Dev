@@ -1,0 +1,1568 @@
+/* The main page: the week, what stands beside it, and choosing a show. */
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  gap: 28px;
+  padding: 0 32px calc(var(--foot-height) + 40px);
+}
+
+#side {
+  position: sticky;
+  top: var(--bar-height);
+  align-self: start;
+  max-height: calc(100vh - var(--bar-height) - var(--foot-height));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 12px 4px 16px;
+}
+
+/* The shows of this home, and the safety net. */
+#shelf {
+  display: grid;
+  gap: 28px;
+}
+
+#shelf h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 17px;
+  line-height: 22px;
+}
+
+#shelf .cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 12px;
+}
+
+.small-posters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.small-poster,
+.add-poster {
+  display: block;
+  width: 48px;
+  height: 72px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+}
+
+.small-poster .poster {
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 13px;
+}
+
+.small-poster:hover .poster {
+  opacity: 0.5;
+}
+
+.add-poster {
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--edge);
+  color: var(--text-soft);
+}
+
+.add-poster:hover {
+  border-color: var(--text);
+  color: var(--text);
+}
+
+/* The panel of one show. */
+#panel {
+  position: relative;
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--raised);
+}
+
+.close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+}
+
+.panel-head {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 16px;
+  align-items: end;
+  padding-right: 28px;
+}
+
+.panel-head h2 {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.panel-head p {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.panel-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.panel-marks .mark {
+  padding: 0 12px 0 8px;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.part {
+  display: grid;
+  gap: 8px;
+}
+
+.part h3 .quiet {
+  font-weight: 400;
+}
+
+[aria-label='Days'].choices {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+[aria-label='Days'].choices button {
+  padding: 0;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.hours-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.hours-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+#panel .main-button {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 26px;
+}
+
+#panel .main-button + p {
+  text-align: center;
+  font-size: 13px;
+}
+
+.panel-foot {
+  display: flex;
+  justify-content: space-between;
+}
+
+.standing summary {
+  font-weight: 600;
+}
+
+.standing li {
+  padding: 4px 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* What stands above the week. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 64px;
+  padding: 8px 0;
+}
+
+.toolbar.proposal {
+  margin-bottom: 4px;
+  padding: 10px 12px 10px 20px;
+  border-radius: 20px;
+  background: var(--raised);
+}
+
+.move {
+  display: flex;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.choices[aria-label='View'] {
+  gap: 2px;
+}
+
+.choices[aria-label='View'] button {
+  background: none;
+  color: var(--text-soft);
+  font-weight: 400;
+}
+
+.choices[aria-label='View'] button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.12);
+  color: var(--text);
+}
+
+.lock-in {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lock-in p {
+  max-width: 260px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.16);
+}
+
+progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress::-webkit-progress-value {
+  background: var(--good);
+}
+
+progress::-moz-progress-bar {
+  background: var(--good);
+}
+
+/* The week */
+#schedule {
+  position: relative;
+}
+
+.day-grid {
+  /* Half an hour has room for a name and its time. */
+  --hour: 88px;
+  display: grid;
+  grid-template-columns: 52px repeat(var(--days), minmax(0, 1fr));
+}
+
+.day-grid.detailed {
+  --hour: 160px;
+}
+
+.hours {
+  padding-top: 48px;
+}
+
+.hours-line {
+  position: relative;
+}
+
+.hours-line span {
+  position: absolute;
+  top: calc(var(--at) * var(--hour));
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 16px;
+  transform: translateY(-50%);
+}
+
+.day header {
+  position: sticky;
+  top: var(--bar-height);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 4px;
+  background: var(--canvas);
+}
+
+.day h3 button {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font-weight: 600;
+}
+
+.day h3 button:hover {
+  background: var(--higher);
+}
+
+.day h3 span {
+  color: var(--text-soft);
+  font-weight: 400;
+}
+
+.day.today h3 span {
+  display: inline-block;
+  min-width: 26px;
+  padding: 3px 6px;
+  border-radius: 13px;
+  background: var(--light);
+  color: var(--dark);
+  font-weight: 700;
+  text-align: center;
+}
+
+.day header .round-button {
+  opacity: 0.55;
+}
+
+.day header .round-button:hover,
+.day header .round-button:focus-visible {
+  opacity: 1;
+}
+
+.from-before {
+  position: absolute;
+  z-index: 1;
+  padding: 0 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.line {
+  position: relative;
+  height: calc(var(--hours) * var(--hour));
+  border-left: 1px solid var(--line);
+}
+
+.slot,
+.before,
+.ghost,
+.block,
+.now-line {
+  position: absolute;
+  top: calc(var(--at) * var(--hour));
+  right: 3px;
+  left: 3px;
+  height: calc(var(--long) * var(--hour) - 3px);
+}
+
+.slot {
+  right: 0;
+  left: 0;
+  height: calc(var(--long) * var(--hour));
+  cursor: pointer;
+}
+
+.slot:nth-child(odd) {
+  border-top: 1px solid var(--line);
+}
+
+.slot.gone {
+  cursor: default;
+  background: rgb(0 0 0 / 0.16);
+}
+
+.slot:not(.gone):hover {
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.slot:not(.gone):hover::after {
+  content: '+ ' attr(data-time);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.before {
+  border-radius: 0 0 10px 10px;
+  background: var(--raised);
+}
+
+.now-line {
+  z-index: 2;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--problem);
+  pointer-events: none;
+}
+
+.block {
+  container-type: size;
+}
+
+.block button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--higher);
+  text-align: left;
+}
+
+.block button:hover {
+  background: #353439;
+}
+
+.block .poster {
+  flex: none;
+  align-self: flex-start;
+  height: min(100%, 96px);
+  border-radius: 7px;
+  font-size: 0;
+}
+
+.block .words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 17px;
+}
+
+.block b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.block .when,
+.block .state {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.block .when .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text);
+  stroke-width: 2.2;
+}
+
+.block .lock {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--good);
+  color: var(--dark);
+}
+
+.block .lock.bad {
+  background: var(--problem);
+}
+
+.block .lock .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+
+.block.nothing button {
+  box-shadow: inset 0 0 0 1.5px var(--problem);
+}
+
+.block.over {
+  opacity: 0.45;
+}
+
+.block.editing button {
+  box-shadow: inset 0 0 0 2px var(--light);
+}
+
+.block.proposed button {
+  background: #232a35;
+  box-shadow: inset 0 0 0 1.5px rgb(120 170 255 / 0.55);
+}
+
+.block.proposed button:hover {
+  background: #2c3646;
+}
+
+@container (height < 70px) {
+  .block b {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@container (height < 36px) {
+  .block .words {
+    flex-direction: row;
+    gap: 6px;
+    align-items: center;
+    padding: 0;
+  }
+
+  .block .when {
+    flex: 1 0 auto;
+  }
+
+  .block .lock {
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%) scale(0.8);
+  }
+}
+
+.ghost {
+  z-index: 3;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 2px dashed var(--light);
+  border-radius: 10px;
+  background: rgb(242 242 245 / 0.16);
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.ghost.taken {
+  border-color: var(--problem);
+  background: rgb(255 105 97 / 0.22);
+}
+
+.detailed .episode {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.episode.used {
+  text-decoration: line-through;
+}
+
+.nothing-yet {
+  position: absolute;
+  top: 130px;
+  left: 50%;
+  z-index: 4;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  width: min(480px, 90%);
+  padding: 36px;
+  border-radius: 24px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line), 0 24px 80px rgb(0 0 0 / 0.5);
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.nothing-yet .main-button {
+  min-height: 56px;
+  padding: 0 36px;
+  border-radius: 28px;
+  font-size: 17px;
+}
+
+/* Choosing a show: a sheet over the week. */
+#found {
+  position: fixed;
+  inset: var(--bar-height) 0 0;
+  z-index: 15;
+  overflow-y: auto;
+  padding: 4px 32px 32px;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.66);
+}
+
+.sheet {
+  position: relative;
+  max-width: 1480px;
+  min-height: 200px;
+  margin: 0 auto;
+  padding: 24px 64px 28px 28px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 20px;
+  background: var(--raised);
+}
+
+.sheet > h2 {
+  margin-bottom: 16px;
+}
+
+.sheet > p {
+  margin-bottom: 14px;
+}
+
+.tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.tray:not(:empty) {
+  margin-bottom: 16px;
+}
+
+.tray li {
+  position: relative;
+  width: 118px;
+}
+
+.tray .marks {
+  position: static;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.tray .mark {
+  min-width: 36px;
+  height: 32px;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.tray .mark[aria-pressed='true'].clock {
+  background: var(--light);
+}
+
+.tray .mark[aria-pressed='true'].ring {
+  background: #fff;
+}
+
+.out {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(19 18 20 / 0.8);
+}
+
+.must-watch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 0;
+}
+
+.must-watch .choices {
+  gap: 4px;
+}
+
+.must-watch label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meaning {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 4px 0 20px;
+  font-size: 13px;
+}
+
+.meaning span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meaning .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* It stays in sight while the posters are looked through. */
+.sheet-foot {
+  position: sticky;
+  bottom: -32px;
+  z-index: 2;
+}
+
+.build-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin: 24px -64px -28px -28px;
+  padding: 16px 28px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 20px 20px;
+  background: var(--higher);
+}
+
+.build-foot p {
+  flex: 1;
+  min-width: 200px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.build-foot .main-button {
+  min-height: 52px;
+  margin-left: auto;
+  padding: 0 32px;
+  border-radius: 26px;
+}
+
+@media (max-width: 1100px) {
+  main {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 16px calc(var(--foot-height) + 40px);
+  }
+
+  #side {
+    position: static;
+    grid-row: 1;
+    max-height: none;
+  }
+
+  #panel {
+    position: fixed;
+    right: 16px;
+    bottom: calc(var(--foot-height) + 8px);
+    z-index: 12;
+    width: min(380px, calc(100vw - 32px));
+    max-height: calc(100vh - var(--bar-height) - var(--foot-height) - 16px);
+    overflow-y: auto;
+  }
+
+  #found {
+    padding: 4px 8px 32px;
+  }
+
+  #schedule {
+    overflow-x: auto;
+  }
+
+  .day-grid:not(.detailed) {
+    min-width: 900px;
+  }
+}
+
+#needs {
+  padding: 12px 0 4px;
+}
+
+#needs a {
+  color: var(--text);
+}
+
+/* Copying */
+dialog {
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  padding: 24px 28px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 20px;
+  background: var(--raised);
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.66);
+}
+
+dialog h2 {
+  margin: 0 48px 16px 0;
+}
+
+dialog form {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+
+dialog small {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.weeks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.weeks legend,
+.dates caption {
+  padding: 0 0 8px;
+  text-align: left;
+}
+
+.weeks .tick {
+  min-height: 36px;
+}
+
+.dates td {
+  padding: 4px 14px 4px 0;
+  vertical-align: top;
+}
+
+.dates .tick {
+  align-items: flex-start;
+  min-height: 44px;
+}
+
+.dates small {
+  display: block;
+}
+
+/* The month */
+.month {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.month th,
+.month td {
+  height: 116px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.month thead th {
+  height: auto;
+  border: 0;
+  color: var(--text-soft);
+}
+
+.month th:first-child {
+  width: 190px;
+}
+
+.month th p,
+.month li,
+.month td > p {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.month .buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.month .second-button {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.month .link {
+  min-height: 28px;
+  color: var(--text);
+}
+
+.month .today {
+  background: var(--raised);
+}
+
+.month .past,
+.month .other-month {
+  opacity: 0.5;
+}
+
+.month th .link,
+.month td .link {
+  padding: 0;
+  text-align: left;
+}
+
+/* What Lock In works on now. */
+.busy {
+  color: var(--text);
+}
+
+.block .state.busy::before,
+.lock-in .busy::before,
+.ep-checking::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--good);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .block .state.busy::before,
+  .lock-in .busy::before,
+  .ep-checking::before {
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.lock-in > div {
+  width: 300px;
+}
+
+.lock-in p {
+  max-width: none;
+}
+
+/* Dragging */
+.block button {
+  cursor: grab;
+}
+
+.block.proposed button,
+.block.over button {
+  cursor: pointer;
+}
+
+.block .edge {
+  position: absolute;
+  right: 0;
+  bottom: -3px;
+  left: 0;
+  z-index: 1;
+  height: 11px;
+  cursor: ns-resize;
+}
+
+.block:hover .edge::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.7);
+}
+
+.block.lifted {
+  opacity: 0.35;
+}
+
+.dragging,
+.dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+@container (height < 60px) {
+  .block .words {
+    padding: 0;
+    line-height: 16px;
+  }
+
+  /* What Lock In does takes the place of the time, which stands at the left as well. */
+  .block .words:has(.state) .when {
+    display: none;
+  }
+}
+
+.each-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.build-foot {
+  gap: 10px 24px;
+}
+
+.build-foot .hours-row {
+  flex: 1;
+}
+
+.build-foot p {
+  flex-basis: 100%;
+}
+
+#found.aside {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#carried {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  width: 52px;
+  pointer-events: none;
+}
+
+#carried .poster {
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.6);
+  font-size: 10px;
+  line-height: 13px;
+}
+
+/* Taking off */
+.block .off {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgb(19 18 20 / 0.92);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.block:hover .off,
+.block:focus-within .off {
+  opacity: 1;
+}
+
+.block .off:hover {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.dragging .off {
+  display: none;
+}
+
+#panel .take-off {
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 22px;
+  border-color: var(--problem);
+  background: none;
+  color: var(--problem);
+}
+
+#panel .take-off:hover {
+  background: rgb(255 105 97 / 0.16);
+}
+
+.everywhere summary {
+  color: var(--text-soft);
+}
+
+.everywhere .choices {
+  margin-top: 10px;
+}
+
+#selection {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--foot-height) + 80px);
+  z-index: 39;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px 8px 24px;
+  border-radius: 30px;
+  background: var(--higher);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14), 0 12px 40px rgb(0 0 0 / 0.5);
+  transform: translateX(-50%);
+}
+
+.panel-first {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.panel-first:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.panel-first .second-button {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 22px;
+}
+
+/* Show page trigger & picked note in the panel */
+.panel-head {
+  cursor: pointer;
+}
+
+.panel-head:hover h2 {
+  text-decoration: underline;
+}
+
+.show-open-btn {
+  width: 100%;
+  min-height: 40px;
+  border-radius: 20px;
+}
+
+.picked-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgb(10 132 255 / 0.16);
+  border: 1px solid rgb(10 132 255 / 0.4);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* The Show Page overlay */
+#show {
+  position: fixed;
+  inset: var(--bar-height) 0 0;
+  z-index: 16;
+  overflow-y: auto;
+  padding: 16px 32px calc(var(--foot-height) + 40px);
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 0.72);
+}
+
+.show-sheet {
+  max-width: 1040px;
+  padding: 28px 32px 32px;
+}
+
+.show-body {
+  display: grid;
+  gap: 24px;
+}
+
+.show-hero {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  padding-right: 40px;
+}
+
+.show-hero-info {
+  display: grid;
+  gap: 10px;
+}
+
+.show-hero-info h2 {
+  font-size: 28px;
+  line-height: 34px;
+}
+
+.show-meta {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.show-about {
+  color: var(--text-soft);
+  font-size: 15px;
+  line-height: 22px;
+  max-width: 68ch;
+}
+
+.show-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 700;
+}
+
+.next-pill {
+  background: var(--light);
+  color: var(--dark);
+}
+
+.pick-pill {
+  background: var(--focus);
+  color: #fff;
+}
+
+.slot-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: rgb(10 132 255 / 0.14);
+  border: 1px solid rgb(10 132 255 / 0.35);
+}
+
+.slot-banner p {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.season-tabs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.season-tabs-head p {
+  font-size: 13px;
+}
+
+.skip-mode-btn.on {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.season-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.season-pill {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.1);
+}
+
+.season-pill.active {
+  background: var(--light);
+  color: var(--dark);
+}
+
+.season-pill.skipped {
+  background: rgb(255 105 97 / 0.24);
+  border-color: var(--problem);
+  color: #ffb0aa;
+}
+
+.season-pill.skipped.active {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.season-pill-main {
+  min-height: 36px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  background: none;
+  font-weight: 600;
+}
+
+.season-pill-main:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.season-pill-skip {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 0.14);
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.season-pill.active .season-pill-skip {
+  border-left-color: rgb(17 17 19 / 0.2);
+}
+
+.season-pill-skip:hover:enabled {
+  background: var(--problem);
+  color: var(--dark);
+  opacity: 1;
+}
+
+.season-pill.skipped .season-pill-skip:hover:enabled {
+  background: var(--good);
+  color: var(--dark);
+}
+
+.season-pill-skip:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.season-pill-btn {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 19px;
+  background: rgb(255 255 255 / 0.1);
+  font-weight: 600;
+}
+
+.season-pill-btn:hover:enabled {
+  border-color: var(--problem);
+  background: rgb(255 105 97 / 0.2);
+}
+
+.season-pill-btn.skipped {
+  background: var(--problem);
+  border-color: var(--problem);
+  color: var(--dark);
+}
+
+.season-pill-btn.skipped:hover:enabled {
+  background: #ff857e;
+}
+
+.season-pill-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Remove button on "Your shows" shelf posters */
+#shelf .marks {
+  inset: 6px 6px auto 6px;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+#shelf .marks > * {
+  pointer-events: auto;
+}
+
+#shelf .marks .shelf-remove {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(19 18 20 / 0.88);
+  color: var(--text);
+  opacity: 0;
+}
+
+#shelf .cards li:hover .shelf-remove,
+#shelf .cards li:focus-within .shelf-remove {
+  opacity: 1;
+}
+
+#shelf .marks .shelf-remove:hover {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.season-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.season-bar h3 {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.season-bar p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.season-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.episode-list {
+  display: grid;
+}
+
+.episode-list.skipped-season .episode-main {
+  opacity: 0.55;
+}
+
+.episode-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 20px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.episode-row:hover {
+  background: rgb(255 255 255 / 0.04);
+}
+
+.episode-row.is-next {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.episode-row.is-picked {
+  background: rgb(10 132 255 / 0.12);
+}
+
+.episode-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.episode-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.ep-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 34px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--higher);
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ep-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.ep-date,
+.ep-status {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.episode-desc {
+  font-size: 13px;
+  line-height: 19px;
+  max-width: 72ch;
+}
+
+.episode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.small-btn {
+  min-height: 36px;
+  padding: 6px 16px;
+  font-size: 14px;
+}
+
+@media (max-width: 760px) {
+  #show {
+    padding: 8px 8px calc(var(--foot-height) + 32px);
+  }
+
+  .show-sheet {
+    padding: 20px 16px 24px;
+  }
+
+  .show-hero {
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .episode-row {
+    flex-direction: column;
+  }
+
+  .episode-actions {
+    justify-content: flex-start;
+  }
+}

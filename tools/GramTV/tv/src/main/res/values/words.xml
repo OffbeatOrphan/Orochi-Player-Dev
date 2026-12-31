@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="up_next">UP NEXT</string>
+    <string name="one_moment">One moment...</string>
+    <string name="menu">MAINTENANCE</string>
+    <string name="menu_reload">Reload Schedule</string>
+    <string name="menu_settings">Open Android Settings</string>
+    <string name="menu_cancel">Cancel</string>
+</resources>

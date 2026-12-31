@@ -1,0 +1,49 @@
+/* The settings page. */
+.top-bar {
+  grid-template-columns: auto 1fr;
+}
+
+.top-bar > .second-button {
+  justify-self: start;
+}
+
+main {
+  display: grid;
+  gap: 48px;
+  max-width: 680px;
+  margin: 24px auto 120px;
+  padding: 0 20px;
+}
+
+section,
+form {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+
+form {
+  width: 100%;
+}
+
+label {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  font-weight: 600;
+}
+
+.field {
+  width: 100%;
+  height: 44px;
+  font-weight: 400;
+}
+
+input[type='number'] {
+  width: 120px;
+  font-weight: 400;
+}
+
+#said {
+  bottom: 24px;
+}
