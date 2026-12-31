@@ -49,7 +49,7 @@ JSON over HTTP. Times are milliseconds. An unknown field is ignored.
 
 ### `POST /api/tv/next`
 
-`{"after": "<playId>" | null, "inMs": 0, "wake": true | false}`: what to play once `after` is over, or now. `inMs` is how long `after` still runs: the server chooses by the clock at that moment. `wake` is true on the first call after the app came to the front (power on, wake, app start).
+`{"after": "<playId>" | null, "inMs": 0, "wake": true | false}`: what to play once `after` is over, or now. `inMs` is how long until that would start, the Up Next break included: the server chooses by the clock at that moment. `wake` is true on the first call after the app came to the front (power on, wake, app start).
 
 The same question gives the same Play until it has started, failed or been dropped, so asking again is safe. It answers at once:
 
@@ -65,21 +65,23 @@ An episode that fails while the server prepares it is skipped there; the TV only
 
 ### `POST /api/tv/heartbeat`
 
-`{"playId" | null, "state": "playing" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
+`{"playId" | null, "state": "playing" | "upNext" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
 
 Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`. All three make the TV drop its current and its prepared Play and ask for the next one.
 
 ### `settings`
 
-`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prepareMs": 240000, "prewarmMs": 20000, "upNextMs": 5000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
+`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prepareMs": 240000, "prewarmMs": 20000, "upNextMs": 180000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
 
 They come with every answer, so the TV app holds no timing or choice of its own beyond the same defaults.
 
 ## From one episode to the next
 
 1. `prepareMs` before the end the TV asks for the next episode, and again until it is `ready`. The server does all the slow work then: the Hub's list, Pulse Hunt, the subtitle.
-2. `prewarmMs` before the end the TV loads its beginning, while the current one plays to its last picture.
-3. The "Up Next" card shows for `upNextMs`, and the episode starts the moment the card goes. The card stays longer only when the episode is still not ready.
+2. The current episode plays to its last picture. Then the "Up Next" card shows the name of the show and counts down from `upNextMs`: 3 minutes, a setting from 0 to 5.
+3. `prewarmMs` before the countdown ends the TV loads the episode's beginning, and at zero it plays at once. An episode that turns out broken is replaced behind the card. Only when none is ready at zero does the card stay, without the countdown, until one is.
+
+The countdown is only for the break after an episode that ended. Turning the TV on, a Fail, Skip Episode and Switch Now show the card without it and play as soon as the episode is ready. The break counts as time in the schedule: Lock In fills a block with episodes and their breaks.
 
 ## Subtitles
 
