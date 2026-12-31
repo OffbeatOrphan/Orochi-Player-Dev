@@ -360,13 +360,18 @@ class ControllerTest {
 
     @Test
     fun `a video this TV cannot show or sound is a failure at once`() {
-        server.plays += Next.Ready(episode("a"))
-        server.plays += Next.Ready(episode("b"))
+        for (id in listOf("a", "b", "c")) server.plays += Next.Ready(episode(id))
         tv.start()
-        tv.onTracks(Tracks(emptyList(), sound = false))
-        assertEquals(PlayEvent("a", "failed", 0, null, "this TV cannot play its sound"), server.events.last())
-        tv.onTracks(Tracks(emptyList(), picture = false))
-        assertEquals(PlayEvent("b", "failed", 0, null, "this TV cannot show its picture"), server.events.last())
+        tv.onTracks(Tracks(emptyList(), listOf(SoundTrack(1, "en", null, "DTS-HD", playable = false)), PictureTrack("H.264")))
+        assertEquals(PlayEvent("a", "failed", 0, null, "this TV cannot play its sound (DTS-HD)"), server.events.last())
+        tv.onTracks(Tracks(emptyList(), listOf(SoundTrack(1, "en", null, "AAC")), PictureTrack("AV1", playable = false)))
+        assertEquals(PlayEvent("b", "failed", 0, null, "this TV cannot show its picture (AV1)"), server.events.last())
+        tv.onTracks(Tracks(emptyList(), emptyList(), PictureTrack("H.264")))
+        assertEquals("it has no sound", server.events.last().reason)
+        server.plays += Next.Ready(episode("d"))
+        home.pass(15_000)
+        tv.onTracks(Tracks(emptyList(), listOf(SoundTrack(1, "en", null, "AAC")), null))
+        assertEquals("it has no picture", server.events.last().reason)
     }
 
     @Test
@@ -515,7 +520,7 @@ class ControllerTest {
         val home = Home()
         home.server.plays += Next.Ready(episode("a"))
         home.tv.start()
-        home.tv.onTracks(Tracks(tracks.toList()))
+        home.tv.onTracks(video(tracks.toList()))
         return home.player.subtitle?.id
     }
 
@@ -562,7 +567,7 @@ class ControllerTest {
     fun `subtitles follow the server's setting at once, and each episode gets its own choice`() {
         val sdh = TextTrack(2, "en", "SDH")
         home.playing(episode("a"))
-        tv.onTracks(Tracks(listOf(english, sdh)))
+        tv.onTracks(video(listOf(english, sdh)))
         assertEquals(sdh, player.subtitle)
         assertEquals(true, player.subtitleShown)
 
@@ -578,7 +583,7 @@ class ControllerTest {
         server.plays += Next.Ready(episode("b"))
         home.end()
         home.pass(160_000)
-        tv.onTracks(Tracks(listOf(english)))
+        tv.onTracks(video(listOf(english)))
         assertEquals(english, player.subtitle)
     }
 
@@ -589,7 +594,7 @@ class ControllerTest {
             val home = Home()
             home.server.plays += Next.Ready(episode("a").copy(subtitle = ServerSubtitle(server, hearingImpaired = true)))
             home.tv.start()
-            home.tv.onTracks(Tracks(tracks.toList()))
+            home.tv.onTracks(video(tracks.toList()))
             val chosen = home.player.subtitle
             home.server.settings = Settings(subtitles = false, welcomeMs = 0)
             home.picture()
@@ -678,5 +683,51 @@ class ControllerTest {
         home.pass(5_000)
         assertEquals("http://192.0.2.1/c", player.current)
         assertEquals(Card.UpNext("Harbor Lights", null, null, "Love, the family"), screen.card)
+    }
+
+    private fun heard(vararg tracks: SoundTrack): Int? {
+        val home = Home()
+        home.server.plays += Next.Ready(episode("a"))
+        home.tv.start()
+        home.tv.onTracks(video(sound = tracks.toList()))
+        return home.player.sound?.id
+    }
+
+    private fun sound(id: Int, language: String?, label: String? = null) = SoundTrack(id, language, label, "AAC")
+
+    @Test
+    fun `English sound comes first, wherever it stands and whatever calls itself the standard`() {
+        assertEquals(2, heard(sound(1, "tr").copy(standard = true), sound(2, "en")))
+        assertEquals("the name goes before the mark", 2, heard(sound(1, "en", "Türkçe"), sound(2, null, "English 5.1")))
+        assertEquals("of several, the standard one", 2, heard(sound(1, "en"), sound(2, "en").copy(standard = true)))
+        assertEquals("of equals, the first", 1, heard(sound(1, "en", "Stereo"), sound(2, "en", "Surround")))
+    }
+
+    @Test
+    fun `no commentary and no audio description while there is a normal track`() {
+        for (name in listOf("Commentary", "Director's commentary", "Audio Description", "English (Descriptive)", "English DVS", "AD")) {
+            assertEquals(name, 2, heard(sound(1, "en", name).copy(standard = true), sound(2, "en", "English")))
+        }
+        assertEquals(2, heard(sound(1, "en").copy(aside = true), sound(2, "en")))
+        assertEquals("one without a language is better than somebody talking about the film", 2, heard(sound(1, "en", "Commentary"), sound(2, null)))
+        assertEquals("better than silence", 1, heard(sound(1, "en", "Commentary")))
+    }
+
+    @Test
+    fun `sound without a language is fine when there is nothing better, and any sound is better than silence`() {
+        assertEquals(2, heard(sound(1, "tr"), sound(2, null)))
+        assertEquals(2, heard(sound(1, null), sound(2, "en")))
+        assertEquals(1, heard(sound(1, "tr"), sound(2, "en", "Commentary")))
+        assertEquals("one this TV cannot play is silence", 2, heard(sound(1, "en").copy(playable = false), sound(2, "tr")))
+    }
+
+    @Test
+    fun `subtitles as real copies name them`() {
+        for (name in listOf("English [CC]", "CC", "English (SDH)", "English Text SDH")) {
+            assertEquals(name, 2, picked(TextTrack(1, "en", null), TextTrack(2, "en", name)))
+            assertEquals(name, 2, picked(TextTrack(1, "en", "English subtitles"), TextTrack(2, "en", name)))
+        }
+        assertEquals("text first", 1, picked(TextTrack(1, "en", "English subtitles"), TextTrack(2, "en", "English PGS SDH", picture = true)))
+        assertEquals(2, picked(TextTrack(1, "en", "English PGS", picture = true), TextTrack(2, "en", "English PGS SDH", picture = true)))
     }
 }

@@ -309,8 +309,11 @@ class Controller(
 
     override fun onTracks(tracks: Tracks) {
         val play = current ?: return
-        if (!tracks.picture) return over("this TV cannot show its picture")
-        if (!tracks.sound) return over("this TV cannot play its sound")
+        val picture = tracks.picture ?: return over("it has no picture")
+        if (!picture.playable) return over("this TV cannot show its picture (${picture.format})")
+        val sound = Sound.pick(tracks.sound)
+            ?: return over(tracks.sound.firstOrNull()?.let { "this TV cannot play its sound (${it.format})" } ?: "it has no sound")
+        player.sound(sound)
         val servers = play.subtitle?.let { TextTrack(SERVER, settings.language, if (it.hearingImpaired) "SDH" else null, url = it.url) }
         text = tracks.text + listOfNotNull(servers)
         subtitle()

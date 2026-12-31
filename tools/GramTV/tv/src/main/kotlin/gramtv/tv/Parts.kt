@@ -69,8 +69,21 @@ data class TextTrack(
     val url: String? = null,
 )
 
-/** What is in the video: its subtitles, and whether this TV can show its picture and sound its sound. */
-data class Tracks(val text: List<TextTrack>, val picture: Boolean = true, val sound: Boolean = true)
+/** A sound track. [aside]: marked as a commentary, or as a description for the blind. [format] is its name in words people know. */
+data class SoundTrack(
+    val id: Int,
+    val language: String?,
+    val label: String?,
+    val format: String,
+    val playable: Boolean = true,
+    val standard: Boolean = false,
+    val aside: Boolean = false,
+)
+
+data class PictureTrack(val format: String, val playable: Boolean = true)
+
+/** What is in the video. [picture] is the film itself, never a cover; null when there is none. */
+data class Tracks(val text: List<TextTrack>, val sound: List<SoundTrack>, val picture: PictureTrack?)
 
 /** One video now and at most one behind it, each from 0:00. */
 interface Player {
@@ -90,6 +103,8 @@ interface Player {
     fun openQueued()
 
     fun run()
+
+    fun sound(track: SoundTrack)
 
     fun subtitles(track: TextTrack?, shown: Boolean)
 

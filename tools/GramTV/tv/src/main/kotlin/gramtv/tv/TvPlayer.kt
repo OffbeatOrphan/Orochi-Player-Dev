@@ -6,6 +6,7 @@ import android.view.SurfaceView
 import android.view.View
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -17,6 +18,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -40,7 +42,7 @@ class TvPlayer(
     @Volatile private var pictureMs = 0L
     private var pictured = false
     private var ended = false
-    private var text = emptyMap<Int, MediaTracks.Group>()
+    private var groups = emptyList<MediaTracks.Group>()
     private var side: SideSubtitle? = null
 
     override val positionMs get() = pictureMs
@@ -64,7 +66,7 @@ class TvPlayer(
     }
 
     override fun run() {
-        Log.i("GramTV", "runs")
+        exo?.let { Log.i("GramTV", "runs: ${it.videoFormat?.let(::nameOf)}, ${it.audioFormat?.let(::nameOf)} ${it.audioFormat?.language}") }
         exo?.play()
     }
 
@@ -80,20 +82,26 @@ class TvPlayer(
         exo = null
     }
 
+    override fun sound(track: SoundTrack) = choose(C.TRACK_TYPE_AUDIO, groups.getOrNull(track.id))
+
     override fun subtitles(track: TextTrack?, shown: Boolean) {
         subtitles.visibility = if (shown) View.VISIBLE else View.INVISIBLE
         if (side?.url != track?.url) {
             closeSide()
             side = track?.url?.let { SideSubtitle(it, subtitles, ::positionMs) }
         }
+        choose(C.TRACK_TYPE_TEXT, groups.getOrNull(track?.id ?: -1))
+    }
+
+    /** Null: none of this type. */
+    private fun choose(type: Int, group: MediaTracks.Group?) {
         val exo = exo ?: return
-        val group = text[track?.id]?.mediaTrackGroup
         // A video that cannot be searched would start again from 0:00 for another track.
         if (pictureMs > 0 && !exo.isCurrentMediaItemSeekable) return
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, group == null)
-            .apply { if (group != null) addOverride(TrackSelectionOverride(group, 0)) }
+            .clearOverridesOfType(type)
+            .setTrackTypeDisabled(type, group == null)
+            .apply { if (group != null) addOverride(TrackSelectionOverride(group.mediaTrackGroup, 0)) }
             .build()
     }
 
@@ -135,8 +143,8 @@ class TvPlayer(
             )
             .build()
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            // The controller chooses sound and subtitles. This is only the likeliest sound, so that it seldom has to change it.
             .setPreferredAudioLanguage("en")
-            // Subtitles are chosen by the controller alone.
             .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
             .build()
         exo.setVideoSurfaceView(surface)
@@ -158,23 +166,17 @@ class TvPlayer(
 
         override fun onTracksChanged(tracks: MediaTracks) {
             if (tracks.isEmpty) return
-            text = tracks.groups.withIndex()
-                .filter { (_, group) -> group.type == C.TRACK_TYPE_TEXT && group.isTrackSupported(0) }
-                .associate { (id, group) -> id to group }
+            groups = tracks.groups
+            // A cover, which some copies have as a second video track, is no film.
+            val film = groups.filter { it.type == C.TRACK_TYPE_VIDEO && it.format.sampleMimeType !in COVERS }
             listener.onTracks(
                 Tracks(
-                    text = text.map { (id, group) ->
-                        val format = group.getTrackFormat(0)
-                        TextTrack(
-                            id,
-                            format.language,
-                            format.label,
-                            forced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
-                            picture = setOf(format.sampleMimeType, format.codecs).any { it in PICTURES },
-                        )
-                    },
-                    picture = tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true),
-                    sound = tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true),
+                    text = groups.withIndex().filter { (_, group) -> group.type == C.TRACK_TYPE_TEXT && group.isTrackSupported(0) }
+                        .map { (id, group) -> textTrack(id, group.format) },
+                    sound = groups.withIndex().filter { (_, group) -> group.type == C.TRACK_TYPE_AUDIO }
+                        .map { (id, group) -> soundTrack(id, group.format, group.isTrackSupported(0, true)) },
+                    picture = film.maxByOrNull { it.isTrackSupported(0, true) }
+                        ?.let { PictureTrack(nameOf(it.format), it.isTrackSupported(0, true)) },
                 ),
             )
         }
@@ -198,8 +200,15 @@ class TvPlayer(
         override fun onPlayerError(error: PlaybackException) {
             Log.w("GramTV", "failed", error)
             val lost = generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it as? HubSource.Lost }
+            val format = (error as? ExoPlaybackException)?.rendererFormat
             val kind = error.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ').lowercase()
-            listener.onError(lost?.message ?: "the video does not play ($kind)")
+            listener.onError(
+                when {
+                    lost != null -> lost.message!!
+                    format != null -> "this TV cannot play it (${nameOf(format)}, $kind)"
+                    else -> "the video does not play ($kind)"
+                },
+            )
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -213,5 +222,45 @@ class TvPlayer(
 
     private companion object {
         val PICTURES = setOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_VOBSUB, MimeTypes.APPLICATION_DVBSUBS)
+        val COVERS = setOf(MimeTypes.VIDEO_MJPEG, MimeTypes.IMAGE_JPEG, MimeTypes.IMAGE_PNG)
+
+        val MediaTracks.Group.format get() = getTrackFormat(0)
+
+        fun textTrack(id: Int, format: Format) = TextTrack(
+            id,
+            format.language,
+            format.label,
+            forced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+            picture = setOf(format.sampleMimeType, format.codecs).any { it in PICTURES },
+        )
+
+        fun soundTrack(id: Int, format: Format, playable: Boolean) = SoundTrack(
+            id,
+            format.language,
+            format.label,
+            nameOf(format),
+            playable,
+            standard = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+            aside = format.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0,
+        )
+
+        /** A format in the words that stand on a box. */
+        fun nameOf(format: Format): String = when (val type = format.sampleMimeType) {
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_H265 -> "H.265"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            MimeTypes.VIDEO_VC1 -> "VC-1"
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            MimeTypes.VIDEO_MP4V -> "MPEG-4"
+            MimeTypes.VIDEO_DOLBY_VISION -> "Dolby Vision"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_DTS -> "DTS"
+            MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS-HD"
+            else -> type?.substringAfter('/') ?: "unknown"
+        }.let { if (format.height > 0) "$it ${format.width}x${format.height}" else it }
     }
 }

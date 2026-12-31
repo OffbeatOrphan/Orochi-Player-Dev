@@ -48,6 +48,10 @@ const val HALF_HOUR = 1_800_000L
 
 fun episode(id: String, show: String = "Harbor Lights") = Play(id, show, "http://192.0.2.1/$id")
 
+/** A video with these subtitles, whose picture and sound are what they should be. */
+fun video(text: List<TextTrack> = emptyList(), sound: List<SoundTrack> = listOf(SoundTrack(9, "en", null, "AAC"))) =
+    Tracks(text, sound, PictureTrack("H.264"))
+
 class FakeScreen : Screen {
     var card: Card? = null
     override fun show(card: Card?) { this.card = card }
@@ -90,6 +94,7 @@ class FakePlayer : Player {
     var current: String? = null
     var queued: String? = null
     var released = false
+    var sound: SoundTrack? = null
     var subtitle: TextTrack? = null
     var subtitleShown = false
 
@@ -108,6 +113,7 @@ class FakePlayer : Player {
     override fun queue(url: String) { check(current != null && queued == null); queued = url }
     override fun openQueued() { val next = checkNotNull(queued); queued = null; begin(next) }
     override fun run() { checkNotNull(current); moving = true }
+    override fun sound(track: SoundTrack) { sound = track }
     override fun subtitles(track: TextTrack?, shown: Boolean) { subtitle = track; subtitleShown = shown }
     override fun stop() { queued = null; begin(null) }
     override fun release() { stop(); released = true }

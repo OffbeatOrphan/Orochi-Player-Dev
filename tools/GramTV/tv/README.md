@@ -44,7 +44,7 @@ No AppCompat, Leanback, Material or Compose. The tests use JUnit and `org.json`,
 |---|---|
 | `Controller.kt` | Every rule: what plays, the break, failures, subtitles, commands. Plain Kotlin. |
 | `Parts.kt` | What it sees of the world: a player, a server, a screen and a clock. |
-| `Subtitles.kt` | Which subtitle. |
+| `Subtitles.kt`, `Sound.kt`, `Names.kt` | Which subtitle and which sound, read from the names people gave the tracks. |
 | `HttpServer.kt` | The calls of API.md. |
 | `TvPlayer.kt`, `HubSource.kt` | ExoPlayer, and how it reads from the Hub. |
 | `SideSubtitle.kt` | The server's subtitle. |
@@ -58,6 +58,7 @@ Things that are so on purpose:
 - **The buffer** is half of the app's memory, at most 128 MB: more than a minute and a half at 10 Mbit/s.
 - **The next episode opens paused, behind the card, on its first picture.** So there is no gap when the card goes.
 - **The server's subtitle is not given to ExoPlayer.** There, a file that does not load stops the picture, and one that never ends keeps the episode from ending.
+- **English sound**, never a commentary or a description for the blind while there is another. Media3 cannot tell a Matroska track without a language from an English one, so a foreign track with neither language nor name can pass as English.
 - After three episodes in a row without a picture it waits `retryMs` before it asks for more, so a fault of the TV does not eat up a whole show.
 - When it crashes, it opens itself again.
 
