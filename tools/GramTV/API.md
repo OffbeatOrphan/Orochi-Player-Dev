@@ -71,7 +71,7 @@ Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`
 
 ### `settings`
 
-`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prepareMs": 240000, "prewarmMs": 20000, "upNextMs": 180000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
+`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prepareMs": 240000, "prewarmMs": 20000, "upNextMs": 180000, "welcomeMs": 60000, "card": {"greeting": "Good morning!", "signature": ""}, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
 
 They come with every answer, so the TV app holds no timing or choice of its own beyond the same defaults.
 
@@ -81,7 +81,11 @@ They come with every answer, so the TV app holds no timing or choice of its own 
 2. The current episode plays to its last picture. Then the "Up Next" card shows the name of the show and counts down from `upNextMs`: 3 minutes, a setting from 0 to 5.
 3. `prewarmMs` before the countdown ends the TV loads the episode's beginning, and at zero it plays at once. An episode that turns out broken is replaced behind the card. Only when none is ready at zero does the card stay, without the countdown, until one is.
 
-The countdown is only for the break after an episode that ended. Turning the TV on, a Fail, Skip Episode and Switch Now show the card without it and play as soon as the episode is ready. The break counts as time in the schedule: Lock In fills a block with episodes and their breaks.
+**When the TV is turned on**, the card greets: the greeting for the time of day, "Up Next" with the show's name, and a countdown from `welcomeMs` (1 minute, a setting from 0 to 5), while the episode gets ready. At zero it plays, by the same rules as above.
+
+`card.greeting` is chosen by the server's clock: morning from 4 AM, afternoon from noon, evening from 5 PM. The three greetings and the signature are settings on the page, typed there and never written in this repo, as they hold names. Every card carries the signature when there is one. The TV shows both exactly as they come.
+
+A Fail, Skip Episode and Switch Now show the card without a countdown and play as soon as the episode is ready. The break counts as time in the schedule: Lock In fills a block with episodes and their breaks.
 
 ## Subtitles
 
