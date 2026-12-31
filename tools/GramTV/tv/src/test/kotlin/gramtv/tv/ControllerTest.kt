@@ -16,7 +16,7 @@ class ControllerTest {
         tv.start()
         assertEquals(listOf(FakeServer.Asked(after = null, wake = true)), server.asked)
         assertEquals("http://192.0.2.1/a", player.current)
-        assertEquals(Card.UpNext("Harbor Lights"), screen.card)
+        assertEquals(Card.UpNext("Harbor Lights", null), screen.card)
 
         home.picture()
         assertEquals(null, screen.card)
@@ -24,88 +24,153 @@ class ControllerTest {
     }
 
     @Test
-    fun `from one episode to the next - asked early, loaded late, and it plays the moment the card goes`() {
+    fun `from one episode to the next - asked early, a break that counts down, loaded late, and it plays at zero`() {
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(241_000)
         assertEquals(1, server.asked.size)
         home.until(240_000)
-        assertEquals(FakeServer.Asked(after = "a", wake = false, inMs = 240_000), server.asked.last())
-        home.until(21_000)
-        assertEquals("ready at the server, and not loaded yet", null, player.queued)
-        home.until(20_000)
-        assertEquals("http://192.0.2.1/b", player.queued)
-        assertEquals("http://192.0.2.1/a", player.current)
+        assertEquals("the break counts too", FakeServer.Asked(after = "a", wake = false, inMs = 420_000), server.asked.last())
+        home.until(100)
         assertEquals(null, screen.card)
 
         home.end()
         assertEquals(PlayEvent("a", "ended", HALF_HOUR, HALF_HOUR), server.events.last())
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
-        assertEquals("behind the card", "http://192.0.2.1/b", player.current)
-        home.pass(200)
+        assertEquals(Card.UpNext("Corner Bakery", 180), screen.card)
+        home.pass(1_000)
+        assertEquals(Card.UpNext("Corner Bakery", 179), screen.card)
+        home.pass(158_000)
+        assertEquals("no connection sits idle for minutes", null, player.current)
+        home.pass(1_000)
+        assertEquals("http://192.0.2.1/b", player.current)
         home.picture()
-        home.pass(4_700)
-        assertEquals("it waits on its first picture", false, player.moving)
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
+        home.pass(19_900)
+        assertEquals("it stands on its first picture", false, player.moving)
+        assertEquals(Card.UpNext("Corner Bakery", 1), screen.card)
         home.pass(100)
         assertEquals(true, player.moving)
         assertEquals(null, screen.card)
         assertEquals(PlayEvent("b", "started", 0, HALF_HOUR), server.events.last())
-        assertEquals(2, server.asked.size)
     }
 
     @Test
-    fun `the card stays longer only while the next one is not ready`() {
+    fun `after the last second the card stays only while the next one is not ready, and without a countdown`() {
+        server.settings = Settings(stallMs = 60_000)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.end()
-        home.pass(7_000)
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
+        home.pass(185_000)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
         home.picture()
+        home.pass(1)
         assertEquals(true, player.moving)
         assertEquals(null, screen.card)
     }
 
     @Test
-    fun `the settings of the server decide when each of it happens`() {
-        server.settings = Settings(prepareMs = 60_000, prewarmMs = 40_000, upNextMs = 1_000)
+    fun `with a short break the next one loads while this one still plays`() {
+        server.settings = Settings(prepareMs = 60_000, prewarmMs = 20_000, upNextMs = 5_000)
         home.playing(episode("a"))
-        server.plays += Next.Ready(episode("b"))
-        home.until(61_000)
-        assertEquals(1, server.asked.size)
+        server.plays += Next.Ready(episode("x", "Harbor Lights"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(60_000)
-        assertEquals(2, server.asked.size)
-        home.until(41_000)
+        assertEquals(65_000, server.asked.last().inMs)
+        home.until(16_000)
         assertEquals(null, player.queued)
-        home.until(40_000)
-        assertEquals("http://192.0.2.1/b", player.queued)
+        home.until(15_000)
+        assertEquals("the server changed its mind since", "http://192.0.2.1/b", player.queued)
+        assertEquals("http://192.0.2.1/a", player.current)
         home.end()
+        assertEquals(Card.UpNext("Corner Bakery", 5), screen.card)
+        assertEquals("http://192.0.2.1/b", player.current)
         home.picture()
-        home.pass(1_000)
+        home.pass(4_900)
+        assertEquals(false, player.moving)
+        home.pass(100)
+        assertEquals(true, player.moving)
+        assertEquals(3, server.asked.size)
+    }
+
+    @Test
+    fun `without a break the next one follows at once`() {
+        server.settings = Settings(upNextMs = 0)
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        home.end()
+        assertEquals("http://192.0.2.1/b", player.current)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
+        home.picture()
+        home.pass(1)
         assertEquals(true, player.moving)
     }
 
     @Test
-    fun `while the server prepares the next one it hears each time how long this one still runs`() {
+    fun `the server can still change its mind during the break`() {
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        server.plays += Next.Preparing("Harbor Lights", retryMs = 2_000)
+        server.plays += Next.Ready(episode("c", "Harbor Lights"))
+        home.end()
+        home.pass(160_000)
+        assertEquals("asked again before it is loaded", FakeServer.Asked(after = "a", wake = false, inMs = 20_000), server.asked.last())
+        assertEquals("the countdown goes on", Card.UpNext("Harbor Lights", 20), screen.card)
+        home.pass(2_000)
+        assertEquals("http://192.0.2.1/c", player.current)
+        assertEquals(listOf("http://192.0.2.1/a", "http://192.0.2.1/c"), player.opened)
+    }
+
+    @Test
+    fun `when the server is away at the end of the break, the episode it named earlier plays`() {
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        home.until(1_000)
+        server.reachable = false
+        home.end()
+        home.pass(160_000)
+        assertEquals("http://192.0.2.1/b", player.current)
+        home.picture()
+        home.pass(20_000)
+        assertEquals(true, player.moving)
+    }
+
+    @Test
+    fun `an episode that turns out broken is replaced behind the card`() {
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        home.end()
+        home.pass(161_000)
+        server.plays += Next.Ready(episode("c", "Harbor Lights"))
+        tv.onError("the video cannot be read")
+        assertEquals(PlayEvent("b", "failed", 0, null, "the video cannot be read"), server.events.last())
+        assertEquals(FakeServer.Asked(after = "b", wake = false, inMs = 19_000), server.asked.last())
+        assertEquals("http://192.0.2.1/c", player.current)
+        assertEquals(Card.UpNext("Harbor Lights", 19), screen.card)
+        home.picture()
+        home.pass(19_000)
+        assertEquals(PlayEvent("c", "started", 0, HALF_HOUR), server.events.last())
+    }
+
+    @Test
+    fun `while the server prepares the next one it hears each time how long until it would start`() {
         home.playing(episode("a"))
         repeat(2) { server.plays += Next.Preparing("Corner Bakery", retryMs = 5_000) }
         server.plays += Next.Ready(episode("b"))
         home.until(200_000)
-        assertEquals(listOf(240_000L, 235_000L, 230_000L), server.asked.drop(1).map { it.inMs })
+        assertEquals(listOf(420_000L, 415_000L, 410_000L), server.asked.drop(1).map { it.inMs })
     }
 
     @Test
-    fun `an episode that fails when the next one is already known goes over to it`() {
+    fun `an episode that fails has no break after it, even when the next one is known`() {
         home.playing(episode("a"), durationMs = 600_000)
-        server.plays += Next.Ready(episode("b"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(200_000)
         tv.onError("the video cannot be read")
         assertEquals("failed", server.events.last().what)
         assertEquals("http://192.0.2.1/b", player.current)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
         home.picture()
-        home.pass(5_000)
+        home.pass(1)
         assertEquals(PlayEvent("b", "started", 0, HALF_HOUR), server.events.last())
-        assertEquals(2, server.asked.size)
     }
 
     @Test
@@ -113,7 +178,7 @@ class ControllerTest {
         server.plays += Next.Preparing("Harbor Lights", retryMs = 2_000)
         server.plays += Next.Ready(episode("a"))
         tv.start()
-        assertEquals(Card.UpNext("Harbor Lights"), screen.card)
+        assertEquals(Card.UpNext("Harbor Lights", null), screen.card)
         assertEquals(null, player.current)
         home.pass(1_900)
         assertEquals(1, server.asked.size)
@@ -123,13 +188,14 @@ class ControllerTest {
     }
 
     @Test
-    fun `an episode that ends before the next one is ready waits with that show's name`() {
+    fun `an episode that ends before the next one is ready names that show and asks again at once`() {
+        server.settings = Settings(upNextMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Preparing("Corner Bakery", retryMs = 250_000)
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.end()
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
-        assertEquals("asked again at the end, not only when the retry is due", "http://192.0.2.1/b", player.current)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
+        assertEquals("not only when the retry is due", "http://192.0.2.1/b", player.current)
         home.picture()
         home.pass(300_000)
         assertEquals("the old retry is off", 3, server.asked.size)
@@ -170,9 +236,9 @@ class ControllerTest {
         assertEquals(Card.OneMoment, screen.card)
 
         server.reachable = true
-        server.plays += Next.Ready(episode("b"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.pass(15_000)
-        assertEquals("http://192.0.2.1/b", player.current)
+        assertEquals("the break goes on where it stands", Card.UpNext("Corner Bakery", 165), screen.card)
         assertEquals("what happened is told before what comes next is asked", listOf("ended a", "next after a"), server.calls.takeLast(2))
     }
 
@@ -185,7 +251,7 @@ class ControllerTest {
         assertEquals(PlayEvent("a", "failed", 600_000, HALF_HOUR, "the video cannot be read"), server.events.last())
         assertEquals(listOf("failed a", "next after a"), server.calls.takeLast(2))
         assertEquals(listOf("http://192.0.2.1/a", "http://192.0.2.1/b"), player.opened)
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
     }
 
     @Test
@@ -236,7 +302,7 @@ class ControllerTest {
         assertEquals(PlayEvent("a", "failed", HALF_HOUR * 94 / 100, HALF_HOUR, "the video ended too early"), server.events.last())
 
         home.picture()
-        home.pass(5_000 + HALF_HOUR * 96 / 100)
+        home.pass(HALF_HOUR * 96 / 100 + 1)
         tv.onEnd()
         assertEquals("ended", server.events.last().what)
     }
@@ -244,23 +310,25 @@ class ControllerTest {
     @Test
     fun `credits that stop short of their end are an end, not a failure`() {
         home.playing(episode("a"))
-        server.plays += Next.Ready(episode("b"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(10_000)
         player.moving = false
         home.pass(20_500)
         assertEquals("ended", server.events.last().what)
-        assertEquals("http://192.0.2.1/b", player.current)
+        assertEquals(Card.UpNext("Corner Bakery", 180), screen.card)
     }
 
     @Test
     fun `an error in the last seconds takes the loaded episode, whichever of the two was at fault`() {
+        server.settings = Settings(upNextMs = 0)
         home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(10_000)
         assertEquals("http://192.0.2.1/b", player.queued)
         tv.onError("the video cannot be read")
         assertEquals("ended", server.events.last().what)
-        assertEquals(Card.UpNext("Corner Bakery"), screen.card)
+        assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
         assertEquals("http://192.0.2.1/b", player.current)
         assertEquals("the player starts afresh after an error", null, player.queued)
         tv.onError("the video cannot be read")
@@ -285,7 +353,7 @@ class ControllerTest {
         home.pass(15_000)
         assertEquals("http://192.0.2.1/p3", player.current)
         home.picture()
-        home.pass(5_000)
+        home.pass(1)
         tv.onError("no")
         assertEquals("one that did start ends the row", "http://192.0.2.1/p4", player.current)
     }
@@ -351,6 +419,20 @@ class ControllerTest {
     }
 
     @Test
+    fun `in the break the server hears that it is one`() {
+        server.settings = Settings(stallMs = 60_000)
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b"))
+        home.end()
+        home.pass(5_000)
+        assertEquals(Heartbeat(null, "upNext", 0, null, null, emptyList()), server.beats.last())
+        home.pass(165_000)
+        assertEquals(Heartbeat("b", "upNext", 0, null, null, emptyList()), server.beats.last())
+        home.pass(15_000)
+        assertEquals("not ready at zero", "loading", server.beats.last().state)
+    }
+
+    @Test
     fun `a heartbeat without an answer is not followed by another`() {
         home.playing(episode("a"))
         server.quick = false
@@ -367,6 +449,7 @@ class ControllerTest {
         for (what in listOf("skip", "switch", "reload")) {
             val home = Home()
             home.playing(episode("a"))
+            home.server.settings = Settings(upNextMs = 0)
             home.server.plays += Next.Ready(episode("b"))
             home.until(18_000)
             assertEquals("http://192.0.2.1/b", home.player.queued)
@@ -411,14 +494,17 @@ class ControllerTest {
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b"))
         home.end()
+        home.pass(170_000)
         home.picture()
         server.commands += Command("c1", "switch")
         server.plays += Next.Ready(episode("c"))
         home.pass(10_000)
         assertEquals("http://192.0.2.1/c", player.current)
         assertEquals("b never ran", false, player.moving)
+        assertEquals("somebody asked for it now, so there is no countdown", null, (screen.card as Card.UpNext).seconds)
         home.picture()
-        assertEquals("no card's time to wait for: somebody asked for it now", true, player.moving)
+        home.pass(1)
+        assertEquals("nor a wait", true, player.moving)
         assertEquals(listOf("a", "c"), server.events.filter { it.what == "started" }.map { it.playId })
     }
 
@@ -490,6 +576,7 @@ class ControllerTest {
         server.settings = Settings()
         server.plays += Next.Ready(episode("b"))
         home.end()
+        home.pass(160_000)
         tv.onTracks(Tracks(listOf(english)))
         assertEquals(english, player.subtitle)
     }

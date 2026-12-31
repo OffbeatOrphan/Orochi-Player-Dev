@@ -5,11 +5,11 @@ private const val TICK_MS = 500L
 /** What is left after this part of an episode is the credits. Missing them is an end; missing more is a failure. */
 private const val COMPLETE = 0.95
 
-/** The server's subtitle is no track of the video. */
-private const val SERVER = -1
-
 /** So many episodes in a row without any picture, and the TV waits before it asks for the next one. */
 private const val MISSES = 3
+
+/** The server's subtitle is no track of the video. */
+private const val SERVER = -1
 
 /**
  * What plays, what covers the picture, and what the schedule server hears. Every rule of the app is here; the player, the server, the
@@ -27,57 +27,65 @@ class Controller(
     /** In front of the viewer. Behind it nothing runs. */
     private var front = false
 
+    // The episode in the player.
+
     private var current: Play? = null
 
-    /** The last episode that was started, playing or not. */
-    private var last: String? = null
-
-    /** Every subtitle the current episode has, the server's among them. */
-    private var text = emptyList<TextTrack>()
-    private var covering: Card? = null
-
-    /** The current episode stands ready on its first picture, behind the card. */
+    /** It stands on its first picture, behind the card. */
     private var ready = false
 
-    /** The current episode plays. */
+    /** It plays. */
     private var showing = false
-
-    /** Until then the card between two episodes stays, so that it can be read. */
-    private var cardUntil = 0L
 
     /** Where its picture was last seen, and when it got there. */
     private var position = 0L
     private var movedAt = 0L
 
-    private var misses = 0
+    /** Every subtitle it has, the server's among them. */
+    private var text = emptyList<TextTrack>()
 
-    /** The episode after the current one, and whether the player loads it already. */
-    private var prepared: Play? = null
+    // The one after it.
+
+    /** What the server named, and whether the player loads it already behind the current one. */
+    private var next: Play? = null
     private var queued = false
 
-    /** The show the server is preparing. */
+    /** The show the server is still preparing. */
     private var preparing: String? = null
+
+    /** When the break is over and the next episode plays. In the past when there is no break. */
+    private var zero = 0L
+
+    // What was said to the server, and what was not yet.
+
+    /** The last episode that was in the player. */
+    private var last: String? = null
 
     /** The app came to the front, and the server has not heard it yet. */
     private var wake = false
 
     /** Counts the questions, so that an answer to an older one is dropped. */
     private var question = 0
-    private var asked = false
-    private var retry = {}
-    private var ticking = {}
-    private var beating = {}
-    private var beatOpen = false
-    private var card = {}
-
-    /** The last failure, until something plays again. */
-    private var error: String? = null
+    private var asking = false
+    private val untold = ArrayDeque<PlayEvent>()
 
     /** The page's buttons: those already pressed here, and those the server does not know of yet. */
     private val obeyed = mutableSetOf<String>()
     private val done = mutableSetOf<String>()
 
-    private val untold = ArrayDeque<PlayEvent>()
+    private var misses = 0
+
+    /** The last failure, until something plays again. */
+    private var error: String? = null
+
+    /** What the clock will do. Calling one calls it off. */
+    private var retry = {}
+    private var ticking = {}
+    private var beating = {}
+    private var running = {}
+
+    private var beatOpen = false
+    private var card: Card? = null
 
     /** The app came to the front. */
     fun start() {
@@ -85,8 +93,7 @@ class Controller(
         front = true
         wake = true
         last = null
-        cover(Card.OneMoment)
-        ask(after = null)
+        ask()
         tick()
         beating = clock.after(settings.heartbeatMs, ::beat)
     }
@@ -94,80 +101,225 @@ class Controller(
     /** The app left the front: nothing runs on, and nothing is kept. Coming back asks what plays then. */
     fun stop() {
         front = false
-        question++
-        beating()
-        retry()
         ticking()
-        card()
-        current = null
-        cardUntil = 0
-        forgetNext()
-        misses = 0
+        beating()
+        drop()
         player.release()
     }
 
-    private fun cover(card: Card?) {
-        covering = card
-        screen.show(card)
+    /** Forgets what plays and what comes next. */
+    private fun drop() {
+        question++
+        asking = false
+        retry()
+        running()
+        current = null
+        ready = false
+        showing = false
+        next = null
+        queued = false
+        preparing = null
+        zero = 0
+        misses = 0
     }
 
     private fun tick() {
-        ticking = clock.after(TICK_MS, ::tick)
-        if (current == null) return
-        if (player.positionMs != position) {
-            position = player.positionMs
-            movedAt = clock.now()
-        }
-        val left = left()
-        val next = prepared
-        if (!ready && clock.now() - movedAt >= settings.stallMs) {
-            over(if (showing) "the picture stood still" else "no picture came")
-        } else if (showing && left != null) {
-            if (!asked && left <= settings.prepareMs) ask(current?.id)
-            if (next != null && !queued && left <= settings.prewarmMs) {
-                queued = true
-                player.queue(next.url)
+        look()
+        cover()
+        // On every full second of the countdown, so that it runs evenly.
+        val toZero = untilZero()
+        ticking = clock.after(if (toZero > 0) minOf((toZero - 1) % 1_000 + 1, TICK_MS) else TICK_MS, ::tick)
+    }
+
+    private fun look() {
+        if (current != null) {
+            if (player.positionMs != position) {
+                position = player.positionMs
+                movedAt = clock.now()
             }
+            if (!ready && clock.now() - movedAt >= settings.stallMs) {
+                return over(if (showing) "the picture stood still" else "no picture came")
+            }
+        }
+        if (asking || queued || (current != null && !showing)) return
+        val untilStart = untilStart() ?: return
+        if (next == null) {
+            if (untilStart - settings.upNextMs <= settings.prepareMs) ask()
+        } else if (untilStart <= settings.prewarmMs) {
+            // Asked again before it is loaded: the schedule may have changed since.
+            ask()
         }
     }
 
+    /** What the current episode still has. */
     private fun left() = player.durationMs?.minus(player.positionMs)
 
-    /** What plays once [after] is over, or now. The answer opens it, or queues it while another one still plays. */
-    private fun ask(after: String?) {
+    private fun untilZero() = maxOf(zero - clock.now(), 0)
+
+    /** How long until the next episode plays, the break included. Null while nobody knows. */
+    private fun untilStart() = if (showing) left()?.plus(settings.upNextMs) else untilZero()
+
+    /** Loads the next episode when it is time: behind the current one, or behind the card. */
+    private fun load() {
+        val play = next ?: return
+        if ((untilStart() ?: return) > settings.prewarmMs) return
+        if (showing) {
+            queued = true
+            player.queue(play.url)
+        } else {
+            begin(play)
+            player.open(play.url)
+        }
+    }
+
+    private fun cover() {
+        val show = (current ?: next)?.show ?: preparing
+        val now = when {
+            showing -> null
+            show == null -> Card.OneMoment
+            else -> Card.UpNext(show, ((untilZero() + 999) / 1_000).toInt().takeIf { it > 0 })
+        }
+        if (now == card && now != null) return
+        card = now
+        screen.show(now)
+    }
+
+    /** What plays once the last one is over, or now. Until there is an answer it asks again and again. */
+    private fun ask() {
         val mine = ++question
-        asked = true
+        asking = true
         retry()
         fun again(ms: Long) {
-            retry = clock.after(ms) { ask(after) }
+            cover()
+            retry = clock.after(ms, ::ask)
         }
         fun away(ms: Long) {
+            if (next != null) {
+                asking = false
+                return load()
+            }
             preparing = null
-            if (current == null) cover(Card.OneMoment)
             again(ms)
         }
+        cover()
         tellAll { reached ->
             if (mine != question) return@tellAll
             if (!reached) return@tellAll away(settings.retryMs)
-            server.next(after, if (showing) left() ?: 0 else 0, wake) { answer ->
+            server.next(last, untilStart() ?: 0, wake) { answer ->
                 if (mine != question) return@next
                 if (answer !is Answer.Given) return@next away(settings.retryMs)
                 wake = false
                 heard(answer.settings)
-                when (val next = answer.value) {
+                when (val said = answer.value) {
                     is Next.Ready -> {
+                        asking = false
                         preparing = null
-                        if (current == null) open(next.play) else prepared = next.play
+                        next = said.play
+                        load()
+                        cover()
                     }
                     is Next.Preparing -> {
-                        preparing = next.show
-                        if (current == null) cover(Card.UpNext(next.show))
-                        again(next.retryMs)
+                        next = null
+                        preparing = said.show
+                        again(said.retryMs)
                     }
-                    is Next.Waiting -> away(next.retryMs)
+                    is Next.Waiting -> {
+                        next = null
+                        preparing = null
+                        again(said.retryMs)
+                    }
                 }
             }
         }
+    }
+
+    private fun begin(play: Play) {
+        current = play
+        last = play.id
+        ready = false
+        showing = false
+        position = 0
+        movedAt = clock.now()
+        text = emptyList()
+        next = null
+        queued = false
+        preparing = null
+        asking = false
+        cover()
+    }
+
+    override fun onReady() {
+        if (current == null || showing) return
+        ready = true
+        running()
+        if (untilZero() > 0) running = clock.after(untilZero(), ::run) else run()
+    }
+
+    /** The card goes, and in the same moment the episode begins. */
+    private fun run() {
+        val play = current ?: return
+        ready = false
+        showing = true
+        zero = 0
+        misses = 0
+        error = null
+        movedAt = clock.now()
+        player.run()
+        cover()
+        tell(play, "started")
+    }
+
+    override fun onTracks(tracks: Tracks) {
+        val play = current ?: return
+        if (!tracks.picture) return over("this TV cannot show its picture")
+        if (!tracks.sound) return over("this TV cannot play its sound")
+        val servers = play.subtitle?.let { TextTrack(SERVER, settings.language, if (it.hearingImpaired) "SDH" else null, url = it.url) }
+        text = tracks.text + listOfNotNull(servers)
+        subtitle()
+    }
+
+    private fun subtitle() = player.subtitles(Subtitles.pick(text, settings), settings.subtitles)
+
+    override fun onEnd() = over(trouble = null)
+
+    override fun onError(reason: String) = over(reason)
+
+    /** The current episode is over, because its video ran out or because of [trouble], and the next one's turn has come. */
+    private fun over(trouble: String?) {
+        val play = current ?: return
+        val length = player.durationMs
+        val ranOut = trouble == null
+        val complete = showing && if (length == null) ranOut else player.positionMs >= length * COMPLETE
+        if (complete) {
+            zero = clock.now() + settings.upNextMs
+            tell(play, "ended")
+        } else {
+            // One that broke behind the card leaves the countdown as it is.
+            if (showing) zero = 0 else misses++
+            error = trouble ?: if (showing) "the video ended too early" else "no picture came"
+            tell(play, "failed", error)
+        }
+        current = null
+        ready = false
+        showing = false
+        running()
+
+        val loaded = next
+        if (loaded != null && queued && ranOut) {
+            begin(loaded)
+            return player.openQueued()
+        }
+        queued = false
+        player.stop()
+        if (misses >= MISSES) {
+            question++
+            asking = true
+            retry()
+            retry = clock.after(settings.retryMs, ::ask)
+        } else if (loaded == null || untilZero() <= settings.prewarmMs) {
+            ask()
+        }
+        cover()
     }
 
     private fun heard(news: Settings?) {
@@ -176,22 +328,23 @@ class Controller(
         if (text.isNotEmpty()) subtitle()
     }
 
-    private fun subtitle() = player.subtitles(Subtitles.pick(text, settings), settings.subtitles)
-
     private fun beat() {
-        beating()
         beating = clock.after(settings.heartbeatMs, ::beat)
         if (!beatOpen) beat {}
     }
 
     /** Tells the server how it stands, and does what the page's buttons ask for. */
     private fun beat(then: () -> Unit) {
-        val state = if (current != null && showing) "playing" else if (covering is Card.UpNext) "loading" else "waiting"
-        val playing = current != null
+        val state = when {
+            showing -> "playing"
+            untilZero() > 0 -> "upNext"
+            card is Card.UpNext -> "loading"
+            else -> "waiting"
+        }
         val telling = done.toList()
         beatOpen = true
         server.heartbeat(
-            Heartbeat(current?.id, state, if (playing) player.positionMs else 0, if (playing) player.durationMs else null, error, telling),
+            Heartbeat(current?.id, state, if (showing) player.positionMs else 0, if (showing) player.durationMs else null, error, telling),
         ) { answer ->
             beatOpen = false
             if (answer is Answer.Given) {
@@ -209,110 +362,11 @@ class Controller(
         val fresh = commands.filter { obeyed.add(it.id) }
         if (fresh.isEmpty()) return
         done += fresh.map { it.id }
-        question++
-        retry()
-        card()
-        current = null
-        cardUntil = 0
-        forgetNext()
-        misses = 0
+        drop()
         player.stop()
-        cover(Card.OneMoment)
+        cover()
         val mine = question
-        beat { if (mine == question) ask(last) }
-    }
-
-    private fun open(play: Play) {
-        begin(play)
-        player.open(play.url)
-    }
-
-    private fun begin(play: Play) {
-        current = play
-        last = play.id
-        forgetNext()
-        ready = false
-        showing = false
-        text = emptyList()
-        asked = false
-        position = 0
-        movedAt = clock.now()
-        cover(Card.UpNext(play.show))
-    }
-
-    private fun forgetNext() {
-        prepared = null
-        preparing = null
-        queued = false
-    }
-
-    override fun onReady() {
-        if (current == null || showing) return
-        ready = true
-        card()
-        card = clock.after(maxOf(cardUntil - clock.now(), 0), ::run)
-    }
-
-    /** The card goes, and in the same moment the episode begins. */
-    private fun run() {
-        val play = current ?: return
-        ready = false
-        showing = true
-        misses = 0
-        error = null
-        movedAt = clock.now()
-        player.run()
-        cover(null)
-        tell(play, "started")
-    }
-
-    override fun onTracks(tracks: Tracks) {
-        if (!tracks.picture) return over("this TV cannot show its picture")
-        if (!tracks.sound) return over("this TV cannot play its sound")
-        text = tracks.text + listOfNotNull(current?.subtitle?.let { TextTrack(SERVER, settings.language, if (it.hearingImpaired) "SDH" else null, url = it.url) })
-        subtitle()
-    }
-
-    override fun onEnd() = over(trouble = null)
-
-    override fun onError(reason: String) = over(reason)
-
-    /** The current episode is over, because its video ran out or because of [trouble], and the next one's turn has come. */
-    private fun over(trouble: String?) {
-        val play = current ?: return
-        val length = player.durationMs
-        val ranOut = trouble == null
-        val complete = showing && if (length == null) ranOut else player.positionMs >= length * COMPLETE
-        if (complete) {
-            tell(play, "ended")
-        } else {
-            if (!showing) misses++
-            error = trouble ?: if (showing) "the video ended too early" else "no picture came"
-            tell(play, "failed", error)
-        }
-        current = null
-        showing = false
-        ready = false
-        card()
-        cardUntil = clock.now() + settings.upNextMs
-
-        val next = prepared
-        when {
-            next != null && ranOut && queued -> {
-                begin(next)
-                player.openQueued()
-            }
-            next != null -> open(next)
-            else -> {
-                player.stop()
-                cover(preparing?.let { Card.UpNext(it) } ?: Card.OneMoment)
-                if (misses < MISSES) return ask(play.id)
-                cover(Card.OneMoment)
-                question++
-                retry()
-                retry = clock.after(settings.retryMs) { ask(play.id) }
-            }
-        }
+        beat { if (mine == question) ask() }
     }
 
     private fun tell(play: Play, what: String, reason: String? = null) {

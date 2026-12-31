@@ -1,6 +1,7 @@
 package gramtv.tv
 
 import android.content.Context
+import android.util.Log
 import android.view.SurfaceView
 import android.view.View
 import androidx.media3.common.AudioAttributes
@@ -8,9 +9,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
 import androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
 import androidx.media3.common.Player.STATE_ENDED
+import androidx.media3.common.Player.STATE_READY
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
@@ -37,6 +38,7 @@ class TvPlayer(
 
     /** The time of the last picture on the screen. Written by Media3's playback thread. */
     @Volatile private var pictureMs = 0L
+    private var pictured = false
     private var ended = false
     private var text = emptyMap<Int, MediaTracks.Group>()
     private var side: SideSubtitle? = null
@@ -44,20 +46,25 @@ class TvPlayer(
     override val positionMs get() = pictureMs
     override val durationMs get() = exo?.duration?.takeIf { it != C.TIME_UNSET }
 
-    override fun play(url: String) {
+    override fun open(url: String) {
         val exo = exo ?: make().also { exo = it }
         begin()
+        exo.playWhenReady = false
         exo.setMediaSource(source(url))
         exo.prepare()
-        exo.play()
     }
 
     override fun queue(url: String) {
         exo?.addMediaSource(source(url))
     }
 
-    override fun goOn() {
+    override fun openQueued() {
         begin()
+        exo?.seekToNextMediaItem()
+    }
+
+    override fun run() {
+        Log.i("GramTV", "runs")
         exo?.play()
     }
 
@@ -98,6 +105,7 @@ class TvPlayer(
     private fun begin() {
         closeSide()
         pictureMs = 0
+        pictured = false
         ended = false
     }
 
@@ -138,7 +146,15 @@ class TvPlayer(
     }
 
     private inner class Watcher : androidx.media3.common.Player.Listener {
-        override fun onRenderedFirstFrame() = listener.onFirstPicture()
+        override fun onRenderedFirstFrame() {
+            Log.i("GramTV", "first picture")
+            pictured = true
+            ready()
+        }
+
+        private fun ready() {
+            if (pictured && exo?.playbackState == STATE_READY) listener.onReady()
+        }
 
         override fun onTracksChanged(tracks: MediaTracks) {
             if (tracks.isEmpty) return
@@ -168,12 +184,14 @@ class TvPlayer(
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == STATE_READY) ready()
             if (state == STATE_ENDED) end()
         }
 
         private fun end() {
             if (ended) return
             ended = true
+            Log.i("GramTV", "last picture was at $pictureMs of $durationMs")
             listener.onEnd()
         }
 

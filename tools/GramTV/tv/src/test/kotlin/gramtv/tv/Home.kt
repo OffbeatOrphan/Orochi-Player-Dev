@@ -118,8 +118,9 @@ class FakeServer : Server {
 
     var reachable = true
 
-    /** The answers still to come, in order. With none left it answers `waiting`. */
+    /** The answers still to come, in order. With none left the same question gets the same Play again, and any other one `waiting`. */
     val plays = ArrayDeque<Next>()
+    private var given: Pair<String?, Next.Ready>? = null
     var settings = Settings()
     val commands = mutableListOf<Command>()
 
@@ -142,7 +143,11 @@ class FakeServer : Server {
     override fun next(after: String?, inMs: Long, wake: Boolean, answer: (Answer<Next>) -> Unit) {
         asked += Asked(after, wake, inMs)
         if (reachable) calls += "next after $after"
-        answer(answer) { plays.removeFirstOrNull() ?: Next.Waiting(settings.retryMs) }
+        answer(answer) {
+            val next = plays.removeFirstOrNull() ?: given?.takeIf { it.first == after }?.second ?: Next.Waiting(settings.retryMs)
+            if (next is Next.Ready) given = after to next
+            next
+        }
     }
 
     override fun event(event: PlayEvent, answer: (Answer<Unit>) -> Unit) {

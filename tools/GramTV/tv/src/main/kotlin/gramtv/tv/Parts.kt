@@ -8,7 +8,7 @@ data class Settings(
     val preferHearingImpaired: Boolean = true,
     val prepareMs: Long = 240_000,
     val prewarmMs: Long = 20_000,
-    val upNextMs: Long = 5_000,
+    val upNextMs: Long = 180_000,
     val stallMs: Long = 20_000,
     val retryMs: Long = 15_000,
     val heartbeatMs: Long = 5_000,
@@ -107,7 +107,8 @@ interface Player {
 
 /** What covers the picture. */
 sealed interface Card {
-    data class UpNext(val show: String) : Card
+    /** [seconds] until it starts, or null when it starts as soon as it is ready. */
+    data class UpNext(val show: String, val seconds: Int?) : Card
     data object OneMoment : Card
 }
 

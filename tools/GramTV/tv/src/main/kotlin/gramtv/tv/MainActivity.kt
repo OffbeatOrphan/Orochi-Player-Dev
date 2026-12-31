@@ -16,12 +16,15 @@ import android.view.Gravity
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import java.util.Locale
 import kotlin.system.exitProcess
 
 /** The one screen: the video, its subtitles, and a card that covers both. It holds no rules; see [Controller]. */
@@ -45,11 +48,22 @@ class MainActivity : Activity() {
                 ),
             )
         }
-        val cover = TextView(this).apply {
-            setBackgroundColor(getColor(R.color.card))
+        fun line(size: Float) = TextView(this).apply {
             setTextColor(getColor(R.color.card_text))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
             gravity = Gravity.CENTER
+        }
+        val above = line(36f)
+        val name = line(64f)
+        // Figures of one width: the line stands still while they change.
+        val countdown = line(88f).apply { fontFeatureSettings = "tnum" }
+        val cover = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(getColor(R.color.card))
+            val side = (resources.displayMetrics.widthPixels * 0.08f).toInt()
+            setPadding(side, 0, side, 0)
+            for (line in listOf(above, name, countdown)) addView(line, MATCH_PARENT, WRAP_CONTENT)
         }
         setContentView(
             FrameLayout(this).apply {
@@ -68,11 +82,13 @@ class MainActivity : Activity() {
             object : Screen {
                 override fun show(card: Card?) {
                     cover.visibility = if (card == null) View.GONE else View.VISIBLE
-                    when (card) {
-                        is Card.UpNext -> cover.text = getString(R.string.up_next, card.show)
-                        Card.OneMoment -> cover.text = getString(R.string.one_moment)
-                        null -> {}
-                    }
+                    val next = card as? Card.UpNext
+                    above.text = getString(R.string.up_next)
+                    above.visibility = if (next == null) View.GONE else View.VISIBLE
+                    name.text = next?.show ?: getString(R.string.one_moment)
+                    countdown.text = next?.seconds?.let { String.format(Locale.US, "%d:%02d", it / 60, it % 60) }
+                    // Its place stays: the name does not jump when the countdown is over.
+                    countdown.visibility = if (next == null) View.GONE else View.VISIBLE
                 }
             },
             object : Clock {

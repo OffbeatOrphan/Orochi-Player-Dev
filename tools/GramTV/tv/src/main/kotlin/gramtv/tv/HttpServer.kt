@@ -99,7 +99,8 @@ class HttpServer(private val address: String, private val version: String, priva
             language = subtitles.optString("language", usual.language),
             preferHearingImpaired = subtitles.optBoolean("preferHearingImpaired", usual.preferHearingImpaired),
             prepareMs = said.pause("prepareMs", usual.prepareMs),
-            upNextMs = said.pause("upNextMs", usual.upNextMs),
+            // The only one that may be zero: no break at all.
+            upNextMs = said.optLong("upNextMs", usual.upNextMs).coerceIn(0, 300_000),
             prewarmMs = said.pause("prewarmMs", usual.prewarmMs),
             stallMs = said.pause("stallMs", usual.stallMs),
             retryMs = said.pause("retryMs", usual.retryMs),
