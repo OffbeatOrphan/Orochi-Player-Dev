@@ -33,6 +33,8 @@ export interface Progress {
   /** Episodes, of all blocks that were asked for. */
   checked: number;
   total: number;
+  /** What it asks for right now, so that a long search for one show can be seen. */
+  asks: { show: string; season: number; episode: number } | null;
   /** About how long it still takes, `null` when nothing shows that yet. */
   leftMs: number | null;
 }
@@ -57,6 +59,9 @@ export class LockIn {
   readonly #slow = new Map<string, { until: number; wait: number }>();
   /** How long the newest checks took, and how often the rest was that came after each. */
   #took: { ms: number; rests: number }[] = [];
+  /** How many episodes in a row had nothing, by show. */
+  readonly #empty = new Map<string, number>();
+  #asks: HubEpisode | null = null;
 
   constructor(store: Store, clock: Clock, hub: Hub) {
     this.#store = store;
@@ -106,6 +111,7 @@ export class LockIn {
       this.#slow.set(key, { until: now + wait, wait });
     } else if (typeof available === 'boolean') {
       this.#slow.delete(key);
+      this.#empty.set(episode.showId, available ? 0 : (this.#empty.get(episode.showId) ?? 0) + 1);
       this.#store.note((state) => record(state, episode, available, now));
     }
     return available;
@@ -115,7 +121,7 @@ export class LockIn {
     const { state } = this.#store;
     const now = this.#clock.now();
     const plan = ahead(state, now);
-    const progress: Progress = { running: false, standing: null, checked: 0, total: 0, leftMs: null };
+    const progress: Progress = { running: false, standing: null, checked: 0, total: 0, asks: null, leftMs: null };
     let isSlow = true;
     for (const block of state.blocks.filter(({ id }) => state.lockIn.asked.includes(id))) {
       const episodes = plan.get(block.id) ?? [];
@@ -126,6 +132,10 @@ export class LockIn {
       isSlow &&= episodes.every((episode) => episode.checked || this.#waits(block, episode, now));
     }
     if (progress.running) {
+      if (this.#asks) {
+        const { showId, season, episode } = this.#asks;
+        progress.asks = { show: state.shows[showId]!.name, season, episode };
+      }
       progress.standing = this.#hub.busyForTv ? 'tv' : (this.#hub.problem ?? (isSlow ? 'slow' : null));
       const count = this.#took.length;
       // The one in the middle, as a check that waited for the TV says nothing.
@@ -147,7 +157,8 @@ export class LockIn {
     const episode = this.#settle();
     if (episode) {
       const began = this.#clock.now();
-      const available = await this.check(episode);
+      this.#asks = episode;
+      const available = await this.check(episode).finally(() => (this.#asks = null));
       const { retryMs, checkPauseMs } = this.#store.state.settings;
       // The Hub is away, which says nothing about the episode.
       if (typeof available !== 'boolean' && available !== 'unknown') return Math.max(checkPauseMs, retryMs);
@@ -181,7 +192,8 @@ export class LockIn {
     const { state } = this.#store;
     const now = this.#clock.now();
     const done: Block[] = [];
-    let next: HubEpisode | null = null;
+    /** One for each show, those with the soonest block first. */
+    const candidates: HubEpisode[] = [];
     /** The shows with an episode to ask for. What comes after it in its show hangs on the answer. */
     const asking = new Set<string>();
     /** Those, and the ones with an episode that took too long: their later blocks can be checked, but not locked. */
@@ -195,7 +207,7 @@ export class LockIn {
         const unknown = missing.find((episode) => !this.#waits(block, episode, now));
         if (!unknown) continue;
         asking.add(block.showId);
-        next ??= { showId: block.showId, season: unknown.season, episode: unknown.episode };
+        candidates.push({ showId: block.showId, season: unknown.season, episode: unknown.episode });
       }
       if (undecided.has(block.showId)) continue;
       const planned = episodes.map(({ season, episode, title }) => ({ season, episode, title, used: false }));
@@ -207,7 +219,9 @@ export class LockIn {
       });
     }
     this.#planLooks(now);
-    return next;
+    // The more a show has had nothing, the further it goes behind the others: a long search holds nobody up.
+    const empty = ({ showId }: HubEpisode) => this.#empty.get(showId) ?? 0;
+    return candidates.sort((a, b) => empty(a) - empty(b))[0] ?? null;
   }
 
   /** A show that was just flagged has its first look in an hour, and one without a block to come has none any more. */
