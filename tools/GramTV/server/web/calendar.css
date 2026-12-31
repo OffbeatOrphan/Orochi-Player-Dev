@@ -15,6 +15,7 @@ dialog button.main {
 }
 
 .toolbar {
+  margin-top: 0.75rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -88,7 +89,7 @@ dialog button.main {
 /* The week and the day */
 
 .day-grid {
-  --hour: max(1.85rem, calc((100vh - var(--above, 12rem) - 6rem) / var(--hours)));
+  --hour: max(1.85rem, calc((100vh - var(--above, 12rem) - 4.5rem) / var(--hours)));
   display: grid;
   grid-template-columns: 3.25rem repeat(var(--days), minmax(0, 1fr));
   grid-template-rows: auto auto calc(var(--hours) * var(--hour));
@@ -219,7 +220,7 @@ dialog button.main {
 
 .block {
   height: calc(var(--long) * var(--hour));
-  padding: 0 2px 1px;
+  padding: 0 2px;
 }
 
 #calendar .block button {
@@ -231,8 +232,8 @@ dialog button.main {
   padding: 0 0.4rem;
   overflow: hidden;
   text-align: left;
-  font-size: 0.8rem;
-  line-height: 1.2;
+  font-size: 0.78rem;
+  line-height: 1.08;
   color: light-dark(#111, #f2f2f2);
   background: light-dark(hsl(var(--hue) 60% 92%), hsl(var(--hue) 28% 22%));
   border-color: light-dark(hsl(var(--hue) 40% 70%), hsl(var(--hue) 30% 42%));
