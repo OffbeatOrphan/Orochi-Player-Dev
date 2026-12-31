@@ -1,5 +1,7 @@
 # GramTV: how the parts fit
 
+GramTV is a tool for one home and lives under `tools/`, so no clean copy of Orochi Player ever holds it.
+
 One home server decides everything. The TV app plays what it is given and reports back. Change an agreement here first, then on both sides.
 
 ## Parts
