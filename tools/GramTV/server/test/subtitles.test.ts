@@ -7,6 +7,7 @@ import { film } from './harness/hub.ts';
 import { home, LAMPS } from './harness/index.ts';
 import type { Home, Json } from './harness/index.ts';
 import { srt } from './harness/subtitles.ts';
+import type { MadeUpSubtitle, Spoken } from './harness/subtitles.ts';
 
 const EPISODE = 'tt0000001:1:1';
 
@@ -156,5 +157,71 @@ test('nothing goes to the TV when nothing shows that it fits', async (t) => {
     const h = await withList(t, releases);
     h.subtitles.episode(EPISODE, { name, text: srt() });
     assert.equal((await h.play()).subtitle, null, what);
+  }
+});
+
+const MANY = { file: film({ minutes: 20.5 }), releases: [OAK, at('1080p.WEB-DL.H.264-ELM')].map((name) => ({ name, size: '210 KB' })) };
+
+/** What goes to the TV for a copy that is one of two WEB releases, when these subtitles are there. */
+async function offered(t: TestContext, ...subtitles: MadeUpSubtitle[]): Promise<{ h: Home; play: Json }> {
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, MANY);
+  h.subtitles.episode(EPISODE, ...subtitles);
+  return { h, play: await h.play() };
+}
+
+test('one that names the right release but holds another episode, or another cut, is not used', async (t) => {
+  const others = [
+    { name: at('HDTV.x264-FIR'), text: srt({ late: 3 }) },
+    { name: at('DVDRip.XviD-ASH'), text: srt({ late: 6 }) },
+  ];
+  const cases = {
+    'another episode': srt({ episode: 2 }),
+    'lines after the end of the video': srt({ lines: 320 }),
+    'made for a slower copy': srt({ stretch: 1.04 }),
+    'only the first half': srt({ lines: 150 }),
+  };
+  for (const [what, wrong] of Object.entries(cases)) {
+    const h = await withList(t, [{ name: OAK, size: '210 KB' }]);
+    h.subtitles.episode(EPISODE, { name: OAK, text: wrong }, ...others);
+    assert.equal((await h.play()).subtitle, null, what);
+  }
+  const h = await withList(t, [{ name: OAK, size: '210 KB' }]);
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt() }, ...others);
+  assert.match(await text(h, await h.play()), /^1\n00:00:02,000 /);
+});
+
+test('of several for the exact file, those that agree win, and two that do not agree are both left', async (t) => {
+  const exact = (text: string) => ({ name: 'The.Lamp.Makers.S01E01', text, hash: PLAIN_HASH });
+  const late = srt({ late: 4, hearingImpaired: true });
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, { file: plainFile() });
+  h.subtitles.episode(EPISODE, exact(late), exact(srt({ late: 0.2 })), exact(srt()));
+  assert.match(await text(h, await h.play()), /^1\n00:00:02,[02]00 /);
+
+  const doubt = await onAir(t);
+  doubt.hub.copy(EPISODE, { file: plainFile() });
+  doubt.subtitles.episode(EPISODE, exact(late), exact(srt()));
+  assert.equal((await doubt.play()).subtitle, null);
+});
+
+test('one fits without a word of the release when several made for the same kind of copy agree, and none does not', async (t) => {
+  const web = (group: string, spoken: Spoken) => ({ name: at(`WEB-DL.H.264-${group}`), text: srt(spoken) });
+  const agreed = [web('FIR', { late: 0.1 }), web('ASH', { late: 0.3, hearingImpaired: true }), web('YEW', {})];
+  const bluray = { name: at('BluRay.x264-BAY'), text: srt({ late: 5 }) };
+  const good = await offered(t, bluray, ...agreed);
+  assert.match(await text(good.h, good.play), /^1\n00:00:02,300 /);
+  assert.equal(good.play.subtitle.hearingImpaired, true);
+
+  const cases: Record<string, MadeUpSubtitle[]> = {
+    'one of them does not agree': [...agreed, web('BAY', { late: 5 })],
+    'they agree, but one text under three names is one': [web('FIR', {}), web('ASH', {}), web('YEW', {})],
+    'they all come from one group': [web('FIR', { late: 0.1 }), web('FIR', { late: 0.3 }), web('FIR', {})],
+    'they are for another kind of copy': agreed.map(({ name, text }) => ({ name: name.replace('WEB-DL', 'BluRay'), text })),
+    'they are for a longer video': [0.1, 0.3, 0].map((late, n) => web(['FIR', 'ASH', 'YEW'][n]!, { late, lines: 320 })),
+    'they are for a shorter video': [0.1, 0.3, 0].map((late, n) => web(['FIR', 'ASH', 'YEW'][n]!, { late, lines: 240 })),
+  };
+  for (const [what, subtitles] of Object.entries(cases)) {
+    assert.equal((await offered(t, ...subtitles)).play.subtitle, null, what);
   }
 });

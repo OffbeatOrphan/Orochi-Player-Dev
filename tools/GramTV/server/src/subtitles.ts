@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { field, readBytes, readJson, textOf } from './ask.ts';
 import { isOfAnother, isSameRelease, readFile, releaseOf, releasesOf } from './copy.ts';
 import type { FileFacts, Release } from './copy.ts';
+import { choose } from './fit.ts';
+import type { Candidate, Claim } from './fit.ts';
 import type { HubEpisode, HubVideo } from './hub.ts';
 import { readSrt, writeSrt } from './srt.ts';
 import type { Subtitle } from './srt.ts';
@@ -23,15 +25,14 @@ export interface KeptSubtitle {
 /** One that the add-on names. */
 interface Offer {
   url: string;
-  /** The names it was given: of the release it was made for, and of its own file. */
-  names: string[];
-  /** What shows that it fits, before its text is read: made for this very file, or for the same release. */
-  claim: 'file' | 'release' | null;
+  claim: Claim | null;
+  release: Release;
 }
 
 const LIST_LIMIT = 4 * 1024 * 1024;
 const TEXT_LIMIT = 1024 * 1024;
 const MOST_READ = 6;
+const MOST_CLAIMING = 4;
 
 export class Subtitles {
   readonly #store: Store;
@@ -52,10 +53,9 @@ export class Subtitles {
       const name = `${file ? `${file.hash}-${file.bytes}` : play.playId}.srt`;
       const releases = releasesOf(file, video.listed, play);
       const offers = await this.#offers(play, file, releases, stop);
-      const read = await this.#read(offers.filter((offer) => offer.claim).slice(0, MOST_READ), stop);
-      const chosen = read.find((subtitle) => subtitle.hearingImpaired) ?? read[0];
-      if (!chosen || stop.aborted) return null;
-      return this.#keep(name, chosen);
+      const kinds = new Set(releases.map(({ kind }) => kind));
+      const chosen = choose(await this.#read(toRead(offers, kinds), stop), file?.length ?? null, kinds);
+      return chosen && !stop.aborted ? this.#keep(name, chosen.subtitle) : null;
     } catch (error) {
       if (!stop.aborted) console.error(`A subtitle could not be found: ${(error as Error).name}`);
       return null;
@@ -84,24 +84,42 @@ export class Subtitles {
     const path = `/subtitles/series/${episode.showId}:${episode.season}:${episode.episode}${of}.json`;
     const list = field(await readJson(await fetch(this.#url + path, { signal: stop }), LIST_LIMIT), 'subtitles');
     if (!Array.isArray(list)) return [];
-    return list
-      .filter((from) => field(from, 'lang') === 'eng')
-      .map((from) => {
-        const names = ['movieReleaseName', 'subtitleFileName'].map((name) => textOf(field(from, name), 300));
-        const isSame = releases.length > 0 && releases.every((release) => names.some((name) => isSameRelease(release, releaseOf(name))));
-        const claim = field(from, 'm') === 'h' ? 'file' : isSame ? 'release' : null;
-        return { url: textOf(field(from, 'url'), 500), names, claim } satisfies Offer;
-      })
-      .filter(({ names }) => !names.some((name) => isOfAnother(episode, name)));
+    return list.flatMap((from): Offer[] => {
+      // Of the release it was made for, and of its own file.
+      const names = ['movieReleaseName', 'subtitleFileName'].map((name) => textOf(field(from, name), 300));
+      if (field(from, 'lang') !== 'eng' || names.some((name) => isOfAnother(episode, name))) return [];
+      const made = names.map(releaseOf);
+      const isSame = releases.length > 0 && releases.every((release) => made.some((one) => isSameRelease(release, one)));
+      const claim = field(from, 'm') === 'h' ? 'file' : isSame ? 'release' : null;
+      const release = made.find(({ kind, group }) => kind && group) ?? made.find(({ kind }) => kind) ?? made[0]!;
+      return [{ url: textOf(field(from, 'url'), 500), claim, release }];
+    });
   }
 
-  async #read(offers: Offer[], stop: AbortSignal): Promise<Subtitle[]> {
+  async #read(offers: Offer[], stop: AbortSignal): Promise<Candidate[]> {
     const read = await Promise.all(
-      offers.map(async ({ url }) => {
+      offers.map(async ({ url, claim, release }) => {
         const data = await readBytes(await fetch(url, { signal: stop }), TEXT_LIMIT);
-        return data ? readSrt(data.toString('utf8')) : null;
+        const subtitle = data ? readSrt(data.toString('utf8')) : null;
+        return subtitle && { subtitle, claim, release };
       }),
     );
-    return read.filter((subtitle) => subtitle !== null);
+    return read.filter((candidate) => candidate !== null);
   }
+}
+
+/** The few that are worth reading: those with a claim, and others to hold them against, each from another group first. */
+function toRead(offers: Offer[], kinds: Set<Release['kind']>): Offer[] {
+  const claiming = offers.filter(({ claim }) => claim).sort((a, b) => Number(b.claim === 'file') - Number(a.claim === 'file'));
+  const seen = new Set<string | null>([null]);
+  const others = offers
+    .filter(({ claim }) => !claim)
+    .map((offer) => {
+      const isNew = !seen.has(offer.release.group);
+      seen.add(offer.release.group);
+      return { offer, worth: (kinds.has(offer.release.kind) ? 2 : 0) + (isNew ? 1 : 0) };
+    })
+    .sort((a, b) => b.worth - a.worth)
+    .map(({ offer }) => offer);
+  return [...claiming.slice(0, MOST_CLAIMING), ...others].slice(0, MOST_READ);
 }

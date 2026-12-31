@@ -30,6 +30,8 @@ const ADVERTISEMENT = new RegExp(
 const SOUND = /[[(][^\])]*[\])]/;
 /** `MRS. OAK:` */
 const SPEAKER = /^(- ?)?[A-Z][A-Z .'’]+:/m;
+const SOUNDS = new RegExp(SOUND, 'g');
+const SPEAKERS = new RegExp(SPEAKER, 'gm');
 const TIMES = /^\s*(\d{1,2}):(\d\d):(\d\d)[,.](\d{3})\s*-->\s*(\d{1,2}):(\d\d):(\d\d)[,.](\d{3})/;
 
 /** The subtitle in a text, without what is no speech or sound, or `null` when it is none that can be used. */
@@ -84,6 +86,15 @@ function isEnglish(lines: Line[]): boolean {
   return lines.filter(({ text }) => /\b(the|you|and|it|that|what)\b/i.test(text)).length > lines.length / 5;
 }
 
-function startsOf(_lines: Line[]): Map<string, number> {
-  return new Map();
+function startsOf(lines: Line[]): Map<string, number> {
+  const starts = new Map<string, number>();
+  const twice = new Set<string>();
+  for (const { start, text } of lines) {
+    const words = text.replace(SOUNDS, '').replace(SPEAKERS, '').toLowerCase().replace(/[^a-z\d]/g, '');
+    if (words.length < 8) continue;
+    if (starts.has(words)) twice.add(words);
+    starts.set(words, start);
+  }
+  for (const words of twice) starts.delete(words);
+  return starts;
 }
