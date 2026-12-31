@@ -14,6 +14,7 @@ import { nowRoutes } from './routes/now.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { subtitleRoutes } from './routes/subtitles.ts';
 import { tvRoutes } from './routes/tv.ts';
+import type { SiteOptions } from './site.ts';
 import { Store } from './store.ts';
 import { Subtitles } from './subtitles.ts';
 import { Titles } from './titles.ts';
@@ -28,6 +29,8 @@ export interface Options {
   titlesUrl: string;
   subtitlesUrl: string;
   clock: Clock;
+  /** Optional site transport override for tests. */
+  site?: SiteOptions;
 }
 
 export interface Parts {
@@ -46,11 +49,11 @@ export interface App {
   stop(): Promise<void>;
 }
 
-export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock }: Options): Promise<App> {
+export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock, site }: Options): Promise<App> {
   const store = new Store(folder);
   const hub = new Hub(store);
-  const titles = new Titles(store, clock, titlesUrl);
-  const subtitles = new Subtitles(store, subtitlesUrl);
+  const titles = new Titles(store, clock, titlesUrl, site);
+  const subtitles = new Subtitles(store, subtitlesUrl, site);
   const playback = new Playback(store, clock, hub, titles, subtitles);
   const lockIn = new LockIn(store, clock, hub);
   const remote = new Remote(store, clock, hub, playback);
