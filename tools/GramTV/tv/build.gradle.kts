@@ -9,8 +9,8 @@ plugins { id("com.android.application") version "9.5.3" }
 
 // install.sh hands these over. Without them the build works, with an example address and a debug key.
 val server = providers.environmentVariable("GRAMTV_SERVER").getOrElse("http://192.0.2.1:1350")
-val keyFile = providers.environmentVariable("GRAMTV_KEY_FILE").orNull
-val keyPassword = providers.environmentVariable("GRAMTV_KEY_PASSWORD").orNull
+val homeKey = providers.environmentVariable("GRAMTV_KEY_FILE").orNull
+val homePassword = providers.environmentVariable("GRAMTV_KEY_PASSWORD").orNull
 val build = providers.environmentVariable("GRAMTV_VERSION").getOrElse("dev")
 val abi = providers.environmentVariable("GRAMTV_ABI").getOrElse("armeabi-v7a")
 
@@ -31,11 +31,13 @@ android {
     buildFeatures { buildConfig = true }
 
     signingConfigs {
-        if (keyFile != null) create("home") {
-            storeFile = file(keyFile)
-            storePassword = keyPassword
-            keyAlias = "gramtv"
-            this.keyPassword = keyPassword
+        if (homeKey != null) {
+            create("home") {
+                storeFile = file(homeKey)
+                storePassword = homePassword
+                keyAlias = "gramtv"
+                keyPassword = homePassword
+            }
         }
     }
 
