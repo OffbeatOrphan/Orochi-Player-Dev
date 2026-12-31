@@ -1,0 +1,412 @@
+/* The calendar: the whole width, and the hours of a week as high as the window has room for. */
+#calendar section {
+  max-width: none;
+}
+
+#calendar button {
+  min-height: 2rem;
+}
+
+#calendar button.main,
+dialog button.main {
+  border-color: transparent;
+  background: light-dark(#1f5fbf, #2f6fd0);
+  color: #fff;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.toolbar h2 {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.joined {
+  display: flex;
+}
+
+.joined button {
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.joined button:first-child {
+  border-radius: 0.4rem 0 0 0.4rem;
+}
+
+.joined button:last-child {
+  border-radius: 0 0.4rem 0.4rem 0;
+}
+
+.joined button[aria-pressed='true'] {
+  background: light-dark(#dbe6f7, #24406b);
+  font-weight: 600;
+}
+
+#calendar p[role='status']:empty {
+  display: none;
+}
+
+/* Lock In */
+
+.lock-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.5rem;
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.progress p {
+  margin: 0;
+}
+
+.lock-in details {
+  margin: 0;
+}
+
+.lock-in summary {
+  color: var(--quiet);
+  cursor: pointer;
+  width: fit-content;
+}
+
+/* The week and the day */
+
+.day-grid {
+  --hour: max(1.85rem, calc((100vh - var(--above, 12rem) - 6rem) / var(--hours)));
+  display: grid;
+  grid-template-columns: 3.25rem repeat(var(--days), minmax(0, 1fr));
+  grid-template-rows: auto auto calc(var(--hours) * var(--hour));
+}
+
+.day-grid.detailed {
+  --hour: 6rem;
+  max-width: 60rem;
+}
+
+.day,
+.hours {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+}
+
+.day {
+  border-left: 1px solid var(--line);
+}
+
+.day header {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+}
+
+.day h3 {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+}
+
+.day h3 button {
+  border-color: transparent;
+  background: none;
+  text-align: left;
+  padding: 0 0.25rem;
+  font-weight: 600;
+}
+
+.day .date {
+  font-weight: 400;
+  color: var(--quiet);
+}
+
+.today h3,
+.month .today {
+  background: light-dark(#dbe6f7, #24406b);
+  border-radius: 0.4rem;
+}
+
+.day header > button {
+  font-size: 0.8rem;
+  padding: 0 0.5rem;
+  color: var(--quiet);
+  background: none;
+}
+
+.from-before {
+  margin: 0;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hours-line,
+.line {
+  grid-row: 3;
+  position: relative;
+}
+
+.hours-line span,
+.line > *:not(ul),
+.block {
+  position: absolute;
+  top: calc(var(--at) * var(--hour));
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+}
+
+.hours-line span {
+  font-size: 0.75rem;
+  color: var(--quiet);
+  text-align: right;
+  padding-right: 0.4rem;
+  line-height: 1;
+}
+
+.slot {
+  height: calc(var(--long) * var(--hour));
+  cursor: pointer;
+}
+
+.slot:nth-child(odd) {
+  border-top: 1px solid var(--line);
+}
+
+.slot:hover {
+  background: light-dark(#e8eefa, #1d2f4d);
+}
+
+.slot.next-day {
+  cursor: default;
+  background: light-dark(#f3f4f6, #1b1d20);
+}
+
+.before {
+  height: calc(var(--long) * var(--hour));
+  background: repeating-linear-gradient(-45deg, var(--line) 0 1px, transparent 1px 7px);
+}
+
+#calendar .now {
+  color: Canvas;
+  background: var(--bad);
+  border-radius: 0.25rem;
+  padding: 0.15rem;
+  margin-top: -0.25rem;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.block {
+  height: calc(var(--long) * var(--hour));
+  padding: 0 2px 1px;
+}
+
+#calendar .block button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0 0.4rem;
+  overflow: hidden;
+  text-align: left;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  color: light-dark(#111, #f2f2f2);
+  background: light-dark(hsl(var(--hue) 60% 92%), hsl(var(--hue) 28% 22%));
+  border-color: light-dark(hsl(var(--hue) 40% 70%), hsl(var(--hue) 30% 42%));
+  border-left-width: 4px;
+}
+
+#calendar .block.nothing button {
+  border: 2px solid var(--bad);
+}
+
+#calendar .block.over button {
+  background: Canvas;
+}
+
+.episode {
+  display: inline-block;
+  margin-right: 0.6rem;
+  white-space: nowrap;
+}
+
+.episode.used {
+  color: var(--quiet);
+}
+
+#calendar .detailed .block button {
+  font-size: 1rem;
+  padding: 0.25rem 0.75rem;
+  overflow: auto;
+}
+
+.detailed .episode {
+  display: block;
+}
+
+/* The month */
+
+.month {
+  width: 100%;
+  margin-top: 0.5rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.month th,
+.month td {
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.5rem;
+  vertical-align: top;
+  text-align: left;
+  font-weight: 400;
+}
+
+.month p {
+  margin: 0.1rem 0;
+}
+
+.month li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.month .other-month,
+.month .past {
+  color: var(--quiet);
+}
+
+.month button.plain {
+  padding: 0 0.25rem;
+  min-width: 2rem;
+  border-color: transparent;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+/* The forms */
+
+dialog {
+  width: min(46rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  box-sizing: border-box;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+dialog h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+dialog .buttons {
+  flex-basis: 100%;
+}
+
+.danger {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+
+label.tick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+form > label.tick,
+label.whole {
+  flex-basis: 100%;
+}
+
+.dates small {
+  display: block;
+}
+
+.dates td {
+  vertical-align: top;
+}
+
+label.tick input {
+  min-height: 0;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+}
+
+label.tick small {
+  color: var(--quiet);
+}
+
+.dates th button {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0;
+}
+
+.dates caption {
+  text-align: left;
+}
+
+.weeks {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.instead {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.instead p {
+  margin: 0;
+}
+
+.its-episodes ul {
+  max-height: 14rem;
+  overflow: auto;
+}
+
+details {
+  margin-top: 0.75rem;
+}

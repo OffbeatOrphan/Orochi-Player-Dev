@@ -17,7 +17,9 @@ tools/GramTV/server/gramtv.sh install
 It starts now, and with the computer from then on. Then open `http://<that computer>:1350` and:
 
 1. Under **Codename: Kaiju**, paste the install link of a Biome that only this TV uses. The TV gets its videos from the address in this link, so it has to be the one on the home network, not `localhost`.
-2. Under **Add a show**, search a show, choose it, and give it a date and its times. An end before the start is on the next day.
+2. In the week, click a free time, choose a show, and give it its times. An end before the start is on the next day. A click on a block changes it or takes it off.
+3. **Copy** at a day and **Copy Week** repeat what is there on as many days or weeks as you tick. When something is in the way, the page says what goes before anything changes.
+4. **Lock In** checks in the background that Codename: Kaiju has something to play for every episode of the week, day or month that is shown. A block with a green check is ready; one with a red frame needs another show. Its pace and its limit for each day are on the page.
 
 | Command | What it does |
 |---|---|
@@ -37,7 +39,7 @@ It starts now, and with the computer from then on. Then open `http://<that compu
 
 `gramtv.sh install` keeps the first two for the service.
 
-The state file, `state.json` in that folder, holds everything: the install link (a key: only its owner can read the file), the shows with their episodes, the blocks, and which episode comes next. Under `settings` it has every limit and pause, such as `huntMs`, the longest hunt for one episode. To change one: stop the server, edit the file, start it.
+The state file, `state.json` in that folder, holds everything: the install link (a key: only its owner can read the file), the shows with their episodes, the blocks, and which episode comes next, and what Lock In found out. Under `settings` it has every limit and pause, such as `huntMs`, the longest hunt for one episode. To change one: stop the server, edit the file, start it.
 
 ### Who can use it
 
@@ -57,13 +59,14 @@ The types are for the editor and for `tsc --noEmit`. For the latter, install `ty
 |---|---|
 | `main.ts` | Starts it with the settings from outside. |
 | `src/` | The modules of API.md, and `app.ts`, which puts them together. `http.ts` is who may ask, `ask.ts` reads what others answer. |
-| `src/routes/` | `calendar.ts`: shows, blocks and the check of an episode. `settings.ts`: the install link, and the place for Now Playing. `tv.ts`: the TV's calls. |
-| `web/` | `index.html` holds one element for each part of the page, and the script of the same name fills it. `page.js` is what all of them use, `show-picker.js` the search by name. |
+| `src/routes/` | `calendar.ts`: shows, blocks, copies and the check of an episode. `lockin.ts`: Lock In and its pace. `settings.ts`: the install link, and the place for Now Playing. `tv.ts`: the TV's calls. |
+| `web/` | `index.html` holds one element for each part of the page, and the script of the same name fills it. `page.js` is what all of them use, `show-picker.js` the search by name. `calendar.js` puts the calendar together from `day-grid.js` (week and day), `month.js`, `block-form.js`, `copy-form.js` and `lockin.js`; `calendar.css` is its look. |
 | `test/harness/` | What a test starts with: `home(t)` gives the real server on a free port, a stand-in Hub with an answer of its own for each episode, a stand-in of Cinemeta with made-up shows, a clock the test sets, and a folder of its own. `browse(t, url)` opens the page in Chrome. |
 
 What the modules promise each other:
 
-- `schedule.ts` works on the state it is given. `blockAt` is what is on at a moment, `nextEpisode` what a show goes on with, and `pass` moves it on once an episode was used.
+- `schedule.ts` works on the state it is given. `blockAt` is what is on at a moment, `nextEpisode` what a show goes on with, and `pass` moves it on once an episode was used. `ahead` is the same rule for every block to come: the page shows it, and Lock In checks it.
+- `lockin.ts` keeps no list of what is left to check: it asks `ahead` again after each answer, so a changed schedule, a restart and an episode that played meanwhile need nothing of their own.
 - `playback.ts` decides whose turn it is in one place, `#turn`. It asks `schedule.ts` for the episode and `hub.ts` for its video.
 - `hub.ts` has one queue. `hunt` is for the TV and goes first; from then on, `available` waits until playback calls `release`.
 - `store.ts`: `change` is for what somebody asked for, and throws when it cannot be written. `note` is for what happened, and counts anyway.

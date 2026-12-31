@@ -92,13 +92,16 @@ export class Page {
     );
   }
 
-  /** Clicks the button with exactly this text, once it is there and on. */
-  async click(text: string): Promise<void> {
+  /** Clicks the button with exactly this text, or one that fits a pattern, once it is there and on. */
+  async click(text: string | RegExp, inside = 'body'): Promise<void> {
+    const fits = typeof text === 'string' ? `text === ${JSON.stringify(text)}` : `${text}.test(text)`;
     try {
       await until(() =>
         this.run(`(() => {
-          const button = [...document.querySelectorAll('button')]
-            .find((button) => button.textContent.trim() === ${JSON.stringify(text)} && !button.disabled);
+          const button = [...document.querySelectorAll(${JSON.stringify(`${inside} button`)})].find((button) => {
+            const text = button.textContent.trim();
+            return ${fits} && !button.disabled;
+          });
           button?.click();
           return button !== undefined;
         })()`),
@@ -122,7 +125,7 @@ export async function browse(test: TestContext, url: string): Promise<Page> {
   // Without a sandbox, as not every computer allows one: it only ever opens the page under test.
   const program: ChildProcess = spawn(
     CHROME,
-    ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${folder}`, '--window-size=1200,900', 'about:blank'],
+    ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${folder}`, '--window-size=1920,1080', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
   test.after(async () => {
@@ -132,7 +135,10 @@ export async function browse(test: TestContext, url: string): Promise<Page> {
   });
   let said = '';
   program.stderr!.on('data', (part) => (said += part));
-  const door = await until(() => /ws:\/\/([^/]+)\//.exec(said)?.[1]);
+  // On a busy computer Chrome alone can take more than 10 seconds to open, before there is any page.
+  const door = await until(() => /ws:\/\/([^/]+)\//.exec(said)?.[1], 40).catch(() => {
+    throw new Error(`Chrome did not open within 40 seconds. It said:\n${said}`);
+  });
   const tabs = (await (await fetch(`http://${door}/json`)).json()) as Json[];
   const socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl);
   await once(socket, 'open');

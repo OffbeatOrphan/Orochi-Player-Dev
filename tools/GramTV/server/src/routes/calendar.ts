@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Parts } from '../app.ts';
 import { textOf } from '../ask.ts';
-import { addDays, dateOf, isDate, isTime, mondayOf } from '../clock.ts';
+import { addDays, dateOf, isDate, isTime, mondayOf, timeOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
@@ -83,6 +83,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       const { checksPerDay: perDay, checkPauseMs } = store.state.settings;
       return {
         today,
+        time: timeOf(clock.now()),
         blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()),
         shows: showsOf(store.state),
         lockIn: { ...lockIn.progress(), perDay, pauseSeconds: checkPauseMs / 1000 },

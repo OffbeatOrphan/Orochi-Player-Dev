@@ -9,9 +9,12 @@
 }
 
 body {
-  max-width: 60rem;
-  margin: 0 auto;
+  margin: 0;
   padding: 1rem 1.25rem 4rem;
+}
+
+section {
+  max-width: 60rem;
 }
 
 h1 {
@@ -78,6 +81,10 @@ ul {
 
 p {
   margin: 0.5rem 0;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 .quiet {

@@ -34,6 +34,10 @@ export function dateOf(moment: number): string {
   return new Date(wallAt(moment)).toISOString().slice(0, 10);
 }
 
+export function timeOf(moment: number): string {
+  return new Date(wallAt(moment)).toISOString().slice(11, 16);
+}
+
 export function addDays(date: string, days: number): string {
   return new Date(wall(date, '00:00') + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
 }
