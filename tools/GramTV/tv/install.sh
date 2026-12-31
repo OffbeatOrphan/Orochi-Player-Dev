@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Builds the TV app and puts it on the TV over Wi-Fi. README.md has the one-time preparations.
+#   install.sh               installs it, or a new version of it
+#   install.sh --home        and makes it the TV's home screen: what the TV shows when it starts, and for the Home button
+#   install.sh --undo-home   installs nothing, and gives the home screen back to the app that had it before
 # Everything about this home comes from ~/.config/gramtv, never from this repo:
 #   tv.conf          server=http://<the server>:1350, tv=<the TV's address>:5555, serial=<the TV's serial>
+#   home-before      written by --home: the home screens the TV had before, the first one first
 #   signing.p12      the app's key, and signing.password. Made on first use. A copy belongs on every computer that installs:
 #                    Android takes an update only with the key of the app that is there.
 set -euo pipefail
@@ -9,10 +13,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 HOME_FILES="${GRAMTV_CONFIG:-$HOME/.config/gramtv}"
 CONF="$HOME_FILES/tv.conf"
 KEY="$HOME_FILES/signing.p12"
+BEFORE="$HOME_FILES/home-before"
+WANTED="${1:-}"
 
 stop() { echo "$*" >&2; exit 1; }
 conf() { sed -n "s/^$1=//p" "$CONF" | tail -1; }
 
+[ $# -le 1 ] && [[ "$WANTED" =~ ^(--home|--undo-home)?$ ]] || stop 'Use install.sh alone, with --home, or with --undo-home.'
 [ -f "$CONF" ] || stop "Write $CONF first, with three lines: server=http://<the server>:1350, tv=<the TV's address>:5555 and serial=<the TV's serial>."
 SERVER="$(conf server)" TV="$(conf tv)" SERIAL="$(conf serial)"
 [ -n "$SERVER" ] && [ -n "$TV" ] && [ -n "$SERIAL" ] || stop "In $CONF, server=, tv= and serial= all need something behind them."
@@ -22,6 +29,60 @@ SERVER="$(conf server)" TV="$(conf tv)" SERIAL="$(conf serial)"
 . ./env.sh
 ADB="$ANDROID_HOME/platform-tools/adb"
 [ -x "$ADB" ] || ADB="$(command -v adb)" || stop 'There is no adb here. README.md says how to get it.'
+
+on_tv() { "$ADB" -s "$TV" "$@" < /dev/null; }
+
+find_tv() {
+  echo 'Looking for the TV...'
+  "$ADB" connect "$TV" > /dev/null
+  FOUND="$(on_tv shell getprop ro.serialno 2>&1 | tr -d '\r')" ||
+    stop "No TV answers at that address. Is it on, with ADB debugging allowed for this computer? It said: $FOUND"
+  [ "$FOUND" = "$SERIAL" ] || stop 'Another device answers at that address: its serial is not the one in tv.conf. Nothing was done to it.'
+}
+
+# The app that opens for the Home button, as <package>/<screen>.
+home_now() { on_tv shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1; }
+
+note_before() { grep -qxF "$1" "$BEFORE" 2> /dev/null || echo "$1" >> "$BEFORE"; }
+
+make_home() {
+  local now
+  now="$(home_now)"
+  if [[ "$now" == gramtv.tv/* ]]; then echo "GramTV is the TV's home screen already."; return; fi
+  echo "The TV's home screen was: $now"
+  note_before "$now"
+  on_tv shell cmd package set-home-activity gramtv.tv/.MainActivity > /dev/null
+  # Android says "Success" even when it goes on opening the TV's own home screen, which outranks every app that was installed later. Then
+  # only switching that one off helps.
+  for _ in 1 2 3 4; do
+    now="$(home_now)"
+    if [[ "$now" == gramtv.tv/* ]]; then echo 'Now it is GramTV. To go back: install.sh --undo-home'; return; fi
+    # Android itself, asking which one to take, and the settings are no home screens.
+    [[ "$now" == */* && "$now" != android/* && "$now" != *.settings/* ]] || break
+    echo "It outranks GramTV, so it is switched off: ${now%%/*}"
+    note_before "$now"
+    on_tv shell pm disable-user --user 0 "${now%%/*}" > /dev/null || true
+  done
+  stop "GramTV did not become the home screen. To go back: install.sh --undo-home. The home screen is now: $now"
+}
+
+undo_home() {
+  local first app now
+  [ -s "$BEFORE" ] || stop "This computer does not know what was the home screen before: there is no $BEFORE. Nothing was done."
+  while read -r app; do on_tv shell pm enable --user 0 "${app%%/*}" > /dev/null; done < "$BEFORE"
+  first="$(head -1 "$BEFORE")"
+  on_tv shell cmd package set-home-activity "$first" > /dev/null
+  now="$(home_now)"
+  [ "$now" = "$first" ] || stop "The home screen should be $first again, but it is: $now"
+  on_tv shell input keyevent KEYCODE_HOME
+  echo "The TV's home screen is $now again. GramTV is still installed."
+}
+
+if [ "$WANTED" = --undo-home ]; then
+  find_tv
+  undo_home
+  exit
+fi
 
 if [ ! -f "$KEY" ]; then
   echo "Making the app's key: $KEY"
@@ -37,12 +98,7 @@ GRAMTV_SERVER="$SERVER" GRAMTV_VERSION="$VERSION" GRAMTV_KEY_FILE="$KEY" GRAMTV_
   ./gradlew --console=plain -q assembleRelease
 APK=build/outputs/apk/release/gramtv-release.apk
 
-echo 'Looking for the TV...'
-"$ADB" connect "$TV" > /dev/null
-on_tv() { "$ADB" -s "$TV" "$@" < /dev/null; }
-FOUND="$(on_tv shell getprop ro.serialno 2>&1 | tr -d '\r')" ||
-  stop "No TV answers at that address. Is it on, with ADB debugging allowed for this computer? It said: $FOUND"
-[ "$FOUND" = "$SERIAL" ] || stop 'Another device answers at that address: its serial is not the one in tv.conf. Nothing was done to it.'
+find_tv
 
 echo 'Installing...'
 SAID="$(on_tv install -r "$APK" 2>&1)" || {
@@ -53,5 +109,7 @@ SAID="$(on_tv install -r "$APK" 2>&1)" || {
 on_tv shell cmd package compile -m speed -f gramtv.tv > /dev/null
 # No "app has stopped" window, whatever stops. To undo: settings delete global hide_error_dialogs
 on_tv shell settings put global hide_error_dialogs 1
-on_tv shell am start -n gramtv.tv/.MainActivity > /dev/null
+[ "$WANTED" = --home ] && make_home
+# Opened as the Home button does it. In another way Android would keep it apart, and the Home button would open a second one.
+on_tv shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -p gramtv.tv > /dev/null
 echo "GramTV $VERSION is on the TV and runs."

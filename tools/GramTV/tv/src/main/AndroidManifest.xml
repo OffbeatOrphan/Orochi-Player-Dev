@@ -22,6 +22,12 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape">
+            <!-- The TV's home screen: what Android opens when it starts, and for the Home button. The install script can choose it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />

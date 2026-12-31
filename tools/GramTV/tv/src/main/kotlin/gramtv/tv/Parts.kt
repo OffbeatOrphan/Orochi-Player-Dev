@@ -104,6 +104,9 @@ interface Player {
 
     fun run()
 
+    /** Stands still on its picture until [run]. */
+    fun pause()
+
     fun sound(track: SoundTrack)
 
     fun subtitles(track: TextTrack?, shown: Boolean)
@@ -135,9 +138,18 @@ sealed interface Card {
     data object Calm : Card
 }
 
+/** What the maintenance menu offers, from top to bottom. */
+enum class Choice { Reload, Settings, Cancel }
+
 interface Screen {
     /** Null: no card, only the picture. */
     fun show(card: Card?)
+
+    /** The maintenance menu, over everything else, with this choice marked. Null: no menu. */
+    fun menu(marked: Choice?)
+
+    /** Android's own settings, in front of the app. False when this TV has none. */
+    fun openSettings(): Boolean
 }
 
 interface Clock {

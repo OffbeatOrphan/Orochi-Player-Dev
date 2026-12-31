@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="card">#1B1210</color>
-    <color name="lamplight">#4A2F24</color>
-    <color name="cream">#FFF3DF</color>
-    <color name="gold">#F0BE72</color>
+    <!-- Cardinal red. On its lightest place white has a contrast of 6.1 to 1 and gold 4.5; a lighter red would be too light for the gold. -->
+    <color name="red">#BE1D38</color>
+    <color name="deep_red">#8C1228</color>
+    <color name="white">#FFFFFF</color>
+    <color name="gold">#FFDC5E</color>
 
-    <!-- The window has the card's colour, so the first thing on the screen is already the calm one. -->
+    <!-- The window has the card's look, so the first thing on the screen is already the calm one. -->
     <style name="GramTv" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <item name="android:windowBackground">@color/card</item>
+        <item name="android:windowBackground">@drawable/paper</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>
