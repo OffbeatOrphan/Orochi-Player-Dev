@@ -22,6 +22,7 @@ The server's modules, so that calendar work and playback work stay in different 
 | `hub` | Everything said to the Hub: check the link, list an episode, follow Pulse Hunt to a video. |
 | `titles` | Search a show by name; its episodes in order, without specials; its usual length. |
 | `schedule` | Blocks, copying, and which episode comes next for a show. |
+| `subtitles` | Finds and serves a subtitle for a video that has none. |
 | `lockin` | The background check of a schedule. |
 | `playback` | What the TV plays now and why; failures; what the page's buttons ask for. |
 | `routes/` | One file each for the calendar, the Now Playing bar and settings, and the TV. |
@@ -52,7 +53,7 @@ JSON over HTTP. Times are milliseconds. An unknown field is ignored.
 
 The same question gives the same Play until it has started, failed or been dropped, so asking again is safe. It answers at once:
 
-- `{"state": "ready", "play": {"playId", "show", "season", "episode", "title", "url"}, "settings"}`
+- `{"state": "ready", "play": {"playId", "show", "season", "episode", "title", "url", "subtitle"}, "settings"}`. `subtitle` is `{"url", "hearingImpaired"}` or null: an English one for a video that has none inside (see Subtitles).
 - `{"state": "preparing", "show", "retryMs", "settings"}`: show "Up Next: <show>" and ask again.
 - `{"state": "waiting", "retryMs", "settings"}`: the Hub is away, or nothing is set up. Show "One moment..." and ask again.
 
@@ -73,6 +74,10 @@ Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`
 `{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prewarmMs": 20000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
 
 They come with every answer, so the TV app holds no timing or choice of its own beyond the same defaults.
+
+## Subtitles
+
+English ones inside the video come first: hearing impaired, then full text, then pictures; a forced one never stands in for a full one. Only a video without any gets the server's: found through the OpenSubtitles add-on that Stremio uses, chosen by how well it fits the copy being played (the exact file, then the release's group and kind), hearing impaired first among equals, and served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
 
 ## What plays
 
