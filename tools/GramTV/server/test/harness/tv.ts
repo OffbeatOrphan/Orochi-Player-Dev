@@ -1,4 +1,5 @@
 // A small stand-in of the TV app: it asks, plays, sends heartbeats and does what the commands say, like the real one.
+import { until } from './index.ts';
 import type { Home, Json } from './index.ts';
 
 export class StandInTv {
@@ -35,9 +36,15 @@ export class StandInTv {
     await this.#running;
   }
 
+  /** Its episode is this far. */
+  async reaches(positionMs: number): Promise<void> {
+    await until(() => this.playing);
+    this.positionMs = positionMs;
+  }
+
   /** What plays now comes to its end, or breaks for a `reason`. */
   async over(reason: string | null = null): Promise<void> {
-    const { playId } = this.playing;
+    const { playId } = await until(() => this.playing);
     this.playing = null;
     await this.#home.event(playId, reason ? 'failed' : 'ended', { reason });
   }

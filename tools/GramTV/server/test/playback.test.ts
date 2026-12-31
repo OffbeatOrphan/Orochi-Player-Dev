@@ -405,3 +405,23 @@ test('a server that restarts in the middle of an episode goes on after it', asyn
   assert.equal(named(await h.play(play.playId)), 'The Lamp Makers 1x2');
   await until(() => h.hub.asked.length === 2);
 });
+
+test('a state file of an older GramTV goes on, with an episode that was prepared then', async (t) => {
+  const h = await set(t);
+  await h.stopServer();
+  h.edit((state) => {
+    const old = { showId: LAMPS.id, blockId: 'b', show: 'The Lamp Makers', season: 1, episode: 1, title: '', url: 'http://192.0.2.1/x', reason: null };
+    const plays = [
+      { ...old, playId: 'p1', after: null, status: 'started', at: 0 },
+      { ...old, playId: 'p2', after: 'p1', status: 'ready', at: 0 },
+    ];
+    Object.assign(state, { playback: { plays, fails: { showId: LAMPS.id, blockId: 'b', count: 2, at: 0 } }, remote: undefined, words: undefined });
+  });
+  await h.startServer();
+  h.at(`${MONDAY} 09:00`);
+  await h.event('p1', 'failed');
+  const play = await h.play('p1');
+  assert.equal(named(play), 'The Lamp Makers 1x1');
+  assert.notEqual(play.playId, 'p2');
+  assert.equal((await h.now()).problems.length, 1);
+});

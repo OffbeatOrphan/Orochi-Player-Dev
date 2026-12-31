@@ -23,7 +23,7 @@ test('the bar follows the TV by itself, and its three buttons reach it', { skip:
   tv.turnOn();
   await page.shows('The TV has been on since 9:10 AM.');
   await page.shows('The Lamp Makers, season 1, episode 1: The Lamp Makers 1x1');
-  tv.positionMs = 12 * MINUTE;
+  await tv.reaches(12 * MINUTE);
   await page.shows('12 of 30 minutes.');
   await page.shows('No problems so far.');
 

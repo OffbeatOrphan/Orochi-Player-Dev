@@ -49,7 +49,7 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   const titles = new Titles(store, clock, titlesUrl);
   const subtitles = new Subtitles(store, subtitlesUrl);
   const playback = new Playback(store, clock, hub, titles, subtitles);
-  const remote = new Remote(store, clock, playback);
+  const remote = new Remote(store, clock, hub, playback);
   const parts: Parts = { store, clock, hub, titles, subtitles, playback, remote };
 
   const routes = {

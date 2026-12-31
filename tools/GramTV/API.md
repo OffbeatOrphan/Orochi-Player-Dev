@@ -113,7 +113,7 @@ An episode always runs to its end; a block's end only decides what comes after. 
 
 **What is a Fail.** An episode the Hub has nothing for, or that the TV tells `failed`. When the Hub is away it is none: the server asks the Hub's manifest before each hunt and after each `failed`, and an episode that did not start then stays the next one. But a Hub that answers at its manifest and goes silent on the same episode 3 times in a row makes that a Fail of the episode, so that one episode cannot hold the TV for ever. So does a Play the TV got at 3 wakes and never started.
 
-**The buttons.** Skip Episode ends what the page shows, playing or prepared; it is no Fail. Switch Now leaves it for what the clock says now, and ends a catch-up. Both are refused when nothing could follow, and while the TV is asleep. The TV is asleep after 3 missed heartbeats.
+**The buttons.** Skip Episode ends what the page shows, playing or prepared; it is no Fail. Switch Now leaves it for what the clock says now, and ends a catch-up. Both are refused when nothing could follow, as while the Hub is away, and while the TV is asleep. The TV is asleep after 3 missed heartbeats.
 
 ## Lock In
 

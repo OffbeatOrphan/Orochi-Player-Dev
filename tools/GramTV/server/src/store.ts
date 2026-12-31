@@ -53,6 +53,7 @@ export interface State {
   words: Words;
   playback: PlaybackState;
 
+  remote: RemoteState;
 }
 
 /** The shows that fill the screen when the schedule cannot, `null` while none is chosen. */
@@ -175,5 +176,8 @@ function read(file: string): State {
     ...saved,
     settings: { ...FRESH.settings, ...saved.settings },
     playback: { ...FRESH.playback, ...saved.playback },
+    remote: { ...FRESH.remote, ...saved.remote },
+    words: { ...FRESH.words, ...saved.words },
+    comfort: { ...FRESH.comfort, ...saved.comfort },
   });
 }

@@ -235,6 +235,21 @@ test('a button never leaves her with a dark screen: without anything to go on wi
   assert.deepEqual(await h.beat(play.playId), []);
 });
 
+test('while the Hub is away no button takes the episode off the screen, as nothing could follow it', async (t) => {
+  const { h, play } = await playing(t);
+  await h.block(FERRY, MONDAY, '12:00-13:00');
+  h.at(`${MONDAY} 12:01`);
+  await h.beat(play.playId);
+  await h.hub.stop();
+  for (const answer of [await h.post('/api/skip', { playId: play.playId }), await h.post('/api/switch', {})]) {
+    assert.equal(answer.status, 409);
+    assert.match(answer.body.error, /Kaiju/);
+  }
+  assert.deepEqual(await h.beat(play.playId), []);
+  await h.hub.start();
+  assert.equal((await h.post('/api/switch', {})).status, 200);
+});
+
 test('a TV that is asleep takes no button, and one it slept through is not done days later', async (t) => {
   const { h, play } = await playing(t);
   await h.post('/api/skip', { playId: play.playId });

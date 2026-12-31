@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Clock } from './clock.ts';
+import type { Hub } from './hub.ts';
 import type { Obeyed, Play, Playback } from './playback.ts';
 import type { Store } from './store.ts';
 
@@ -22,6 +23,9 @@ export interface Command {
   id: string;
   do: 'skip' | 'switch';
 }
+
+/** Whether a click could be obeyed, or why not. */
+export type Answered = Obeyed | 'asleep' | 'away';
 
 export type Button = Command['do'] | 'subtitles';
 
@@ -49,13 +53,15 @@ const COMMANDS = ['skip', 'switch'] as const;
 export class Remote {
   readonly #store: Store;
   readonly #clock: Clock;
+  readonly #hub: Hub;
   readonly #playback: Playback;
   #beat: Beat | null = null;
   #seenAt: number | null;
 
-  constructor(store: Store, clock: Clock, playback: Playback) {
+  constructor(store: Store, clock: Clock, hub: Hub, playback: Playback) {
     this.#store = store;
     this.#clock = clock;
+    this.#hub = hub;
     this.#playback = playback;
     this.#seenAt = store.state.remote.seenAt;
   }
@@ -126,14 +132,12 @@ export class Remote {
   }
 
   /** `playId` is what the page showed when somebody clicked: that one, and never the one after it. */
-  skip(playId: string): Obeyed | 'asleep' {
-    if (!this.isOn) return 'asleep';
-    return this.#pressed('skip', this.#playback.skip(playId));
+  skip(playId: string): Promise<Answered> {
+    return this.#pressed('skip', () => this.#playback.skip(playId));
   }
 
-  switchNow(): Obeyed | 'asleep' {
-    if (!this.isOn) return 'asleep';
-    return this.#pressed('switch', this.#playback.switchNow(this.current?.playId ?? null));
+  switchNow(): Promise<Answered> {
+    return this.#pressed('switch', () => this.#playback.switchNow(this.current?.playId ?? null));
   }
 
   subtitles(on: boolean): void {
@@ -147,7 +151,11 @@ export class Remote {
     if (this.#seenAt !== this.#store.state.remote.seenAt) this.#saveSeen();
   }
 
-  #pressed(button: Command['do'], obeyed: Obeyed): Obeyed {
+  /** Without the Hub nothing could follow, and she would lose what plays. */
+  async #pressed(button: Command['do'], obey: () => Obeyed): Promise<Answered> {
+    if (!this.isOn) return 'asleep';
+    if (!(await this.#hub.answers())) return 'away';
+    const obeyed = obey();
     if (obeyed === 'heard') this.#store.note(({ remote }) => (remote.presses[button] = this.#press()));
     return obeyed;
   }

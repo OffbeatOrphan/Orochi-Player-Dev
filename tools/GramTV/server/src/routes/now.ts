@@ -7,6 +7,7 @@ import type { Play } from '../playback.ts';
 
 const WHY_NOT = {
   asleep: 'The TV is asleep. It follows the schedule when it is turned on.',
+  away: 'Codename: Kaiju does not answer, so nothing could follow. The TV goes on with what it has.',
   over: 'That episode is over already.',
   same: 'The TV has the right show already.',
   nothing: 'There is nothing else to play right now, so the TV goes on with this.',
@@ -50,15 +51,15 @@ export function nowRoutes({ store, clock, playback, remote }: Parts): Routes {
   return {
     'GET /api/now': now,
 
-    'POST /api/skip': ({ body: { playId } }) => {
+    'POST /api/skip': async ({ body: { playId } }) => {
       if (typeof playId !== 'string') throw new Refusal(400, 'Say which episode to skip.');
-      const obeyed = remote.skip(playId);
+      const obeyed = await remote.skip(playId);
       if (obeyed !== 'heard') throw new Refusal(409, WHY_NOT[obeyed]);
       return now();
     },
 
-    'POST /api/switch': () => {
-      const obeyed = remote.switchNow();
+    'POST /api/switch': async () => {
+      const obeyed = await remote.switchNow();
       if (obeyed !== 'heard') throw new Refusal(409, WHY_NOT[obeyed]);
       return now();
     },
