@@ -132,6 +132,8 @@ class Handler(BaseHTTPRequestHandler):
         size = os.path.getsize(path)
         first = int(asked.split('=')[1].split('-')[0]) if asked else 0
         note('video', turn, file, fault, asked or '')
+        if first >= size:  # like the Hub: the whole file
+            asked, first = None, 0
         if fault == 'gone':
             return self.say({}, 404)
         if fault == 'lost' and turn in state['broke']:
@@ -145,8 +147,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Accept-Ranges', 'bytes')
         self.send_header('Content-Length', str(size - first))
         self.end_headers()
-        # The end of the file is asked for first, for its index: that is not the middle.
-        breaks = fault in ('mend', 'lost', 'stall') and first < size // 2 and turn not in state['broke']
+        # The first request only looks at the beginning, and the second at the index at the end. An MP4 needs one alone.
+        breaks = fault in ('mend', 'lost', 'stall') and turn not in state['broke'] and (0 < first < size // 2 or file.endswith('.mp4'))
         left = (size // 2 if breaks else size) - first
         try:
             with open(path, 'rb') as f:

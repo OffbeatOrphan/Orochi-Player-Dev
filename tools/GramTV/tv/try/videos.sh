@@ -35,6 +35,8 @@ video lantern.mkv LANTERN 1920x1080 "${h264[@]}" -c:a truehd -strict -2 -ar 4800
 video oldtown.avi OLDTOWN 640x480 -c:v mpeg4 -vtag XVID -b:v 1500k -c:a libmp3lame &
 video meadow.mp4 MEADOW 1280x720 "${h264[@]}" -c:a aac -movflags +faststart &
 wait
-# Cut off: the file says 40 seconds and holds about 24 of them.
-head -c $(($(stat -c %s harbor.mkv) * 6 / 10)) harbor.mkv > cut.mkv
+# Cut off: the file says 40 seconds and holds about 24 of them. In lost.mkv the index was in the part that is missing.
+nice ffmpeg -v error -y -i harbor.mkv -map 0 -c copy -reserve_index_space 50k whole.mkv
+head -c $(($(stat -c %s whole.mkv) * 6 / 10)) whole.mkv > cut.mkv
+head -c $(($(stat -c %s harbor.mkv) * 6 / 10)) harbor.mkv > lost.mkv
 ls -la

@@ -195,8 +195,12 @@ class TvPlayer(
             listener.onEnd()
         }
 
-        override fun onPlayerError(error: PlaybackException) =
-            listener.onError(generateSequence<Throwable>(error) { it.cause }.last().let { it.message ?: it.javaClass.simpleName })
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w("GramTV", "failed", error)
+            val lost = generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it as? HubSource.Lost }
+            val kind = error.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ').lowercase()
+            listener.onError(lost?.message ?: "the video does not play ($kind)")
+        }
 
         override fun onVideoSizeChanged(size: VideoSize) {
             if (size.height > 0) frame.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)

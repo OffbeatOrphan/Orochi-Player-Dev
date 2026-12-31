@@ -2,10 +2,8 @@ package gramtv.tv
 
 import android.net.Uri
 import androidx.media3.common.C
-import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
@@ -47,14 +45,16 @@ class HubSource : BaseDataSource(/* isNetwork = */ true) {
         if (spec.position > 0 || end.isNotEmpty()) http.setRequestProperty("Range", "bytes=${spec.position}-$end")
 
         val code = http.responseCode
-        if (code == 416) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-        if (code in 300..499) throw Lost("the Hub answered $code in the middle of a video")
+        if (code in 300..399) throw Lost("the Hub lost this copy")
+        if (code == 416) throw Lost(CUT_SHORT)
+        if (code in 400..499) throw Lost("the Hub answered $code")
         if (code !in 200..299) throw IOException("the Hub answered $code")
 
         // 200 to a question for a part: the whole file comes, from its first byte.
         val skip = if (code == 200) spec.position else 0
         val length = http.contentLengthLong
-        if (length in 0..<skip) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        // The Hub does the same when the part lies behind the end.
+        if (skip > 0 && length in 0..skip) throw Lost(CUT_SHORT)
         left = when {
             spec.length != C.LENGTH_UNSET.toLong() -> spec.length
             length >= 0 -> length - skip
@@ -106,6 +106,8 @@ class HubSource : BaseDataSource(/* isNetwork = */ true) {
     }
 
     companion object {
+        private const val CUT_SHORT = "the video is cut short"
+
         val factory = DataSource.Factory { HubSource() }
 
         /**

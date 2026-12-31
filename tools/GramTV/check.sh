@@ -7,5 +7,5 @@ if [ -d server/test ]; then
   (cd server && node --test --test-timeout=60000 'test/**/*.test.ts')
 fi
 if [ -f tv/gradlew ]; then
-  (cd tv && ./gradlew --no-daemon --console=plain testDebugUnitTest assembleRelease)
+  (cd tv && . ./env.sh && ./gradlew --no-daemon --console=plain testDebugUnitTest lintRelease assembleRelease)
 fi
