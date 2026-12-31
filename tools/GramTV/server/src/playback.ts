@@ -7,6 +7,7 @@ import type { Hub, HubProblem, Hunt } from './hub.ts';
 import { blockAt, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
 import type { EpisodeNumber, Turn } from './schedule.ts';
 import type { Store } from './store.ts';
+import type { Subtitles } from './subtitles.ts';
 import type { Episode, Titles } from './titles.ts';
 
 /** Why a show has its turn: a missed Must-See block, the clock, or as one of the two fallback shows. */
@@ -96,16 +97,18 @@ export class Playback {
   readonly #clock: Clock;
   readonly #hub: Hub;
   readonly #titles: Titles;
+  readonly #subtitles: Subtitles;
   /** The hunt that is under way for the Play that is being prepared. */
   #hunting: { playId: string; stop: AbortController } | null = null;
   /** The trouble with the Hub that is among the problems already. */
   #noted: HubProblem | null = null;
 
-  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles) {
+  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles, subtitles: Subtitles) {
     this.#store = store;
     this.#clock = clock;
     this.#hub = hub;
     this.#titles = titles;
+    this.#subtitles = subtitles;
   }
 
   // The TV
@@ -367,7 +370,8 @@ export class Playback {
   #hunt(play: Play): void {
     const stop = new AbortController();
     this.#hunting = { playId: play.playId, stop };
-    void this.#hub.hunt(play, stop.signal).then((hunt) => {
+    void this.#hub.hunt(play, stop.signal).then(async (hunt) => {
+      if (hunt.got === 'video') await this.#subtitles.find(play, hunt, stop.signal);
       if (this.#hunting?.playId !== play.playId) return;
       this.#hunting = null;
       this.#found(play, hunt);

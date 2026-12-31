@@ -33,6 +33,8 @@ export interface Settings {
   stepMs: number;
   /** Whether it is there at all. Shorter than the TV waits for an answer of ours. */
   aliveMs: number;
+  /** The longest a video that is ready is held up by the search for its subtitle. */
+  subtitleMs: number;
   /** How long an episode that is ready waits for the TV to start it. Longer than `prepareMs` and `upNextMs` together. */
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
@@ -89,6 +91,7 @@ const FRESH: State = {
     listMs: 2 * MINUTE,
     stepMs: 90 * SECOND,
     aliveMs: 5 * SECOND,
+    subtitleMs: 3 * SECOND,
     unstartedMs: 15 * MINUTE,
     restMs: 10 * MINUTE,
   },

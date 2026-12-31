@@ -1,5 +1,5 @@
-// What every test starts with: the real server on a free port, a stand-in Hub, a stand-in of the site with the shows,
-// a clock the test sets, and a state folder of its own.
+// What every test starts with: the real server on a free port, a stand-in Hub, stand-ins of the sites with the shows
+// and the subtitles, a clock the test sets, and a state folder of its own.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { start } from '../../src/app.ts';
 import type { App } from '../../src/app.ts';
 import type { Settings, State } from '../../src/store.ts';
 import { StandInHub } from './hub.ts';
+import { StandInSubtitles } from './subtitles.ts';
 import { StandInTitles } from './titles.ts';
 
 // Block times are local times, so the tests have one place on earth, whatever the computer is set to.
@@ -30,6 +31,7 @@ export interface Answer {
 export class Home {
   readonly hub = new StandInHub();
   readonly titles = new StandInTitles();
+  readonly subtitles = new StandInSubtitles();
   readonly folder = mkdtempSync(join(tmpdir(), 'gramtv-test-'));
   #now = 0;
   #app: App | null = null;
@@ -53,6 +55,7 @@ export class Home {
       port: 0,
       host: '127.0.0.1',
       titlesUrl: this.titles.url,
+      subtitlesUrl: this.subtitles.url,
       clock: { now: () => this.#now },
     });
   }
@@ -186,10 +189,12 @@ export async function home(test: TestContext, settings: Partial<Settings> = {}):
     await home.stopServer();
     await home.hub.stop();
     await home.titles.stop();
+    await home.subtitles.stop();
     rmSync(home.folder, { recursive: true, force: true });
   });
   await home.hub.start();
   await home.titles.start();
+  await home.subtitles.start();
   for (const show of [LAMPS, FERRY, HARBOR, GARDEN]) home.titles.show(show);
   home.at('2026-03-02 08:00');
   writeFileSync(join(home.folder, 'state.json'), JSON.stringify({ settings }));
