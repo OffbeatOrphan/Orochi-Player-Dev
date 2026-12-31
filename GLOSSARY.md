@@ -31,3 +31,15 @@ The log that tells later what happened. In the player: one line for each movie o
 
 **Pulse Hunt**
 Codename: Kaiju's default first stream entry, which health-checks candidates and plays the first source with a pulse.
+
+**Rate limits**
+The numbers someone sets for one indexer so that it is not asked too much: how many requests at once and in a minute, and how many searches and downloads in a day. At the Hub: a section in each indexer's Edit, empty until filled in. In the player: nothing yet, as the player asks no indexer; it uses the word only for these numbers of the Hub.
+
+**Cooldown**
+The time an indexer is left alone after it refused because it was asked too much, or because its day is used up. At the Hub: it begins and ends by itself. In the player: only the reason why a list may be shorter for a while.
+
+**Resting**
+What an indexer in a Cooldown is called on a page, with the reason and the time left. At the Hub: the Indexers page. In the player: the same word wherever it shows an indexer's state. Never "paused", which is said of a video.
+
+**Key refused**
+What an indexer is called that turned down its key or account. It is not asked again until the key is changed or someone clicks Retry. At the Hub: the Indexers page. In the player: the same word wherever it shows an indexer's state.
