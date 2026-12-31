@@ -122,10 +122,10 @@ export class Playback {
   next(after: string | null, inMs: number, wake: boolean): Next {
     // Asking for what comes after a Play means that it had its turn, even when the TV's word of it got lost.
     if (after !== null && this.offered?.playId === after) this.#started(this.offered);
-    if (wake) this.#woke();
-
     const { prepareMs, upNextMs, welcomeMs } = this.#store.state.settings;
     const moment = this.#clock.now() + Math.min(inMs, Math.max(prepareMs + upNextMs, welcomeMs));
+    if (wake) this.#woke(moment);
+
     const offered = this.offered;
     if (offered && (this.#isStale(offered) || !this.#fits(offered, wake ? moment : null))) this.drop();
     else if (offered?.status === 'ready' && wake) this.#given(offered);
@@ -285,15 +285,18 @@ export class Playback {
     return this.#store.state.playback.rows.find((row) => isSameTurn(row, turn)) ?? null;
   }
 
-  /** The first time in a day the TV is turned on, it is owed what it missed. Before the day's first block it is still night. */
-  #woke(): void {
+  /**
+   * The first time in a day the TV is turned on, it is owed what is over by the moment it plays. Before the day's first
+   * block it is still night.
+   */
+  #woke(moment: number): void {
     const { blocks, playback } = this.#store.state;
     const now = this.#clock.now();
     const today = dateOf(now);
-    const begun = blocks.filter((block) => block.date === today && startsAt(block) <= now);
-    if (playback.wokeOn === today || !begun.length) return;
-    const missed = begun
-      .filter((block) => block.mustSee && endsAt(block) <= now && !playback.shown.includes(block.id))
+    const ofToday = blocks.filter((block) => block.date === today);
+    if (playback.wokeOn === today || !ofToday.some((block) => startsAt(block) <= now)) return;
+    const missed = ofToday
+      .filter((block) => block.mustSee && endsAt(block) <= moment && !playback.shown.includes(block.id))
       .sort((a, b) => startsAt(a) - startsAt(b));
     this.#store.note(({ playback }) => {
       playback.wokeOn = today;

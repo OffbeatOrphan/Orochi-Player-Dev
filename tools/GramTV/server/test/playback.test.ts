@@ -74,6 +74,18 @@ test('a Must-See block that played, or is still on, is not missed', async (t) =>
   assert.equal(named(await other.play(null, true)), 'Garden Hour 1x1');
 });
 
+test('the last minute of a Must-See block is enough for its catch-up', async (t) => {
+  const h = await morning(t);
+  h.at(`${MONDAY} 07:59`);
+  h.later(0.5);
+  // The greeting takes a minute, and by then The Lamp Makers are on.
+  const first = await h.play(null, true, MINUTE);
+  assert.equal(named(first), 'Ferry Lane 1x1');
+  await h.event(first.playId, 'started');
+  h.later(25);
+  assert.equal(named(await h.play(first.playId)), 'The Lamp Makers 1x1');
+});
+
 test('a TV left on past midnight was not turned on: its first wake after that counts', async (t) => {
   const h = await morning(t);
   h.at('2026-03-01 23:50');
