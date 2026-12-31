@@ -3,7 +3,6 @@ package gramtv.tv
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
 
 private const val CONNECT_MS = 8_000
 
@@ -28,30 +27,38 @@ class HubStream {
 
     /** From this byte on, [length] bytes or up to the end. The answer is how many come, if the Hub says so. */
     fun open(url: String, from: Long, length: Long?): Long? {
-        val http = URL(url).openConnection() as HttpURLConnection
-        this.http = http
-        http.connectTimeout = CONNECT_MS
-        http.readTimeout = READ_MS
-        http.instanceFollowRedirects = false
-        // No compression: it would hide the length.
-        http.setRequestProperty("Accept-Encoding", "identity")
-        if (from > 0 || length != null) http.setRequestProperty("Range", "bytes=$from-${length?.let { from + it - 1 } ?: ""}")
+        val target = httpUrl(url) ?: throw Lost("not a video address")
+        if (from < 0 || (length != null && (length <= 0 || from > Long.MAX_VALUE - length))) throw Lost("not a video range")
+        try {
+            val http = target.openConnection() as HttpURLConnection
+            this.http = http
+            http.connectTimeout = CONNECT_MS
+            http.readTimeout = READ_MS
+            http.instanceFollowRedirects = false
+            // No compression: it would hide the length.
+            http.setRequestProperty("Accept-Encoding", "identity")
+            if (from > 0 || length != null) http.setRequestProperty("Range", "bytes=$from-${length?.let { from + it - 1 } ?: ""}")
 
-        val code = http.responseCode
-        if (code in 300..399) throw Lost("the Hub lost this copy")
-        if (code == 416) throw Lost(CUT_SHORT)
-        if (code in 400..499) throw Lost("the Hub answered $code")
-        if (code !in 200..299) throw IOException("the Hub answered $code")
+            val code = http.responseCode
+            if (code in 300..399) throw Lost("the Hub lost this copy")
+            if (code == 416) throw Lost(CUT_SHORT)
+            if (code in 400..499) throw Lost("the Hub answered $code")
+            if (code !in 200..299) throw IOException("the Hub answered $code")
 
-        val announced = http.contentLengthLong.takeIf { it >= 0 }
-        // The whole video in place of a part. The Hub does that when the part lies behind the end, and with the few copies it cannot search.
-        // To read those up to the part would take longer than a picture may stand still.
-        if (code == 200 && from > 0) {
-            throw Lost(if (announced != null && announced <= from) CUT_SHORT else "the Hub can only play this copy from its beginning")
+            val announced = http.contentLengthLong.takeIf { it >= 0 }
+            // The whole video in place of a part. The Hub does that when the part lies behind the end, and with the few copies it cannot search.
+            // To read those up to the part would take longer than a picture may stand still.
+            if (code == 200 && from > 0) {
+                throw Lost(if (announced != null && announced <= from) CUT_SHORT else "the Hub can only play this copy from its beginning")
+            }
+            left = length ?: announced
+            body = http.inputStream
+            return left
+        } catch (e: Lost) {
+            throw e
+        } catch (e: IOException) {
+            throw IOException(redactUrls(e.message ?: "the connection broke off"))
         }
-        left = length ?: announced
-        body = http.inputStream
-        return left
     }
 
     /** How many bytes came, or -1 at the end. */
