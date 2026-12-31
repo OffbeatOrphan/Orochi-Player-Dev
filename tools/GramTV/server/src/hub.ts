@@ -1,0 +1,272 @@
+// The one place that talks to Codename: Kaiju. It never logs an address, as each one holds the install link's key.
+import { field, readJson } from './ask.ts';
+import type { EpisodeNumber } from './schedule.ts';
+import type { Store } from './store.ts';
+
+export interface HubEpisode extends EpisodeNumber {
+  showId: string;
+}
+
+/** Why nothing can be asked right now. It never says anything about an episode. */
+export type HubProblem = 'no-link' | 'away' | 'refused';
+
+export type Hunt = { got: 'video'; url: string } | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
+
+const ADDON_ID = 'com.codenamekaiju.addon';
+const MANIFEST = '/manifest.json';
+const MOST_STEPS = 600;
+const CHECK_MS = 15_000;
+const LIST_LIMIT = 16 * 1024 * 1024;
+
+/** One thing to ask the Hub. `work` ends soon after its signal says stop. */
+interface Job {
+  forTv: boolean;
+  stop: AbortController;
+  work: (stop: AbortSignal) => Promise<void>;
+}
+
+/** Thrown inside this file only. */
+class NoAnswer extends Error {
+  readonly problem: HubProblem | 'stopped';
+  constructor(problem: HubProblem | 'stopped') {
+    super(problem);
+    this.problem = problem;
+  }
+}
+
+export class Hub {
+  readonly #store: Store;
+  readonly #waiting: Job[] = [];
+  #running: Job | null = null;
+  /** While the TV's episode is prepared and until it starts: another list would stop the Hub's work on it. */
+  #held = false;
+  #holdEnds: NodeJS.Timeout | undefined;
+  #problem: 'away' | 'refused' | null = null;
+  #closed = false;
+
+  constructor(store: Store) {
+    this.#store = store;
+  }
+
+  /** What the last answer of the Hub was, `null` when it was a good one. */
+  get problem(): HubProblem | null {
+    return this.#store.state.hub.link === null ? 'no-link' : this.#problem;
+  }
+
+  /** Where it runs, safe to show. */
+  get host(): string | null {
+    const link = this.#store.state.hub.link;
+    return link === null ? null : new URL(link).host;
+  }
+
+  /** Whether an episode for the TV is being prepared, so that nothing else is asked. */
+  get busyForTv(): boolean {
+    return this.#held;
+  }
+
+  /** Keeps an install link when Codename: Kaiju answers at it. Otherwise nothing changes, and it says why. */
+  async connect(text: string): Promise<'connected' | 'unreadable' | 'not-kaiju' | 'away' | 'refused'> {
+    const link = readLink(text);
+    if (!link) return 'unreadable';
+    let answer;
+    try {
+      answer = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(CHECK_MS) });
+    } catch {
+      return 'away';
+    }
+    const problem = problemOf(answer);
+    const manifest = await readJson(answer, 64 * 1024);
+    if (problem) return problem;
+    if (field(manifest, 'id') !== ADDON_ID) return 'not-kaiju';
+    this.#store.change((state) => (state.hub.link = link));
+    this.#problem = null;
+    return 'connected';
+  }
+
+  /**
+   * Finds a video of an episode for the TV. It goes before everything else, and stops a check that is under way,
+   * which then starts again later. From now on checks stand still until `release`, whatever it finds, or until a video
+   * was not started in time.
+   */
+  async hunt(episode: HubEpisode, dropped: AbortSignal): Promise<Hunt> {
+    const { huntMs, unstartedMs } = this.#store.state.settings;
+    this.#hold();
+    const found = await this.#ask<Hunt>(true, async (stop) => {
+      const limit = AbortSignal.timeout(huntMs);
+      try {
+        return await this.#hunt(episode, AbortSignal.any([stop, dropped, limit]));
+      } catch (error) {
+        if (!(error instanceof NoAnswer)) throw error;
+        if (error.problem === 'stopped' && limit.aborted && !dropped.aborted && !stop.aborted) {
+          return { got: 'fail', reason: 'Codename: Kaiju found no copy that plays in time.' };
+        }
+        return { got: error.problem };
+      }
+    });
+    // Another hunt can have begun while a dropped one came to its end: the hold is that one's.
+    if (dropped.aborted) return { got: 'stopped' };
+    if (found.got === 'video') this.#holdEnds = setTimeout(() => this.release(), unstartedMs).unref();
+    return found;
+  }
+
+  /** The TV needs nothing more for now: checks may go on. */
+  release(): void {
+    clearTimeout(this.#holdEnds);
+    this.#held = false;
+    this.#turn();
+  }
+
+  /** Whether there is anything to play for an episode. It waits for its turn, and for as long as the TV needs the Hub. */
+  async available(episode: HubEpisode): Promise<boolean | HubProblem> {
+    return this.#ask(false, async (stop) => {
+      try {
+        return (await this.#firstEntry(episode, stop)) !== null;
+      } catch (error) {
+        if (!(error instanceof NoAnswer)) throw error;
+        return error.problem === 'stopped' ? 'away' : error.problem;
+      }
+    });
+  }
+
+  /** Ends all that is under way. */
+  close(): void {
+    this.#closed = true;
+    clearTimeout(this.#holdEnds);
+    this.#waiting.length = 0;
+    this.#running?.stop.abort();
+  }
+
+  #hold(): void {
+    clearTimeout(this.#holdEnds);
+    this.#held = true;
+  }
+
+  // The queue
+
+  #ask<T>(forTv: boolean, work: (stop: AbortSignal) => Promise<T>): Promise<T> {
+    return new Promise((done, failed) => {
+      const job: Job = {
+        forTv,
+        stop: new AbortController(),
+        work: async (stop) => {
+          try {
+            const result = await work(stop);
+            // A check that made way for the TV is asked again.
+            if (stop.aborted && !forTv) this.#waiting.unshift(job);
+            else done(result);
+          } catch (error) {
+            failed(error);
+          }
+        },
+      };
+      this.#waiting.push(job);
+      if (forTv && this.#running && !this.#running.forTv) this.#running.stop.abort();
+      this.#turn();
+    });
+  }
+
+  #turn(): void {
+    if (this.#running || this.#closed) return;
+    const at = this.#waiting.findIndex((job) => job.forTv || !this.#held);
+    if (at < 0) return;
+    const [job] = this.#waiting.splice(at, 1) as [Job];
+    job.stop = new AbortController();
+    this.#running = job;
+    void job.work(job.stop.signal).finally(() => {
+      this.#running = null;
+      this.#turn();
+    });
+  }
+
+  // What is asked
+
+  /** The address of the first entry of an episode's list, or `null` when there is nothing to play. */
+  async #firstEntry(episode: HubEpisode, stop: AbortSignal): Promise<URL | null> {
+    const link = this.#link();
+    const path = `/stream/series/${episode.showId}:${episode.season}:${episode.episode}.json`;
+    const answer = await this.#get(new URL(base(link) + path, link), this.#store.state.settings.listMs, stop);
+    const list = answer.status === 200 ? field(await readJson(answer, LIST_LIMIT), 'streams') : undefined;
+    if (stop.aborted) throw new NoAnswer('stopped');
+    if (!Array.isArray(list)) throw this.#silent();
+    const first = field(list[0], 'url');
+    const url = typeof first === 'string' ? own(link, URL.parse(first, link)) : null;
+    return url?.pathname.endsWith('/never-plays') ? null : url;
+  }
+
+  /**
+   * While it looks, the Hub sends the asker back to the entry every so often. A video that plays has an address of its
+   * own (`/play/v`). Anything the entry serves itself is a video that says why nothing plays.
+   */
+  async #hunt(episode: HubEpisode, stop: AbortSignal): Promise<Hunt> {
+    const link = this.#link();
+    let url = await this.#firstEntry(episode, stop);
+    if (!url) return { got: 'fail', reason: 'Codename: Kaiju has nothing to play for it.' };
+    for (let step = 0; url && step < MOST_STEPS; step++) {
+      if (url.pathname.endsWith('/play/v')) return { got: 'video', url: url.href };
+      const answer = await this.#get(url, this.#store.state.settings.stepMs, stop);
+      const to = answer.headers.get('location');
+      await answer.body?.cancel().catch(() => {});
+      if (answer.status < 300) return { got: 'fail', reason: 'Codename: Kaiju found no copy that plays.' };
+      url = to === null ? null : own(link, URL.parse(to, url.href));
+    }
+    return { got: 'fail', reason: 'Codename: Kaiju led to no video.' };
+  }
+
+  async #get(url: URL, ms: number, stop: AbortSignal): Promise<Response> {
+    let answer;
+    try {
+      answer = await fetch(url, { redirect: 'manual', signal: AbortSignal.any([stop, AbortSignal.timeout(ms)]) });
+    } catch {
+      if (stop.aborted) throw new NoAnswer('stopped');
+      throw this.#silent();
+    }
+    this.#problem = problemOf(answer);
+    if (!this.#problem) return answer;
+    await answer.body?.cancel().catch(() => {});
+    throw new NoAnswer(this.#problem);
+  }
+
+  #silent(): NoAnswer {
+    this.#problem = 'away';
+    return new NoAnswer('away');
+  }
+
+  #link(): string {
+    const link = this.#store.state.hub.link;
+    if (link === null) throw new NoAnswer('no-link');
+    return link;
+  }
+}
+
+function problemOf(answer: Response): 'away' | 'refused' | null {
+  if ([401, 403, 404].includes(answer.status)) return 'refused';
+  return answer.status >= 200 && answer.status < 400 ? null : 'away';
+}
+
+/** An install link as it is kept, `null` when the text is none. */
+function readLink(text: string): string | null {
+  const url = URL.parse(text.trim());
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+  url.search = '';
+  url.hash = '';
+  const path = url.pathname.replace(/\/+$/, '');
+  url.pathname = path.endsWith(MANIFEST) ? path : path + MANIFEST;
+  return url.href;
+}
+
+/** The path all addresses of an install link start with. */
+function base(link: string): string {
+  return new URL(link).pathname.slice(0, -MANIFEST.length);
+}
+
+/**
+ * An address the Hub named, at the link's own host, as the Hub can have another address set for itself. `null` when it
+ * does not stay under the link: only what does is asked or handed to the TV.
+ */
+function own(link: string, named: URL | null): URL | null {
+  if (!named || named.username || named.password || !named.pathname.startsWith(`${base(link)}/`)) return null;
+  const url = new URL(link);
+  url.pathname = named.pathname;
+  url.search = named.search;
+  return url;
+}
