@@ -1,0 +1,44 @@
+#now h2 {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+#now {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+}
+
+#now-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+#now p:empty {
+  display: none;
+}
+
+#now progress {
+  display: block;
+  width: 100%;
+  margin: 0.5rem 0;
+}
+
+#now progress[hidden] {
+  display: none;
+}
+
+#now .buttons {
+  margin: 1rem 0 0.75rem;
+}
+
+#presses li,
+#problems li {
+  padding: 0.15rem 0;
+}
+
+#problems summary {
+  cursor: pointer;
+  padding: 0.6rem 0;
+}

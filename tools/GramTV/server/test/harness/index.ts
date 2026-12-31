@@ -1,14 +1,14 @@
 // What every test starts with: the real server on a free port, a stand-in Hub, stand-ins of the sites with the shows
 // and the subtitles, a clock the test sets, and a state folder of its own.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 
 import { start } from '../../src/app.ts';
 import type { App } from '../../src/app.ts';
-import type { Settings } from '../../src/store.ts';
+import type { Settings, State } from '../../src/store.ts';
 import { StandInHub } from './hub.ts';
 import { StandInSubtitles } from './subtitles.ts';
 import { StandInTitles } from './titles.ts';
@@ -18,6 +18,8 @@ process.env.TZ = 'America/Chicago';
 
 export const LAMPS = { id: 'tt0000001', name: 'The Lamp Makers', year: '1974', seasons: [3, 2] };
 export const FERRY = { id: 'tt0000002', name: 'Ferry Lane', year: '1988', seasons: [4] };
+export const HARBOR = { id: 'tt0000003', name: 'Harbor Nights', year: '1981', seasons: [9] };
+export const GARDEN = { id: 'tt0000004', name: 'Garden Hour', year: '1969', seasons: [9] };
 
 /** An answer as a test reads it. */
 export type Json = any;
@@ -68,6 +70,15 @@ export class Home {
     await this.startServer();
   }
 
+  /** Changes the state file while the server is off, for what the page has no button for yet. */
+  edit(change: (state: State) => void): void {
+    assert.equal(this.#app, null);
+    const file = join(this.folder, 'state.json');
+    const state = JSON.parse(readFileSync(file, 'utf8')) as State;
+    change(state);
+    writeFileSync(file, JSON.stringify(state));
+  }
+
   async get(path: string): Promise<Answer> {
     const answer = await fetch(this.url + path);
     return { status: answer.status, body: await answer.json() };
@@ -95,27 +106,50 @@ export class Home {
     return answer.body.block;
   }
 
+  /** Chooses the two fallback shows, as by the page. */
+  async comfort(shows: { overnight?: { id: string } | null; backup?: { id: string } | null }): Promise<void> {
+    for (const [which, show] of Object.entries(shows)) {
+      const answer = await this.post('/api/comfort', { which, showId: show?.id ?? null });
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    }
+  }
+
   /** One question of the TV. */
-  async next(after: string | null = null, wake = false): Promise<Json> {
-    const answer = await this.post('/api/tv/next', { after, wake });
+  async next(after: string | null = null, wake = false, inMs = 0): Promise<Json> {
+    const answer = await this.post('/api/tv/next', { after, wake, inMs });
     assert.equal(answer.status, 200, JSON.stringify(answer.body));
     return answer.body;
   }
 
   /** Asks like the TV, again and again, until the state is another one than `preparing`. */
-  async settled(after: string | null = null, wake = false): Promise<Json> {
+  async settled(after: string | null = null, wake = false, inMs = 0): Promise<Json> {
     return until(async () => {
-      const answer = await this.next(after, wake);
+      const answer = await this.next(after, wake, inMs);
       return answer.state !== 'preparing' && answer;
     });
   }
 
   /** Asks like the TV until there is something to play, and gives it. */
-  async play(after: string | null = null, wake = false): Promise<Json> {
+  async play(after: string | null = null, wake = false, inMs = 0): Promise<Json> {
     return until(async () => {
-      const answer = await this.next(after, wake);
+      const answer = await this.next(after, wake, inMs);
       return answer.state === 'ready' && answer.play;
     });
+  }
+
+  /** One heartbeat of the TV, which plays `playId` or does what `more` says. Gives the commands. */
+  async beat(playId: string | null, more: object = {}): Promise<Json> {
+    const usual = { playId, state: playId ? 'playing' : 'waiting', positionMs: 0, durationMs: 0, error: null, version: '1' };
+    const answer = await this.post('/api/tv/heartbeat', { ...usual, ...more });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body.commands;
+  }
+
+  /** What the Now Playing bar gets. */
+  async now(): Promise<Json> {
+    const answer = await this.get('/api/now');
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body;
   }
 
   async event(playId: string, event: 'started' | 'ended' | 'failed', more: object = {}): Promise<void> {
@@ -124,8 +158,8 @@ export class Home {
   }
 
   /** Plays the next episode from beginning to end, like the TV, and gives it. */
-  async watch(after: string | null = null): Promise<Json> {
-    const play = await this.play(after);
+  async watch(after: string | null = null, wake = false): Promise<Json> {
+    const play = await this.play(after, wake);
     await this.event(play.playId, 'started');
     await this.event(play.playId, 'ended');
     return play;
@@ -161,8 +195,7 @@ export async function home(test: TestContext, settings: Partial<Settings> = {}):
   await home.hub.start();
   await home.titles.start();
   await home.subtitles.start();
-  home.titles.show(LAMPS);
-  home.titles.show(FERRY);
+  for (const show of [LAMPS, FERRY, HARBOR, GARDEN]) home.titles.show(show);
   home.at('2026-03-02 08:00');
   writeFileSync(join(home.folder, 'state.json'), JSON.stringify({ settings }));
   await home.startServer();

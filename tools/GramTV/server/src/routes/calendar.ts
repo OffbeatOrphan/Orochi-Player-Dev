@@ -10,16 +10,9 @@ import { blocksBetween, endsAt, nextEpisode, overlapping } from '../schedule.ts'
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
-import type { Show } from '../titles.ts';
+import type { Show, Titles } from '../titles.ts';
 
 export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
-  async function showOf(id: unknown): Promise<{ id: string; show: Show }> {
-    if (!isShowId(id)) throw new Refusal(400, 'Choose a show first.');
-    const show = await titles.show(id).catch(siteAway);
-    if (!show) throw new Refusal(404, 'No episodes are known for that show.');
-    return { id, show };
-  }
-
   return {
     'GET /api/shows': async ({ query }) => {
       const words = textOf(query.get('search'), 100);
@@ -28,7 +21,7 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
     },
 
     'GET /api/show': async ({ query }) => {
-      const { id, show } = await showOf(query.get('id'));
+      const { id, show } = await showOf(titles, query.get('id'));
       const { name, year, minutes, episodes } = show;
       const state = { ...store.state, shows: { [id]: show } };
       const next = nextEpisode(state, { showId: id, blockId: null })!;
@@ -48,7 +41,7 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       if (!isDate(date)) throw new Refusal(400, 'Choose a date.');
       if (!isTime(start) || !isTime(end)) throw new Refusal(400, 'Choose a start and an end time.');
       if (typeof mustSee !== 'boolean') throw new Refusal(400, 'Must-See is on or off.');
-      const { id: showId, show } = await showOf(body.showId);
+      const { id: showId, show } = await showOf(titles, body.showId);
       const block: Block = { id: randomUUID(), showId, date, start, end, mustSee };
       if (endsAt(block) <= clock.now()) throw new Refusal(400, 'That time is over already.');
       return store.change((state) => {
@@ -71,6 +64,14 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       return { state: available === true ? 'available' : available === false ? 'nothing' : available };
     },
   };
+}
+
+/** The show somebody chose on the page. */
+export async function showOf(titles: Titles, id: unknown): Promise<{ id: string; show: Show }> {
+  if (!isShowId(id)) throw new Refusal(400, 'Choose a show first.');
+  const show = await titles.show(id).catch(siteAway);
+  if (!show) throw new Refusal(404, 'No episodes are known for that show.');
+  return { id, show };
 }
 
 /** A block as the page gets it. */
