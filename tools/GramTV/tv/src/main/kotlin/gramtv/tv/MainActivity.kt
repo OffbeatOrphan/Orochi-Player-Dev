@@ -90,14 +90,9 @@ class MainActivity : Activity() {
         tv.start()
     }
 
-    /** Back from Android's settings, or Home was pressed: that never reaches the app as a key, only as a short pause or a new intent. */
+    /** Back from Android's settings, or Home was pressed: that never reaches the app as a key, only as a short pause. */
     override fun onResume() {
         super.onResume()
-        tv.back()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
         tv.back()
     }
 
