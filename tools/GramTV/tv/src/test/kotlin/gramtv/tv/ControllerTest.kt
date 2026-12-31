@@ -462,6 +462,7 @@ class ControllerTest {
             assertEquals(FakeServer.Asked(after = "a", wake = false), home.server.asked.last())
             assertEquals("no failure and no end: the server knows what it asked for", listOf("started"), home.server.events.map { it.what })
             assertEquals("told as done", listOf("c1"), home.server.beats.last().done)
+            assertEquals("loading", home.server.beats.last().state)
         }
     }
 

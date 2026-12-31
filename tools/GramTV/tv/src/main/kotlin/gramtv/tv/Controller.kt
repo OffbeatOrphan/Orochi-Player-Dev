@@ -378,8 +378,8 @@ class Controller(
         val state = when {
             showing -> "playing"
             untilZero() > 0 -> "upNext"
-            card is Card.UpNext -> "loading"
-            else -> "waiting"
+            card is Card.OneMoment -> "waiting"
+            else -> "loading"
         }
         val telling = done.toList()
         beatOpen = true
