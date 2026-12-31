@@ -7,12 +7,12 @@ import type { Listed } from './copy.ts';
 import type { Hub, HubProblem, Hunt } from './hub.ts';
 import { blockAt, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
 import type { EpisodeNumber, Turn } from './schedule.ts';
-import type { Store } from './store.ts';
+import type { State, Store } from './store.ts';
 import type { Subtitles } from './subtitles.ts';
 import type { Episode, Titles } from './titles.ts';
 
-/** Why a show has its turn: a missed Must-See block, the clock, or as one of the two fallback shows. */
-export type Why = 'catch-up' | 'block' | 'overnight' | 'backup';
+/** Why a show has its turn: a missed Must-See block, the clock, or the safety net, which plays when the schedule cannot. */
+export type Why = 'catch-up' | 'block' | 'safety-net';
 
 interface Choice extends Turn {
   why: Why;
@@ -47,7 +47,7 @@ export interface Play extends Choice, Episode {
 /** The Fails in a row of one turn. */
 interface Row {
   count: number;
-  /** There were 3, so in its own block this show stands back behind the fallback shows. */
+  /** There were 3, so in its own block this show stands back behind the safety net. */
   broken: boolean;
   /** When the last 3 were full. */
   restedAt: number | null;
@@ -205,7 +205,7 @@ export class Playback {
     if (!turn) return 'nothing';
     if (this.offered?.playId === playId) this.#putAside('skipped');
     this.#store.note((state) => {
-      if (play.status !== 'started') pass(state, play, play, this.#clock.now());
+      if (play.status !== 'started') this.#use(state, play);
       if (play.why === 'catch-up') state.playback.owed = null;
       update(state.playback, playId, { status: 'skipped', at: this.#clock.now() });
     });
@@ -218,7 +218,9 @@ export class Playback {
     const play = this.play(playId);
     const turn = this.#turn(this.#clock.now(), { owed: false });
     if (!turn) return 'nothing';
-    if (isOpen(play) && play.status !== 'dropped' && play.showId === turn.showId) return 'same';
+    // Within the safety net any show is right: they take turns by themselves.
+    const isRight = play?.showId === turn.showId || (play?.why === 'safety-net' && turn.why === 'safety-net');
+    if (isOpen(play) && play.status !== 'dropped' && isRight) return 'same';
     if (isOpen(play) && this.offered?.playId !== playId) {
       this.#store.note(({ playback }) => update(playback, play.playId, { status: 'skipped', at: this.#clock.now() }));
     }
@@ -264,16 +266,12 @@ export class Playback {
   /** Everything that may fill the screen at a moment, the best first. */
   #inTurn(moment: number, { owed = true } = {}): Choice[] {
     const { state } = this.#store;
-    const fallback = (why: 'overnight' | 'backup') => {
-      const showId = state.comfort[why];
-      return showId === null ? [] : [{ showId, blockId: null, why }];
-    };
+    const net = state.safetyNet.map((showId): Choice => ({ showId, blockId: null, why: 'safety-net' }));
     const catchUp = owed ? this.#catchUp() : [];
     const block = blockAt(state, moment);
-    if (!block) return [...catchUp, ...fallback('overnight'), ...fallback('backup')];
+    if (!block) return [...catchUp, ...net];
     const own: Choice = { showId: block.showId, blockId: block.id, why: 'block' };
-    const comfort = [...fallback('backup'), ...fallback('overnight')];
-    return [...catchUp, ...(this.#row(own)?.broken ? [...comfort, own] : [own, ...comfort])];
+    return [...catchUp, ...(this.#row(own)?.broken ? [...net, own] : [own, ...net])];
   }
 
   #catchUp(): Choice[] {
@@ -447,12 +445,19 @@ export class Playback {
 
   // What became of it
 
+  /** A Play had its turn: its show goes on with the next episode, and in the safety net another show is next. */
+  #use(state: State, play: Play): void {
+    pass(state, play, play, this.#clock.now());
+    if (play.why !== 'safety-net' || !state.safetyNet.includes(play.showId)) return;
+    state.safetyNet = [...state.safetyNet.filter((id) => id !== play.showId), play.showId];
+  }
+
   #started(play: Play): void {
     if (play.status === 'started') return;
     const yesterday = addDays(dateOf(this.#clock.now()), -1);
     this.#store.note((state) => {
       const { blocks, playback } = state;
-      pass(state, play, play, this.#clock.now());
+      this.#use(state, play);
       playback.silent = null;
       update(playback, play.playId, { status: 'started', at: this.#clock.now(), before: takeRow(playback, play) });
       if (play.why === 'catch-up') playback.owed = null;
@@ -464,8 +469,8 @@ export class Playback {
   #failed(play: Play, reason: string): void {
     const at = this.#clock.now();
     this.#store.note((state) => {
-      const { playback, comfort, shows } = state;
-      if (play.status !== 'started') pass(state, play, play, this.#clock.now());
+      const { playback, safetyNet } = state;
+      if (play.status !== 'started') this.#use(state, play);
       playback.silent = null;
       update(playback, play.playId, { status: 'failed', reason, at });
       this.#owedAgain(playback, play);
@@ -483,8 +488,7 @@ export class Playback {
       });
       playback.rows = playback.rows.slice(-ROWS_KEPT);
       if (!isFull || play.why !== 'block') return;
-      const backup = comfort.backup && shows[comfort.backup]?.name;
-      const instead = backup ? `${backup} takes the rest of its block.` : 'No Backup Comfort Show is chosen.';
+      const instead = safetyNet.length ? 'The safety net takes the rest of its block.' : 'The safety net is empty.';
       this.#problem(playback, `${play.show} failed ${MOST_TRIES} times in a row. ${instead}`, null);
     });
   }

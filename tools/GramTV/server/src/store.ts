@@ -72,19 +72,22 @@ export interface State {
   /** Shows by IMDb number, the one that was last put on the schedule first. */
   recentShows: string[];
   lockIn: LockInState;
-  comfort: Comfort;
+  /** The shows that play when the schedule cannot, by IMDb number, the one whose turn is next first. */
+  safetyNet: string[];
   words: Words;
+  plan: Plan;
   playback: PlaybackState;
 
   remote: RemoteState;
 }
 
-/** The shows that fill the screen when the schedule cannot, `null` while none is chosen. */
-export interface Comfort {
-  /** Outside scheduled hours. */
-  overnight: string | null;
-  /** For the rest of a block whose show failed again and again. */
-  backup: string | null;
+/** What "Build my week" was made with the last time. Days count from Monday, which is 0. */
+export interface Plan {
+  shows: { id: string; isFavorite: boolean; mustWatch: { start: string; days: number[] } | null }[];
+  from: string;
+  to: string;
+  peakFrom: string;
+  peakTo: string;
 }
 
 /** What the TV's cards say, as it was typed on the page. */
@@ -127,8 +130,9 @@ const FRESH: State = {
   blocks: [],
   recentShows: [],
   lockIn: { asked: [], checks: {}, looks: {} },
-  comfort: { overnight: null, backup: null },
+  safetyNet: [],
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
+  plan: { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00' },
   playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
   remote: { onSince: null, seenAt: null, presses: {} },
 };
@@ -231,7 +235,9 @@ function read(file: string): State {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${file} is damaged. Put a good copy in its place, or move it away to start anew.`);
   }
-  const saved = parsed as Partial<State>;
+  // An older file has two fallback shows, each for a case of its own, instead of the safety net.
+  const { comfort, ...saved } = parsed as Partial<State> & { comfort?: Record<'overnight' | 'backup', string | null> };
+  for (const play of saved.playback?.plays ?? []) if (/^(overnight|backup)$/.test(play.why)) play.why = 'safety-net';
   return structuredClone({
     ...FRESH,
     ...saved,
@@ -240,6 +246,6 @@ function read(file: string): State {
     playback: { ...FRESH.playback, ...saved.playback },
     remote: { ...FRESH.remote, ...saved.remote },
     words: { ...FRESH.words, ...saved.words },
-    comfort: { ...FRESH.comfort, ...saved.comfort },
+    safetyNet: saved.safetyNet ?? [...new Set([comfort?.overnight, comfort?.backup])].filter((id) => typeof id === 'string'),
   });
 }

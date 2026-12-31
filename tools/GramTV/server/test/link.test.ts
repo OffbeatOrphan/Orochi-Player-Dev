@@ -63,7 +63,7 @@ test('a show is put in the safety net and taken out of it', async (t) => {
     return status === 200 ? body.safetyNet.map(({ name }: { name: string }) => name) : status;
   };
   assert.deepEqual(await net(HARBOR.id, true), ['Harbor Nights']);
-  assert.deepEqual(await net(FERRY.id, true), ['Harbor Nights', 'Ferry Lane']);
+  assert.deepEqual(await net(FERRY.id, true), ['Ferry Lane', 'Harbor Nights']);
   assert.deepEqual(await net(HARBOR.id, false), ['Ferry Lane']);
   assert.equal(await net('tt0000099', true), 404);
   assert.equal(await net(LAMPS.id, 'yes'), 400);

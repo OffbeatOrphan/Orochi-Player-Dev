@@ -106,10 +106,10 @@ export class Home {
     return answer.body.block;
   }
 
-  /** Chooses the two fallback shows, as by the page. */
-  async comfort(shows: { overnight?: { id: string } | null; backup?: { id: string } | null }): Promise<void> {
-    for (const [which, show] of Object.entries(shows)) {
-      const answer = await this.post('/api/comfort', { which, showId: show?.id ?? null });
+  /** Puts these in the safety net, as by the page, so that they have their turns in this order. */
+  async safetyNet(...shows: { id: string }[]): Promise<void> {
+    for (const { id } of shows.toReversed()) {
+      const answer = await this.post('/api/safety-net', { showId: id, on: true });
       assert.equal(answer.status, 200, JSON.stringify(answer.body));
     }
   }

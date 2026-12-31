@@ -11,6 +11,7 @@ import { Remote } from './remote.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { lockInRoutes } from './routes/lockin.ts';
 import { nowRoutes } from './routes/now.ts';
+import { planRoutes } from './routes/plan.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { subtitleRoutes } from './routes/subtitles.ts';
 import { tvRoutes } from './routes/tv.ts';
@@ -63,6 +64,7 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
     ...calendarRoutes(parts),
     ...lockInRoutes(parts),
     ...nowRoutes(parts),
+    ...planRoutes(parts),
     ...settingsRoutes(parts),
     ...tvRoutes(parts),
     ...subtitleRoutes(parts),
