@@ -176,15 +176,14 @@ export function pass(state: State, turn: Turn, passed: EpisodeNumber, now: numbe
   const { showId } = turn;
   const next = after(state, showId, passed);
   if (next) state.pointers[showId] = next;
-  // Played beyond its own block, it is not shown again in the one that would have begun with it.
-  const isOpen = (block: Block) => block.showId === showId && block.lock?.episodes.some(({ used }) => !used);
   const own = blockOf(state, turn);
-  const block =
-    own && isOpen(own)
-      ? own
-      : state.blocks
-          .filter((block) => isOpen(block) && endsAt(block) > now)
-          .sort((a, b) => startsAt(a) - startsAt(b))[0];
+  // A fallback show uses up nothing that is locked, also when it is a show of the schedule.
+  if (!own) return;
+  const isOpen = (block: Block) => block.showId === showId && block.lock?.episodes.some(({ used }) => !used);
+  // Once its own block is through, the one that would have begun with this episode does not show it again.
+  const block = isOpen(own)
+    ? own
+    : state.blocks.filter((block) => isOpen(block) && endsAt(block) > now).sort((a, b) => startsAt(a) - startsAt(b))[0];
   const planned = block?.lock?.episodes.find(({ used }) => !used);
   if (planned && order(planned, passed) === 0) planned.used = true;
 }

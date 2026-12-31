@@ -7,8 +7,10 @@ import { webServer } from './http.ts';
 import { Hub } from './hub.ts';
 import { LockIn } from './lockin.ts';
 import { Playback } from './playback.ts';
+import { Remote } from './remote.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { lockInRoutes } from './routes/lockin.ts';
+import { nowRoutes } from './routes/now.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { subtitleRoutes } from './routes/subtitles.ts';
 import { tvRoutes } from './routes/tv.ts';
@@ -36,6 +38,7 @@ export interface Parts {
   subtitles: Subtitles;
   playback: Playback;
   lockIn: LockIn;
+  remote: Remote;
 }
 
 export interface App {
@@ -50,11 +53,13 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   const subtitles = new Subtitles(store, subtitlesUrl);
   const playback = new Playback(store, clock, hub, titles, subtitles);
   const lockIn = new LockIn(store, clock, hub);
-  const parts: Parts = { store, clock, hub, titles, subtitles, playback, lockIn };
+  const remote = new Remote(store, clock, hub, playback);
+  const parts: Parts = { store, clock, hub, titles, subtitles, playback, lockIn, remote };
 
   const routes = {
     ...calendarRoutes(parts),
     ...lockInRoutes(parts),
+    ...nowRoutes(parts),
     ...settingsRoutes(parts),
     ...tvRoutes(parts),
     ...subtitleRoutes(parts),
@@ -69,6 +74,7 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
     async stop() {
       lockIn.close();
       playback.close();
+      remote.close();
       hub.close();
       const closed = new Promise((done) => server.close(done));
       server.closeAllConnections();

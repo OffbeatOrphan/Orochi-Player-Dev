@@ -59,15 +59,17 @@ The same question gives the same Play until it has started, failed or been dropp
 
 An episode that fails while the server prepares it is skipped there; the TV only sees `preparing` for longer.
 
+A Play that is prepared is thrown away and chosen anew when it is no longer right: its block was edited, its show was given up, or somebody pressed Skip Episode or Switch Now. A TV that has it already learns that by asking again, so it asks once more at `prewarmMs` before the start and takes what it gets then.
+
 ### `POST /api/tv/event`
 
-`{"playId", "event": "started" | "ended" | "failed", "positionMs", "durationMs", "reason"}`. `reason` is a short plain text for the page. An event told twice counts once. An early end is `failed`: more than 5% of a known length was missing.
+`{"playId", "event": "started" | "ended" | "failed", "positionMs", "durationMs", "reason"}`. `reason` is a short plain text for the page. An event told twice counts once. The answer to `failed` can take up to 5 seconds, as the server first looks whether the Hub is there. An early end is `failed`: more than 5% of a known length was missing.
 
 ### `POST /api/tv/heartbeat`
 
 `{"playId" | null, "state": "playing" | "upNext" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
 
-Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`. All three make the TV drop its current and its prepared Play and ask for the next one.
+Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`, or the TV was asleep, or it went on by itself to the right Play. All three make the TV drop its current and its prepared Play and ask for the next one.
 
 ### `settings`
 
@@ -100,13 +102,18 @@ A forced track never stands in for a full one. The server's is only for a video 
 
 ## What plays
 
-1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is already over and nothing of it played: one episode of the earliest such block. Then the clock again.
-2. **The clock.** The block at this moment, next episode from its beginning.
-3. **No block now:** the Overnight Comfort Fallback Show.
+1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is already over and its show did not play in it: one episode of the earliest such block. Then the clock again. A wake before the date's first block begins does not count as the first, so a moment at 2 AM leaves the catch-up for the morning; nor does a TV that was left on past midnight count as turned on. The catch-up stays owed for that date until it started. One that breaks off is tried with the next episode, up to 3 Fails.
+2. **The clock.** The block at the moment the episode would start, next episode from its beginning.
+3. **No block then:** the Overnight Comfort Fallback Show.
 4. **After 3 Fails in a row** of a show in a block: the Backup Comfort Show for the rest of that block.
-5. When that show has nothing either, `waiting`; it never loops without a pause.
+5. **A fallback show that is not chosen or broken too** leaves its place to the other one, and in a block that was given up its own show comes last. A show rests 10 minutes after 3 Fails in a row.
+6. When none of them has anything, `waiting`; it never loops without a pause.
 
 An episode always runs to its end; a block's end only decides what comes after. Intros and end credits are never skipped. A Play that started counts its episode as used. Shows go from the first episode to the last, then start again.
+
+**What is a Fail.** An episode the Hub has nothing for, or that the TV tells `failed`. When the Hub is away it is none: the server asks the Hub's manifest before each hunt and after each `failed`, and an episode that did not start then stays the next one. But a Hub that answers at its manifest and goes silent on the same episode 3 times in a row makes that a Fail of the episode, so that one episode cannot hold the TV for ever. So does a Play the TV got at 3 wakes and never started.
+
+**The buttons.** Skip Episode ends what the page shows, playing or prepared; it is no Fail. Switch Now leaves it for what the clock says now, and ends a catch-up. Both are refused when nothing could follow, as while the Hub is away, and while the TV is asleep. The TV is asleep after 3 missed heartbeats.
 
 ## Lock In
 

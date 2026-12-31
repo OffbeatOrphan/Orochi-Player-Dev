@@ -11,21 +11,13 @@ import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap } from '../sch
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
-import type { Show } from '../titles.ts';
-
+import type { Show, Titles } from '../titles.ts';
 
 const GONE = 'That block is not on the schedule any more.';
 
 const MOST_COPIES = 60;
 
 export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Routes {
-  async function showOf(id: unknown): Promise<{ id: string; show: Show }> {
-    if (!isShowId(id)) throw new Refusal(400, 'Choose a show first.');
-    const show = await titles.show(id).catch(siteAway);
-    if (!show) throw new Refusal(404, 'No episodes are known for that show.');
-    return { id, show };
-  }
-
   /** Does the copy, unless it would take off a block that the page did not name in `replace`. */
   function copyTo(from: string, days: number, dates: string[], replace: unknown) {
     const to = [...new Set(dates)];
@@ -68,7 +60,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
     },
 
     'GET /api/show': async ({ query }) => {
-      const { id, show } = await showOf(query.get('id'));
+      const { id, show } = await showOf(titles, query.get('id'));
       const { name, year, minutes, episodes } = show;
       const state = { ...store.state, shows: { [id]: show } };
       const next = nextEpisode(state, { showId: id, blockId: null }, clock.now())!;
@@ -96,7 +88,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       if (!isDate(date)) throw new Refusal(400, 'Choose a date.');
       if (!isTime(start) || !isTime(end)) throw new Refusal(400, 'Choose a start and an end time.');
       if (typeof mustSee !== 'boolean') throw new Refusal(400, 'Must-See is on or off.');
-      const { id: showId, show } = await showOf(body.showId);
+      const { id: showId, show } = await showOf(titles, body.showId);
       const old = store.state.blocks.find((block) => block.id === id);
       if (body.id !== undefined && !old) throw new Refusal(404, GONE);
       const block: Block = { id: id as string, showId, date, start, end, mustSee };
@@ -142,6 +134,14 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       return { state: available === true ? 'available' : available === false ? 'nothing' : available };
     },
   };
+}
+
+/** The show somebody chose on the page. */
+export async function showOf(titles: Titles, id: unknown): Promise<{ id: string; show: Show }> {
+  if (!isShowId(id)) throw new Refusal(400, 'Choose a show first.');
+  const show = await titles.show(id).catch(siteAway);
+  if (!show) throw new Refusal(404, 'No episodes are known for that show.');
+  return { id, show };
 }
 
 /** Blocks as the page gets them. */
