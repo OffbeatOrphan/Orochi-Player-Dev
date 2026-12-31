@@ -378,7 +378,8 @@ export class Playback {
   }
 
   #isStale(play: Play): boolean {
-    const waited = this.#clock.now() - Math.max(play.at, play.playsAt);
+    // A state file of an older GramTV does not say when it was to play.
+    const waited = this.#clock.now() - Math.max(play.at, play.playsAt ?? 0);
     return !this.#hunting && waited > this.#store.state.settings.unstartedMs;
   }
 
