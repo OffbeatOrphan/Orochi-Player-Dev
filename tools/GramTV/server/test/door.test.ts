@@ -81,3 +81,11 @@ test('a request reaches nothing but the page’s own files', async (t) => {
   assert.equal((await raw(h, { path: 'http://tv.example/api/settings' })).status, 400);
   assert.equal((await raw(h, { method: 'DELETE', path: '/', headers: { 'content-type': 'application/json' } })).status, 404);
 });
+
+test('the page may show posters from the one site that has them, and nothing else from anywhere', async (t) => {
+  const h = await home(t);
+  const rules = (await fetch(h.url)).headers.get('content-security-policy')!.split('; ');
+  assert.ok(rules.includes("default-src 'self'"));
+  assert.ok(rules.includes("img-src 'self' https://images.metahub.space"));
+  assert.equal(rules.filter((rule) => /https?:|unsafe|data:|\*/.test(rule)).length, 1);
+});

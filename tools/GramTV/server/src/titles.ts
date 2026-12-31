@@ -37,6 +37,8 @@ const MOST_FOUND = 25;
 const USUAL_MINUTES = 30;
 const HOUR = 60 * 60_000;
 const OLD_AFTER = 7 * 24 * HOUR;
+/** The newest answers that are kept in memory for an hour: searches, and shows that nobody put on yet. */
+const MOST_KEPT = 200;
 
 /** The site with the shows did not answer. */
 export class TitlesAway extends Error {}
@@ -51,6 +53,8 @@ export class Titles {
   readonly #url: string;
   readonly #base: URL;
   readonly #site?: SiteOptions;
+  readonly #searches = new Recent<Found[]>();
+  readonly #shows = new Recent<Show | null>();
   /** When each show's list was last asked for to make it new. */
   readonly #renewedAt = new Map<string, number>();
 
@@ -62,7 +66,13 @@ export class Titles {
     this.#site = site;
   }
 
-  async search(words: string): Promise<Found[]> {
+  /** Asks the site only when the same words were not searched just before: the page searches while somebody types. */
+  search(words: string): Promise<Found[]> {
+    const asked = words.toLowerCase();
+    return this.#searches.get(asked, this.#clock.now(), () => this.#search(asked));
+  }
+
+  async #search(words: string): Promise<Found[]> {
     const answer = await this.#ask(`/catalog/series/top/search=${encodeURIComponent(words)}.json`);
     const metas = field(answer, 'metas');
     if (!Array.isArray(metas)) return [];
@@ -74,7 +84,7 @@ export class Titles {
 
   /** A show with its episodes: the one that is kept, or else a fresh one. `null` when there is none, or it has no episodes. */
   async show(id: string): Promise<Show | null> {
-    return this.#store.state.shows[id] ?? this.#fetch(id);
+    return this.#store.state.shows[id] ?? this.#shows.get(id, this.#clock.now(), () => this.#fetch(id));
   }
 
   /** Makes the kept list of a show new in the background once it is a week old. While that fails, the old one stays. */
@@ -113,6 +123,22 @@ export class Titles {
     const body = await readSiteJson(this.#base, this.#url + path, LIMIT, AbortSignal.timeout(ASK_MS), this.#site);
     if (body === undefined) throw new TitlesAway();
     return body;
+  }
+}
+
+/** Answers of the last hour. One that failed is not kept. */
+class Recent<T> {
+  readonly #kept = new Map<string, { at: number; answer: Promise<T> }>();
+
+  get(name: string, now: number, ask: () => Promise<T>): Promise<T> {
+    const kept = this.#kept.get(name);
+    if (kept && now - kept.at < HOUR) return kept.answer;
+    const entry = { at: now, answer: ask() };
+    entry.answer.catch(() => this.#kept.get(name) === entry && this.#kept.delete(name));
+    this.#kept.delete(name);
+    this.#kept.set(name, entry);
+    if (this.#kept.size > MOST_KEPT) this.#kept.delete(this.#kept.keys().next().value!);
+    return entry.answer;
   }
 }
 

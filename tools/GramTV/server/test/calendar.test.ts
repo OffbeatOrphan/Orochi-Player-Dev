@@ -185,3 +185,26 @@ test('the page gets the shows of this home, the one that was last used first', a
     { id: LAMPS.id, name: 'The Lamp Makers', year: '1974' },
   ]);
 });
+
+test('the site with the shows is asked once for the same words, and once for a show that is then put on', async (t) => {
+  const h = await home(t);
+  const search = async (words: string) => (await h.get(`/api/shows?search=${encodeURIComponent(words)}`)).body.shows;
+  h.titles.away = true;
+  assert.equal(await search('ferry'), undefined);
+  h.titles.away = false;
+  const first = await search('ferry');
+  assert.equal(first.length, 1);
+  h.titles.asked.length = 0;
+  assert.deepEqual(await search(' Ferry '), first);
+  assert.deepEqual(h.titles.asked, []);
+  h.later(61);
+  await search('ferry');
+  assert.equal(h.titles.asked.length, 1);
+
+  h.titles.asked.length = 0;
+  const show = (await h.get(`/api/show?id=${FERRY.id}`)).body;
+  assert.equal(show.minutes, 22);
+  assert.equal(show.breakMinutes, 3);
+  await h.block(FERRY, '2026-03-03', '09:00-10:00');
+  assert.deepEqual(h.titles.asked, [`/meta/series/${FERRY.id}.json`]);
+});

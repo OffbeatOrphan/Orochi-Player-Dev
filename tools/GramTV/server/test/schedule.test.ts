@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { FERRY, home, LAMPS, number } from './harness/index.ts';
+import { FERRY, home, LAMPS, number, until } from './harness/index.ts';
 import type { Home, Json } from './harness/index.ts';
 
 const MONDAY = '2026-03-02';
@@ -88,7 +88,7 @@ test('Copy Day repeats a day on several dates, and each show goes on with its ep
   await h.block(LAMPS, TUESDAY, '09:00-09:40', { mustSee: true });
   await h.block(LAMPS, TUESDAY, '23:30-00:10');
   const copied = await h.post('/api/copy-day', { from: TUESDAY, to: ['2026-03-04', '2026-03-10'] });
-  assert.deepEqual(copied.body, { copied: 4, instead: [] });
+  assert.equal(copied.body.copied, 4);
   assert.deepEqual(await schedule(h), [
     '2026-03-03 09:00-09:40 The Lamp Makers',
     '2026-03-03 23:30-00:10 The Lamp Makers',
@@ -109,7 +109,7 @@ test('Copy Week repeats Monday to Sunday in several weeks', async (t) => {
   await h.block(FERRY, '2026-03-09', '12:00-13:00');
   // Any date of a week stands for the week.
   const copied = await h.post('/api/copy-week', { from: '2026-03-04', to: ['2026-03-16', '2026-03-25'] });
-  assert.deepEqual(copied.body, { copied: 4, instead: [] });
+  assert.equal(copied.body.copied, 4);
   assert.deepEqual(await schedule(h, '2026-03-10'), [
     '2026-03-16 09:00-10:00 The Lamp Makers',
     '2026-03-22 20:00-01:00 Ferry Lane',
@@ -198,4 +198,62 @@ test('the break between two episodes counts as time in a block', async (t) => {
   const usual = await home(t);
   await usual.block(LAMPS, TUESDAY, '09:00-09:54');
   assert.deepEqual(await episodes(usual), ['1x1 1x2 1x3']);
+});
+
+const hour = (show: { id: string }, date: string, times: string, more: object = {}) => {
+  const [start, end] = times.split('-');
+  return { showId: show.id, date, start, end, ...more };
+};
+
+test('many blocks are put on and taken off at once, or nothing is changed', async (t) => {
+  const h = await home(t);
+  const there = await h.block(LAMPS, '2026-03-05', '10:00-11:00');
+  const change = (put: unknown, remove: unknown = []) => h.post('/api/schedule', { put, remove });
+  const taken = await change([hour(FERRY, TUESDAY, '09:30-10:30'), hour(FERRY, '2026-03-05', '09:30-10:30')]);
+  assert.equal(taken.status, 409);
+  assert.equal(taken.body.error, 'The Lamp Makers is on already on Thursday, March 5, from 10:00 AM to 11:00 AM.');
+  // Two of the new ones, a block that is not there, one that is over, and what is no block.
+  assert.equal((await change([hour(FERRY, TUESDAY, '09:00-11:00'), hour(LAMPS, TUESDAY, '10:00-12:00')])).status, 409);
+  assert.equal((await change([hour(FERRY, TUESDAY, '09:00-11:00')], ['nothing'])).status, 404);
+  assert.equal((await change([hour(FERRY, TUESDAY, '09:00-11:00'), hour(FERRY, '2026-03-01', '09:00-11:00')])).status, 400);
+  assert.equal((await change([{ ...there, lock: {} }], [there.id])).status, 400);
+  for (const put of [7, [null], ['x'], Array(341).fill(hour(FERRY, TUESDAY, '09:00-10:00'))]) assert.equal((await change(put)).status, 400);
+  assert.equal((await change([], 'all')).status, 400);
+  assert.deepEqual(await schedule(h), ['2026-03-05 10:00-11:00 The Lamp Makers']);
+
+  const done = await change([hour(FERRY, TUESDAY, '09:00-10:00', { mustSee: true }), hour(FERRY, '2026-03-05', '10:30-12:00')], [there.id]);
+  assert.equal(done.status, 200);
+  assert.deepEqual(done.body.blocks.map(({ mustSee }: Json) => mustSee), [true, false]);
+  assert.deepEqual(await schedule(h), ['2026-03-03 09:00-10:00 Ferry Lane', '2026-03-05 10:30-12:00 Ferry Lane']);
+});
+
+test('changes are taken back one after the other, with what was locked in, and what did not change stays locked in', async (t) => {
+  const h = await home(t, { checkPauseMs: 0 });
+  await h.connect();
+  const { id } = await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  await h.post('/api/lock-in', { from: TUESDAY, to: TUESDAY });
+  const now = async () => (await h.get('/api/blocks')).body.blocks;
+  await until(async () => (await now())[0].lock === 'locked');
+  const before = await now();
+  const undo = (answer: Json) => h.post('/api/undo', { undo: answer.body.undo });
+
+  const copied = await h.post('/api/schedule', {
+    put: [hour(LAMPS, TUESDAY, '09:00-10:00', { id }), hour(LAMPS, '2026-03-04', '09:00-10:00')],
+  });
+  assert.deepEqual((await now()).map(({ lock }: Json) => lock), ['locked', 'open']);
+  const changed = await h.post('/api/blocks', hour(FERRY, TUESDAY, '12:00-13:00', { id }));
+  const removed = await h.post('/api/blocks/remove', { id });
+  // An older one could be in the way of what came after it.
+  assert.equal((await undo(changed)).status, 409);
+  for (const change of [removed, changed, copied]) assert.equal((await undo(change)).status, 200);
+  assert.deepEqual(await now(), before);
+  const again = await undo(copied);
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /cannot be undone any more/);
+
+  await h.block(FERRY, '2026-03-04', '12:00-13:00');
+  const day = await h.post('/api/copy-day', { from: '2026-03-04', to: [TUESDAY], replace: [id] });
+  assert.equal((await now())[0].show, 'Ferry Lane');
+  assert.equal((await undo(day)).status, 200);
+  assert.deepEqual((await now())[0], before[0]);
 });
