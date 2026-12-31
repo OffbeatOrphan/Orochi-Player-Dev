@@ -32,6 +32,7 @@ test('the TV gets the first episode of the block that is on, with the subtitle s
       episode: 1,
       title: 'The Lamp Makers 1x1',
       url: h.hub.video('tt0000001:1:1'),
+      subtitle: null,
     },
     settings: {
       subtitles: { on: true, language: 'en', preferHearingImpaired: true },

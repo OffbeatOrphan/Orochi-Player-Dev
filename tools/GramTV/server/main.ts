@@ -3,15 +3,17 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { start } from './src/app.ts';
+import { OPENSUBTITLES } from './src/subtitles.ts';
 import { CINEMETA } from './src/titles.ts';
 
-const { GRAMTV_PORT, GRAMTV_STATE, GRAMTV_TITLES } = process.env;
+const { GRAMTV_PORT, GRAMTV_STATE, GRAMTV_TITLES, GRAMTV_SUBTITLES } = process.env;
 
 try {
   const app = await start({
     folder: GRAMTV_STATE || join(homedir(), '.local/state/gramtv'),
     port: Number(GRAMTV_PORT || 1350),
     titlesUrl: GRAMTV_TITLES || CINEMETA,
+    subtitlesUrl: GRAMTV_SUBTITLES || OPENSUBTITLES,
     clock: { now: () => Date.now() },
   });
   console.log(`GramTV is on at port ${new URL(app.url).port}.`);

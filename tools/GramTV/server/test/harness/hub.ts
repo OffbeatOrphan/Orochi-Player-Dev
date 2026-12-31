@@ -15,6 +15,34 @@ import type { AddressInfo } from 'node:net';
  */
 export type Does = 'plays' | 'empty' | 'never-plays' | 'fails' | 'elsewhere' | 'away' | 'refused' | 'endless';
 
+/** The copy that plays, and what the list says. */
+export interface Copy {
+  /** The file itself, `film()` for one. Without it, the address of the video answers with an error. */
+  file?: Buffer;
+  /** The address of the video takes a question and never answers. */
+  silent?: boolean;
+  /** The releases on the list, with their sizes as the Hub shows them. */
+  releases?: { name: string; size?: string }[];
+}
+
+/** The size of what `film` makes. */
+export const FILM_BYTES = 200_000;
+
+/** The start of a Matroska file that says its length and its title, and nothing but zeros after that. */
+export function film({ minutes, title = '' }: { minutes: number; title?: string }): Buffer {
+  const file = Buffer.alloc(FILM_BYTES);
+  const length = Buffer.alloc(8);
+  length.writeDoubleBE(minutes * 60_000);
+  const part = (id: string, data: Buffer) => Buffer.concat([Buffer.from(id, 'hex'), Buffer.from([0x80 | data.length]), data]);
+  const info = Buffer.concat([
+    part('2ad7b1', Buffer.from('0f4240', 'hex')),
+    part('4489', length),
+    part('7ba9', Buffer.from(title)),
+  ]);
+  Buffer.concat([Buffer.from('1a45dfa3801853806701ffffffffffffff', 'hex'), part('1549a966', info)]).copy(file);
+  return file;
+}
+
 export const KEY = 'k3y-of-the-stand-in';
 
 export class StandInHub {
@@ -26,6 +54,9 @@ export class StandInHub {
   manifest: 'kaiju' | 'another add-on' | 'away' | 'refused' = 'kaiju';
 
   readonly #does = new Map<string, Does>();
+  readonly #copies = new Map<string, Copy>();
+  /** The parts of videos that were asked for, in order. */
+  readonly parts: string[] = [];
   readonly #gates = new Map<string, Promise<void>>();
   readonly #server = createServer((request, response) => void this.#answer(request, response));
   #open = 0;
@@ -59,6 +90,10 @@ export class StandInHub {
 
   episode(episode: string, does: Does): void {
     this.#does.set(episode, does);
+  }
+
+  copy(episode: string, copy: Copy): void {
+    this.#copies.set(episode, copy);
   }
 
   /** Holds back the list of an episode until the function it gives is called. */
@@ -104,6 +139,11 @@ export class StandInHub {
       return json({
         streams: [
           { name: 'Pulse Hunt', url: `http://hub.example:7000${base}/play/stream/${entry}` },
+          ...(this.#copies.get(episode)?.releases ?? []).map(({ name, size }) => ({
+            name: 'Kaiju 1080p',
+            title: `Some show\n${size ?? ''} | 3 days`,
+            url: `http://hub.example:7000${base}/play/stream/x?t=${Buffer.from(JSON.stringify({ ty: 'series', title: name })).toString('base64url')}`,
+          })),
           { name: 'Another copy', url: `http://hub.example:7000${base}/play/stream/other` },
         ],
       });
@@ -123,6 +163,17 @@ export class StandInHub {
         return goTo(`${base}/play/stream/play-entry?t=${encodeURIComponent(episode)}&rc=${round + 1}`);
       }
       return goTo(`${base}/play/v?path=${encodeURIComponent(episode)}`);
+    }
+    if (path === '/play/v' && this.#copies.get(url.searchParams.get('path') ?? '')?.silent) return;
+    const file = path === '/play/v' ? this.#copies.get(url.searchParams.get('path') ?? '')?.file : undefined;
+    if (file) {
+      const range = request.headers.range ?? '';
+      this.parts.push(range);
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+      if (!from) return void response.writeHead(200).end(file);
+      const part = file.subarray(Number(from), Number(to) + 1);
+      response.writeHead(206, { 'content-range': `bytes ${from}-${Number(from) + part.length - 1}/${file.length}` });
+      return void response.end(part);
     }
     json({}, 404);
   }
