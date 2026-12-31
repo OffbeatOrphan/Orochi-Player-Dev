@@ -12,6 +12,10 @@ const skip = noBrowser;
 const count = (page: Page, selector: string): Promise<number> =>
   page.run(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
 
+/** Waits until so many blocks are drawn: the page tells what was done a moment before it has the new schedule. */
+const blocks = (page: Page, many: number, kind = ''): Promise<unknown> =>
+  until(async () => (await count(page, `.block${kind}`)) === many);
+
 /** Clicks what has no text of its own, once it is there. */
 const press = (page: Page, selector: string): Promise<unknown> =>
   until(() =>
@@ -54,11 +58,11 @@ test('from the page alone: the link, a show, its check and its block, and then t
   await page.click('Add to the schedule');
   await page.shows('Added: The Lamp Makers, Monday, March 2, 9:00 AM to 9:30 PM.');
   assert.equal(await count(page, 'dialog[open]'), 0);
-  assert.equal(await count(page, '.block'), 1);
+  await blocks(page, 1);
 
   await h.restartServer();
   await page.open(h.url);
-  await until(async () => (await count(page, '.block')) === 1);
+  await blocks(page, 1);
   h.at('2026-03-02 09:00');
   assert.equal(number(await h.play(null, true)), '1x1');
   assert.deepEqual(page.errors, []);
@@ -96,7 +100,7 @@ test('a block is changed and taken off on the page, and what is refused is said 
   await page.click(/^The Lamp Makers/);
   await page.click('Take it off');
   await page.shows('The Lamp Makers is off the schedule on Tuesday, March 3.');
-  assert.equal(await count(page, '.block'), 1);
+  await blocks(page, 1);
   assert.deepEqual(page.errors, []);
 });
 
@@ -114,7 +118,7 @@ test('Copy Day and Copy Week on the page say first what they take off', { skip }
   await page.shows('8:00 PM to 9:00 PM: Ferry Lane');
   await page.click('Take them off and copy');
   await page.shows('Copied to Wednesday, March 4 and Thursday, March 5: 2 blocks.');
-  assert.equal(await count(page, '.block'), 3);
+  await blocks(page, 3);
 
   await page.click('Copy Week…');
   await press(page, 'dialog input[value="2026-03-09"]');
@@ -141,7 +145,7 @@ test('Lock In on the page tells how far it is, and marks what is there and what 
   // An hour has 3 episodes and three hours have 8, of which the fourth check found one to be missing.
   await page.shows('Locking in: 3 of 11 checked.');
   await page.shows('The 4 checks of today are used up. It goes on by itself tomorrow, Tuesday, March 3, at 12:00 AM.');
-  await until(async () => (await count(page, '.block.locked')) === 1);
+  await blocks(page, 1, '.locked');
 
   h.at('2026-03-03 00:00');
   await page.shows('Nothing to play');
