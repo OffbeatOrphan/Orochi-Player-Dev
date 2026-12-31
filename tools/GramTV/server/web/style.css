@@ -373,6 +373,13 @@ input[type='checkbox'] {
   color: var(--text-soft);
 }
 
+.card-year.shared {
+  color: var(--text);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 700;
+}
+
 /* The star, the clock and the life ring of a show. */
 .marks {
   position: absolute;

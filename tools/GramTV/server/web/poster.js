@@ -13,6 +13,9 @@ export function poster({ id, name }) {
 
 /** Shows side by side. A click on one gives it to `pick`; `marks` gives the small buttons on its poster. */
 export function posterCards(shows, pick, marks) {
+  // Where several shows have one name, the year is what tells them apart.
+  const plain = ({ name }) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const isShared = (show) => shows.filter((other) => plain(other) === plain(show)).length > 1;
   return make(
     'ul',
     { className: 'cards' },
@@ -22,9 +25,9 @@ export function posterCards(shows, pick, marks) {
         { type: 'button', className: 'card', title: show.name, onclick: () => pick(show) },
         poster(show),
         make('span', { className: 'card-name' }, show.name),
-        make('span', { className: 'card-year' }, show.year),
+        make('span', { className: isShared(show) ? 'card-year shared' : 'card-year' }, show.year),
       );
-      card.dataset.id = show.id;
+      Object.assign(card.dataset, { id: show.id, year: show.year });
       return make('li', {}, card, make('span', { className: 'marks' }, ...marks(show)));
     }),
   );

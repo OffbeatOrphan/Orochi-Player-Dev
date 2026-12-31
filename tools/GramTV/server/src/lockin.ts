@@ -26,6 +26,11 @@ export interface Look {
   asks: string[];
 }
 
+/** An episode with the name of its show. */
+interface Asked extends HubEpisode {
+  show: string;
+}
+
 export interface Progress {
   running: boolean;
   /** Why it stands still for now: `slow` when all that is left took too long the last time. It goes on by itself. */
@@ -34,7 +39,11 @@ export interface Progress {
   checked: number;
   total: number;
   /** What it asks for right now, so that a long search for one show can be seen. */
-  asks: { show: string; season: number; episode: number } | null;
+  asks: Asked | null;
+  /** What it asked for just before, and what came of it: `null` when it took too long to tell. */
+  newest: (Asked & { found: boolean | null }) | null;
+  /** How many it asked for since it began. This moves with every check, also when nothing was found. */
+  tried: number;
   /** About how long it still takes, `null` when nothing shows that yet. */
   leftMs: number | null;
 }
@@ -62,6 +71,8 @@ export class LockIn {
   /** How many episodes in a row had nothing, by show. */
   readonly #empty = new Map<string, number>();
   #asks: HubEpisode | null = null;
+  #newest: (HubEpisode & { found: boolean | null }) | null = null;
+  #tried = 0;
 
   constructor(store: Store, clock: Clock, hub: Hub) {
     this.#store = store;
@@ -72,6 +83,7 @@ export class LockIn {
   /** Begins with these blocks, or takes them along when it is under way. */
   start(ids: string[]): void {
     const { running } = this.progress();
+    if (!running) [this.#newest, this.#tried] = [null, 0];
     this.#store.change((state) => open(state, ids, running, this.#clock.now(), HOUR));
     this.#slow.clear();
     this.goOn();
@@ -121,7 +133,7 @@ export class LockIn {
     const { state } = this.#store;
     const now = this.#clock.now();
     const plan = ahead(state, now);
-    const progress: Progress = { running: false, standing: null, checked: 0, total: 0, asks: null, leftMs: null };
+    const progress: Progress = { running: false, standing: null, checked: 0, total: 0, asks: null, newest: null, tried: 0, leftMs: null };
     let isSlow = true;
     for (const block of state.blocks.filter(({ id }) => state.lockIn.asked.includes(id))) {
       const episodes = plan.get(block.id) ?? [];
@@ -132,10 +144,10 @@ export class LockIn {
       isSlow &&= episodes.every((episode) => episode.checked || this.#waits(block, episode, now));
     }
     if (progress.running) {
-      if (this.#asks) {
-        const { showId, season, episode } = this.#asks;
-        progress.asks = { show: state.shows[showId]!.name, season, episode };
-      }
+      const named = <T extends HubEpisode>(asked: T) => ({ ...asked, show: state.shows[asked.showId]!.name });
+      progress.asks = this.#asks && named(this.#asks);
+      progress.newest = this.#newest && named(this.#newest);
+      progress.tried = this.#tried;
       progress.standing = this.#hub.busyForTv ? 'tv' : (this.#hub.problem ?? (isSlow ? 'slow' : null));
       const count = this.#took.length;
       // The one in the middle, as a check that waited for the TV says nothing.
@@ -162,6 +174,8 @@ export class LockIn {
       const { retryMs, checkPauseMs } = this.#store.state.settings;
       // The Hub is away, which says nothing about the episode.
       if (typeof available !== 'boolean' && available !== 'unknown') return Math.max(checkPauseMs, retryMs);
+      this.#newest = { ...episode, found: available === 'unknown' ? null : available };
+      this.#tried++;
       const rests = available === true ? 1 : 2;
       this.#took = [...this.#took, { ms: this.#clock.now() - began, rests }].slice(-TIMED);
       if (this.#settle()) return rests * checkPauseMs;

@@ -924,3 +924,41 @@ dialog small {
   padding: 0;
   text-align: left;
 }
+
+/* What Lock In works on now. */
+.busy {
+  color: var(--text);
+}
+
+.block .state.busy::before,
+.lock-in .busy::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--good);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .block .state.busy::before,
+  .lock-in .busy::before {
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.lock-in > div {
+  width: 300px;
+}
+
+.lock-in p {
+  max-width: none;
+}

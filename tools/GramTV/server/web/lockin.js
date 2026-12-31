@@ -19,7 +19,8 @@ export function lockInBar(changed, dates) {
     { type: 'button', className: 'second-button', onclick: () => run(stop, line, async () => (await post('/api/lock-in/stop', {}), changed())) },
     'Stop',
   );
-  const bar = make('progress', { ariaLabel: 'Checked episodes' });
+  const count = make('p', { id: 'lock-in-count', className: 'quiet' });
+  const bar = make('progress', { ariaLabel: 'Episodes that are ready' });
   /** A problem of the last click stays until the next one. */
   let problem = '';
 
@@ -35,24 +36,22 @@ export function lockInBar(changed, dates) {
     });
   }
 
-  return Object.assign(make('div', { className: 'lock-in' }, start, stop, make('div', {}, line, bar)), {
+  return Object.assign(make('div', { className: 'lock-in' }, start, stop, make('div', {}, line, count, bar)), {
     start: begin,
     update({ lockIn, blocks }) {
-      const { running, standing, checked, total, asks, leftMs } = lockIn;
+      const { running, standing, checked, total, asks, newest, tried, leftMs } = lockIn;
       start.hidden = running;
-      stop.hidden = bar.hidden = !running;
+      stop.hidden = bar.hidden = count.hidden = !running;
       Object.assign(bar, { max: Math.max(1, total), value: checked });
+      // It moves with every check. While nothing shows it yet, nobody knows how long it takes.
+      count.textContent = running ? `${checked} of ${total} ready, ${tried} tried.${leftMs === null || standing ? '' : ` ${timeLeft(leftMs)}`}` : '';
       const [text, kind] = words();
       if (text !== line.textContent) line.say(text, kind);
 
       function words() {
         if (problem) return [problem, 'bad'];
         if (running && standing) return [STANDING[standing], ['refused', 'no-link'].includes(standing) ? 'bad' : 'quiet'];
-        // While nothing shows it yet, nobody knows how long.
-        if (running) {
-          const looking = asks ? `Looking for ${asks.show}, season ${asks.season}, episode ${asks.episode}. ` : '';
-          return [`${looking}${checked} of ${total} episodes are ready.${leftMs === null ? '' : ` ${timeLeft(leftMs)}`}`, 'quiet'];
-        }
+        if (running) return [asks ? `Looking for ${nameOf(asks)}…` : newest ? cameOf(newest) : 'It begins…', asks ? 'busy' : 'quiet'];
         const open = blocks.filter(({ over }) => !over);
         const nothing = open.filter(({ lock }) => lock === 'nothing');
         if (nothing.length) {
@@ -64,6 +63,14 @@ export function lockInBar(changed, dates) {
       }
     },
   });
+}
+
+const nameOf = ({ show, season, episode }) => `${show}, season ${season}, episode ${episode}`;
+
+/** What came of the last check, in the rest before the next one. */
+function cameOf(newest) {
+  if (newest.found) return `Ready: ${nameOf(newest)}.`;
+  return newest.found === null ? `Later again: ${nameOf(newest)}.` : `Nothing for ${nameOf(newest)}. It goes on.`;
 }
 
 /** `About 2 hours left.` */

@@ -1,14 +1,26 @@
 // How a block is told: the same words in every view.
 import { dayName, make, onTheClock } from './page.js';
 
-/** What Lock In says about a block, with a kind for its look. */
-export function lockWords({ lock, over, episodes }) {
+/**
+ * What Lock In says about a block, with a kind for its look. `season` is the one of its show that is being looked through
+ * for this very block, when that is so.
+ */
+export function lockWords({ lock, over, episodes, season }) {
   if (lock === 'nothing') return ['Nothing to play', 'bad'];
   if (lock === 'locked') return ['✓ Locked in', 'good'];
   if (lock === 'checking') {
-    return [`${episodes.filter(({ checked }) => checked).length} of ${episodes.length} checked`, 'quiet'];
+    const ready = episodes.filter(({ checked }) => checked).length;
+    if (season) return [ready ? `${ready} of ${episodes.length} ready, looking` : `Looking: season ${season}`, 'busy'];
+    return ready ? [`${ready} of ${episodes.length} ready`, 'quiet'] : ['Waiting', 'quiet'];
   }
   return over ? ['Over', 'quiet'] : ['Not locked in', 'quiet'];
+}
+
+/** The blocks, with the season on the one that Lock In works on now: the first of its show that is not done. */
+export function withSeason(blocks, { running, asks, newest }) {
+  const now = running ? (asks ?? newest) : null;
+  const own = now && blocks.find(({ lock, showId }) => lock === 'checking' && showId === now.showId);
+  return own ? blocks.map((block) => (block === own ? { ...block, season: now.season } : block)) : blocks;
 }
 
 /** `on Monday, March 2 at 9:00 AM`, when a block with nothing to play has its next look. */
@@ -26,7 +38,7 @@ export function timesOf({ start, end }) {
 export function blockTitle(block) {
   const { show, start, end, mustSee } = block;
   const words = [show, `${onTheClock(start)} to ${onTheClock(end)}`, lockWords(block)[0].replace('✓ ', '')];
-  if (mustSee) words.splice(2, 0, 'Must-See');
+  if (mustSee) words.splice(2, 0, 'Must-watch');
   return words.join(', ');
 }
 

@@ -1,5 +1,5 @@
 // The calendar: the week, a day or a month, and what is done with them.
-import { timesOf } from './block-words.js';
+import { timesOf, withSeason } from './block-words.js';
 import { intoFreeTime, proposeWeek, swapShow } from './build-week.js';
 import { weekBuilder } from './builder.js';
 import { makeChooser } from './chooser.js';
@@ -368,7 +368,7 @@ function draw() {
   copy.hidden = last.repeat !== null || view !== 'week' || !last.blocks.some((block) => block.date >= mondayOf(date));
 
   const grid = {
-    blocks: proposal ? kept() : last.blocks,
+    blocks: proposal ? kept() : withSeason(last.blocks, last.lockIn),
     proposed: proposal ? proposed() : [],
     preview: panel.preview,
     editing: panel.editing,

@@ -419,6 +419,43 @@ test('a day or a week is copied over what is there, and Undo brings that back', 
   assert.deepEqual(page.errors, []);
 });
 
+test('while Lock In works, it is seen what it looks for, which block that is for, and that every check counts', { skip }, async (t) => {
+  const h = await home(t, { checkPauseMs: 0 });
+  await h.connect();
+  h.titles.show({ id: 'tt0000006', name: 'The Old Mill', year: '1950', seasons: [2, 2, 2] });
+  h.hub.episode('tt0000006:1:1', 'empty');
+  h.hub.episode('tt0000006:1:2', 'empty');
+  const openMill = h.hub.hold('tt0000006:2:1');
+  const openLamps = h.hub.hold('tt0000001:1:2');
+  t.after(() => (openMill(), openLamps()));
+  const lamps = await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  const later = await h.block(LAMPS, '2026-03-04', '09:00-10:00');
+  const mill = await h.block({ id: 'tt0000006' }, TUESDAY, '10:00-11:00');
+  const page = await browse(t, h.url);
+  const says = (block: { id: string }, words: string) =>
+    until(() => page.run(`document.querySelector('#block-${block.id} .state')?.textContent === ${JSON.stringify(words)}`)).catch(async () =>
+      assert.equal(await page.run(`document.querySelector('#block-${block.id}').textContent`), words),
+    );
+  await page.shows('Makes sure every episode can play.');
+  await page.click('Lock In');
+  await page.shows('Looking for The Lamp Makers, season 1, episode 2…');
+  await says(lamps, '1 of 3 ready, looking');
+  // The show begins anew in it, with the episode that is ready.
+  await says(later, '1 of 3 ready');
+  await says(mill, 'Waiting');
+  const count = () => page.run(`document.querySelector('#lock-in-count').textContent`);
+  assert.match(await count(), /^\d+ of \d+ ready, 1 tried\./);
+  openLamps();
+  await page.shows('Looking for The Old Mill, season 2, episode 1…');
+  await says(mill, 'Looking: season 2');
+  // What found nothing moves the line too.
+  const [, ready, tried] = /^(\d+) of \d+ ready, (\d+) tried\./.exec(await count())!;
+  assert.ok(Number(tried) > Number(ready), await count());
+  openMill();
+  await page.shows('Everything here is ready to play.');
+  assert.deepEqual(page.errors, []);
+});
+
 test('Lock In on the page tells how far it is, and marks what is there and what is not', { skip }, async (t) => {
   const h = await home(t, { checkPauseMs: 600_000, retryMs: 20 });
   await h.connect();
@@ -430,7 +467,7 @@ test('Lock In on the page tells how far it is, and marks what is there and what 
   await page.shows('Makes sure every episode can play.');
   await page.click('Lock In');
   // An hour has 3 episodes and three hours have 8.
-  await page.shows('of 11 episodes are ready.');
+  await page.shows('of 11 ready');
   assert.equal((await h.post('/api/lock-in/pace', { pauseSeconds: 0 })).status, 200);
   await until(async () => (await count(page, '.block.nothing .lock.bad')) === 1, 20);
   await until(async () => (await count(page, '.block.locked .lock.good')) === 1);

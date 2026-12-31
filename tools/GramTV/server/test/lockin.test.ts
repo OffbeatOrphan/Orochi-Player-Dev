@@ -64,6 +64,8 @@ test('Lock In checks every episode of the chosen dates, the soonest first and on
     checked: 8,
     total: 8,
     asks: null,
+    newest: null,
+    tried: 0,
     leftMs: null,
     pauseSeconds: 0,
     mostPauseSeconds: 3600,
@@ -327,7 +329,10 @@ test('a show whose seasons have nothing goes behind the others, and the page say
   await lockIn(h);
   await until(() => h.hub.asked.includes('tt0000002:1:1'));
   assert.equal(askedOf(h), '1:1 tt0000002:1:1');
-  assert.deepEqual((await status(h)).asks, { show: FERRY.name, season: 1, episode: 1 });
+  const { asks, newest, tried } = await status(h);
+  assert.deepEqual(asks, { showId: FERRY.id, show: FERRY.name, season: 1, episode: 1 });
+  assert.deepEqual(newest, { showId: MILL.id, show: MILL.name, season: 1, episode: 1, found: false });
+  assert.equal(tried, 1);
   open();
   await until(async () => (await blocks(h))[1]!.startsWith('locked'));
   assert.ok(!askedOf(h).split(' tt0000002')[0]!.includes('2:1'), askedOf(h));
