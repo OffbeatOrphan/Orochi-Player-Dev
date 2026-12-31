@@ -1,5 +1,7 @@
 // Blocks, and which episode comes next for a show. Everything here reads or edits the state it is given.
-import { addDays, momentOf, wall } from './clock.ts';
+import { randomUUID } from 'node:crypto';
+
+import { addDays, daysBetween, momentOf, wall } from './clock.ts';
 import type { State } from './store.ts';
 import type { Episode } from './titles.ts';
 
@@ -75,7 +77,7 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
   const blocks = state.blocks.filter((block) => endsAt(block) > now).sort((a, b) => startsAt(a) - startsAt(b));
   for (const block of blocks) {
     const { id, showId } = block;
-    const episodes = following(state, showId, pointers[showId]).take(episodesIn(state, block, now)).toArray();
+    const episodes = take(following(state, showId, pointers[showId]), episodesIn(state, block, now));
     const next = episodes.length && after(state, showId, episodes.at(-1)!);
     if (next) pointers[showId] = next;
     found.set(id, episodes.map((episode) => ({ ...episode, checked: false, used: false })));
@@ -83,12 +85,40 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
   return found;
 }
 
-/** How many episodes of the usual length begin in a block, from now on. */
+/** How many episodes of the usual length, each with the break after it, begin in a block, from now on. */
 function episodesIn(state: State, block: Block, now: number): number {
-  const length = (state.shows[block.showId]?.minutes ?? 30) * 60_000;
+  const length = (state.shows[block.showId]?.minutes ?? 30) * 60_000 + state.settings.upNextMs;
   const [start, end] = [startsAt(block), endsAt(block)];
   const begun = now > start ? Math.ceil((now - start) / length) : 0;
   return Math.max(0, Math.ceil((end - start) / length) - begun);
+}
+
+/** What a copy puts on the schedule, and what is in its way there. */
+export interface Copy {
+  blocks: Block[];
+  instead: Block[];
+}
+
+/**
+ * Copies `days` days from `from` on to each date in `to`. A copied day replaces what is on that day, and the evening
+ * before or the morning after where they meet. What is over stays, and nothing is copied to a time that is over.
+ * `clash` is a block that would meet another copy, or what is copied.
+ */
+export function copy(state: State, from: string, days: number, to: string[], now: number): Copy & { clash: Block | null } {
+  const within = (block: Block, first: string) => block.date >= first && block.date < addDays(first, days);
+  const source = state.blocks.filter((block) => within(block, from));
+  const blocks = to.flatMap((date) =>
+    source
+      .map((block) => ({ ...block, id: randomUUID(), date: addDays(date, daysBetween(from, block.date)) }))
+      .filter((block) => endsAt(block) > now),
+  );
+  const instead = state.blocks.filter(
+    (block) =>
+      !source.includes(block) &&
+      ((endsAt(block) > now && to.some((date) => within(block, date))) || blocks.some((other) => overlap(block, other))),
+  );
+  const clash = source.concat(blocks).find((a) => blocks.some((b) => a !== b && overlap(a, b))) ?? null;
+  return { blocks, instead, clash };
 }
 
 /** The episode a turn goes on with, `null` when its show has none. */
@@ -108,6 +138,15 @@ function* following(state: State, showId: string, from: EpisodeNumber | undefine
   if (!episodes.length) return;
   const first = from ? episodes.findIndex((episode) => order(episode, from) >= 0) : 0;
   for (let at = Math.max(0, first); ; at = (at + 1) % episodes.length) yield episodes[at]!;
+}
+
+function take(episodes: Iterable<Episode>, count: number): Episode[] {
+  const taken: Episode[] = [];
+  for (const episode of episodes) {
+    if (taken.length >= count) break;
+    taken.push(episode);
+  }
+  return taken;
 }
 
 function after(state: State, showId: string, passed: EpisodeNumber): EpisodeNumber | null {

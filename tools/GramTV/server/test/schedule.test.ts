@@ -136,7 +136,7 @@ test('a copy first says what it would take off, and only then does it', async (t
   assert.deepEqual(await schedule(h), before);
 
   assert.equal((await copy({ replace: [day.id, early.id] })).body.copied, 1);
-  assert.deepEqual(await schedule(h, '2026-03-04'), [
+  assert.deepEqual(await schedule(h, '2026-03-05'), [
     '2026-03-05 22:00-01:00 The Lamp Makers',
     '2026-03-06 02:00-03:00 Ferry Lane',
   ]);
@@ -152,9 +152,8 @@ test('a copy leaves alone what is over', async (t) => {
   h.at('2026-03-10 11:00');
   assert.equal((await h.post('/api/copy-day', { from: '2026-03-10', to: ['2026-03-09'] })).status, 400);
   const { blocks } = (await h.get('/api/blocks?from=2026-03-10')).body;
-  const copied = await h.post('/api/copy-week', { from: MONDAY, to: ['2026-03-09'], replace: [blocks[1].id] });
-  assert.equal(copied.body.copied, 0);
-  assert.match(copied.body.error ?? '', /over/);
+  // Monday's blocks would come to a Monday that is over.
+  assert.equal((await h.post('/api/copy-week', { from: MONDAY, to: ['2026-03-09'] })).status, 400);
   await h.post('/api/copy-day', { from: MONDAY, to: ['2026-03-10'], replace: [blocks[1].id] });
   assert.deepEqual(await schedule(h, '2026-03-09'), [
     '2026-03-09 08:00-09:00 Ferry Lane',
@@ -188,4 +187,15 @@ test('a copy that makes no sense is refused', async (t) => {
   assert.equal((await schedule(h)).length, 2);
   // The same date twice is one copy.
   assert.equal((await copy({ to: ['2026-03-05', '2026-03-05'] })).body.copied, 2);
+});
+
+test('the break between two episodes counts as time in a block', async (t) => {
+  const h = await home(t, { upNextMs: 5 * 60_000 });
+  // 22 minutes and 5 of break: the third episode would begin at 9:54.
+  await h.block(LAMPS, TUESDAY, '09:00-09:54');
+  await h.block(LAMPS, TUESDAY, '10:00-10:55');
+  assert.deepEqual(await episodes(h), ['1x1 1x2', '1x3 2x1 2x2']);
+  const usual = await home(t);
+  await usual.block(LAMPS, TUESDAY, '09:00-09:54');
+  assert.deepEqual(await episodes(usual), ['1x1 1x2 1x3']);
 });

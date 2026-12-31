@@ -3,16 +3,19 @@ import { randomUUID } from 'node:crypto';
 
 import type { Parts } from '../app.ts';
 import { textOf } from '../ask.ts';
-import { dateOf, isDate, isTime } from '../clock.ts';
+import { addDays, dateOf, isDate, isTime, mondayOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
-import { ahead, blocksBetween, endsAt, nextEpisode, overlap } from '../schedule.ts';
+import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
 import type { Show } from '../titles.ts';
 
+
 const GONE = 'That block is not on the schedule any more.';
+
+const MOST_COPIES = 60;
 
 export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
   async function showOf(id: unknown): Promise<{ id: string; show: Show }> {
@@ -20,6 +23,40 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
     const show = await titles.show(id).catch(siteAway);
     if (!show) throw new Refusal(404, 'No episodes are known for that show.');
     return { id, show };
+  }
+
+  /** Does the copy, unless it would take off a block that the page did not name in `replace`. */
+  function copyTo(from: string, days: number, dates: string[], replace: unknown) {
+    const to = [...new Set(dates)];
+    const today = dateOf(clock.now());
+    if (!Array.isArray(replace)) throw new Refusal(400, 'What to replace is a list of blocks.');
+    if (to.includes(from)) throw new Refusal(400, 'That is the one you copy. Choose another.');
+    if (to.some((date) => addDays(date, days) <= today)) throw new Refusal(400, 'That time is over already.');
+    return store.change((state) => {
+      if (!blocksBetween(state, from, addDays(from, days - 1)).some((block) => block.date >= from)) {
+        throw new Refusal(400, 'There is nothing to copy.');
+      }
+      const { blocks, instead, clash } = copy(state, from, days, to, clock.now());
+      if (!blocks.length) throw new Refusal(400, 'All of it would be at a time that is over already.');
+      if (clash) {
+        const { name } = state.shows[clash.showId]!;
+        const when = `${onTheClock(clash.start)} to ${onTheClock(clash.end)}`;
+        throw new Refusal(409, `${name}, ${when}, runs past midnight into what the next day begins with. Change one of them first.`);
+      }
+      if (instead.some((block) => !replace.includes(block.id))) {
+        return { copied: 0, instead: shown(state, instead, clock.now()) };
+      }
+      state.blocks = state.blocks.filter((block) => !instead.includes(block)).concat(blocks);
+      return { copied: blocks.length, instead: [] };
+    });
+  }
+
+  function datesOf(from: unknown, to: unknown): { from: string; to: string[] } {
+    if (!isDate(from)) throw new Refusal(400, 'Choose what to copy.');
+    if (!Array.isArray(to) || !to.length || to.length > MOST_COPIES || !to.every(isDate)) {
+      throw new Refusal(400, `Choose 1 to ${MOST_COPIES} dates to copy it to.`);
+    }
+    return { from, to };
   }
 
   return {
@@ -76,6 +113,16 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
         state.blocks = kept;
         return {};
       }),
+
+    'POST /api/copy-day': ({ body }) => {
+      const { from, to } = datesOf(body.from, body.to);
+      return copyTo(from, 1, to, body.replace ?? []);
+    },
+
+    'POST /api/copy-week': ({ body }) => {
+      const { from, to } = datesOf(body.from, body.to);
+      return copyTo(mondayOf(from), 7, to.map(mondayOf), body.replace ?? []);
+    },
 
     'POST /api/check': async ({ body: { showId, season, episode } }) => {
       if (!isShowId(showId) || !isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');

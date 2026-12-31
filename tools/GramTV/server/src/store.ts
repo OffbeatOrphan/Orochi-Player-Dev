@@ -10,6 +10,8 @@ export interface Settings {
   subtitlesOn: boolean;
   /** How long before the end of an episode the TV asks for the next one. */
   prewarmMs: number;
+  /** The break between two episodes. */
+  upNextMs: number;
   /** How long the TV waits for a video that stands still. */
   stallMs: number;
   /** When the TV asks again while the Hub is away or nothing is scheduled. */
@@ -46,6 +48,7 @@ const FRESH: State = {
   settings: {
     subtitlesOn: true,
     prewarmMs: 20 * SECOND,
+    upNextMs: 3 * MINUTE,
     stallMs: 20 * SECOND,
     retryMs: 15 * SECOND,
     preparingMs: 2 * SECOND,
