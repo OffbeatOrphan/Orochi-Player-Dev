@@ -138,7 +138,9 @@ export class Titles {
     const minutes = Math.round(ms / 60_000);
     const show = this.#store.state.shows[id];
     if (!show || show.minutes !== null || show.played === minutes || minutes < 1 || minutes > MOST_MINUTES) return;
-    this.#store.note((state: State) => (state.shows[id]!.played = minutes));
+    this.#store.note((state: State) => {
+      if (state.shows[id]) state.shows[id]!.played = minutes;
+    });
   }
 
   async #fetch(id: string): Promise<Show | null> {

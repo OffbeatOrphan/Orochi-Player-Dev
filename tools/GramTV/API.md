@@ -30,7 +30,7 @@ The server's modules, so that calendar work and playback work stay in different 
 ## Words
 
 - **Block**: a show on one date from a start to an end time. An end at or before the start is on the next day. Blocks do not overlap. A block can also hold a one-off `pick` (one chosen episode that plays first in that block without advancing the show's pointer, set with `POST /api/blocks/pick`).
-- **Show page**: `GET /api/show?id=<imdb id>&about=1` returns the show's episodes, next episode, skipped seasons, watched dates, remembered Lock In checks, and descriptions from Cinemeta. `POST /api/show/start` sets which episode comes next; `POST /api/show/skip` sets which seasons are skipped in normal order.
+- **Show page**: `GET /api/show?id=<imdb id>&about=1` returns the show's episodes, next episode, skipped seasons, watched dates, remembered Lock In checks, and descriptions from Cinemeta. `POST /api/show/start` sets which episode comes next (skipping earlier seasons by default); `POST /api/show/skip` sets which seasons are skipped in normal order; `POST /api/shows/remove` removes a show from "Your shows" and its blocks, with Undo.
 - **Play**: one showing of one episode on the TV, with a `playId`.
 - **Safety net**: the shows that play when the schedule has nothing, any number of them. The page puts one in or takes it out with `POST /api/safety-net` `{"showId", "on": true | false}`, and `safetyNet` in `GET /api/settings` lists them, the next one first.
 - **Fail**, **Flatline**, **Pulse Hunt**: as in the repo's `GLOSSARY.md`.

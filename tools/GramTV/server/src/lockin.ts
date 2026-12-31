@@ -141,7 +141,7 @@ export class LockIn {
       isSlow &&= episodes.every((episode) => episode.checked || this.#waits(block, episode, now));
     }
     if (progress.running) {
-      const named = <T extends HubEpisode>(asked: T) => ({ ...asked, show: state.shows[asked.showId]!.name });
+      const named = <T extends HubEpisode>(asked: T) => ({ ...asked, show: state.shows[asked.showId]?.name ?? asked.showId });
       progress.asks = this.#asks && named(this.#asks);
       progress.newest = this.#newest && named(this.#newest);
       progress.tried = this.#tried;

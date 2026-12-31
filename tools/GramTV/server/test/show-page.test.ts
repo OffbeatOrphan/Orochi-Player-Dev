@@ -58,15 +58,16 @@ test('POST /api/show/start sets the next episode, unlocks future blocks, and dro
   const prepared = await h.play(null, false);
   assert.equal(number(prepared), '1x1');
 
-  // Jump ahead to Season 2, Episode 1.
+  // Jump ahead to Season 2, Episode 1 (automatically skips earlier Season 1).
   const moved = await h.post('/api/show/start', { showId: LAMPS.id, season: 2, episode: 1 });
   assert.equal(moved.status, 200);
   assert.deepEqual(moved.body.next, { season: 2, episode: 1 });
+  assert.deepEqual(moved.body.skipped, [1]);
 
-  // Future block is unlocked and immediately plans from 2x1, while remembered checks stay.
+  // Future block is unlocked and immediately plans from 2x1 (skipping season 1), while remembered checks stay.
   const { blocks } = (await h.get(`/api/blocks?from=${TUESDAY}`)).body;
   assert.equal(blocks[0].lock, 'open');
-  assert.deepEqual(await episodes(h), ['2x1 2x2 1x1']);
+  assert.deepEqual(await episodes(h), ['2x1 2x2 2x1']);
   assert.equal((await h.get(`/api/show?id=${LAMPS.id}`)).body.checks['1:1'], true);
 
   // Stale prepared 1x1 was dropped, so TV now prepares 2x1.
@@ -97,10 +98,13 @@ test('POST /api/show/skip excludes skipped seasons from schedule, Lock In, and p
   assert.deepEqual(skipped.body.next, { season: 2, episode: 1 });
   assert.deepEqual(await episodes(h), ['2x1 2x2 2x1']);
 
-  // Starting in a skipped season is refused until unskipped.
-  const refused = await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 2 });
-  assert.equal(refused.status, 400);
-  assert.match(refused.body.error, /Season 1 is skipped/);
+  // Starting in a skipped season unskips that season and starts right there.
+  const unskipped = await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 2 });
+  assert.equal(unskipped.status, 200);
+  assert.deepEqual(unskipped.body.skipped, []);
+  assert.deepEqual(unskipped.body.next, { season: 1, episode: 2 });
+  // Skip season 1 again to verify playback and restart.
+  await h.post('/api/show/skip', { showId: LAMPS.id, skipped: [1] });
 
   // Playback and restart respect skipped seasons.
   await h.restartServer();
@@ -166,16 +170,19 @@ test('POST /api/blocks/pick plays one episode first without advancing the show, 
   assert.deepEqual((await h.get('/api/blocks?from=2026-03-04&to=2026-03-04')).body.blocks[0].pick, { season: 2, episode: 2, used: false });
 });
 
-test('review regressions: undo drops prepared pick, used pick is hidden, first start has undo, unavailable episode refused, validation runs before Cinemeta', async (t) => {
+test('review regressions: undo drops prepared pick, used pick is hidden, first start has undo, failed check does not block start/pick, remove show from Your shows with undo', async (t) => {
   const h = await home(t, { checkPauseMs: 0 });
   await h.connect();
   const block = await h.block(LAMPS, TUESDAY, '09:00-10:00');
 
-  // First-time Start here returns previous pointer (1x1) so Undo is always available.
+  // First-time Start here returns previous pointer (1x1) and previousSkipped ([]) so Undo is always available.
   const firstStart = await h.post('/api/show/start', { showId: LAMPS.id, season: 2, episode: 1 });
   assert.equal(firstStart.status, 200);
   assert.deepEqual(firstStart.body.previous, { season: 1, episode: 1 });
-  await h.post('/api/show/start', { showId: LAMPS.id, ...firstStart.body.previous });
+  assert.deepEqual(firstStart.body.previousSkipped, []);
+  assert.deepEqual(firstStart.body.skipped, [1]);
+  await h.post('/api/show/skip', { showId: LAMPS.id, skipped: firstStart.body.previousSkipped });
+  await h.post('/api/show/start', { showId: LAMPS.id, ...firstStart.body.previous, skipEarlier: false });
 
   // Validation rejects bad season/skipped before calling Cinemeta.
   h.titles.asked.length = 0;
@@ -183,11 +190,21 @@ test('review regressions: undo drops prepared pick, used pick is hidden, first s
   assert.equal((await h.post('/api/show/skip', { showId: 'tt9999999', skipped: ['bad'] })).status, 400);
   assert.deepEqual(h.titles.asked, []);
 
-  // Known-unavailable episode is refused for pick and start.
+  // Even after a failed Check, Start here and Pick still work and clear the old negative check.
   h.hub.episode(`${LAMPS.id}:1:2`, 'empty');
   assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 2 })).body.state, 'nothing');
-  assert.equal((await h.post('/api/blocks/pick', { id: block.id, season: 1, episode: 2 })).status, 400);
-  assert.equal((await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 2 })).status, 400);
+  const startAfterFail = await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 2 });
+  assert.equal(startAfterFail.status, 200);
+  assert.deepEqual(startAfterFail.body.next, { season: 1, episode: 2 });
+  assert.equal((await h.get(`/api/show?id=${LAMPS.id}`)).body.checks['1:2'], undefined);
+  await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 1, skipEarlier: false });
+
+  h.hub.episode(`${LAMPS.id}:1:2`, 'empty');
+  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 2 })).body.state, 'nothing');
+  const pickAfterFail = await h.post('/api/blocks/pick', { id: block.id, season: 1, episode: 2 });
+  assert.equal(pickAfterFail.status, 200);
+  assert.equal((await h.get(`/api/show?id=${LAMPS.id}`)).body.checks['1:2'], undefined);
+  await h.post('/api/undo', { undo: pickAfterFail.body.undo });
 
   // Undoing a pick drops a stale prepared Play so the TV plays normal 1x1 instead of undone 2x2.
   const picked = await h.post('/api/blocks/pick', { id: block.id, season: 2, episode: 2 });
@@ -205,4 +222,17 @@ test('review regressions: undo drops prepared pick, used pick is hidden, first s
   await h.event(pickedPlay.playId, 'started');
   const afterStart = (await h.get(`/api/blocks?from=${TUESDAY}&to=${TUESDAY}`)).body.blocks[0];
   assert.equal(afterStart.pick, undefined);
+
+  // Removing a show from Your shows drops it from shows, blocks, and safety net, and Undo restores all of them.
+  await h.safetyNet(LAMPS);
+  const removed = await h.post('/api/shows/remove', { showId: LAMPS.id });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.removedBlocks, 1);
+  assert.deepEqual((await h.get('/api/blocks')).body.shows, []);
+  assert.deepEqual((await h.get('/api/blocks')).body.blocks, []);
+  assert.deepEqual((await h.get('/api/settings')).body.safetyNet, []);
+  assert.equal((await h.post('/api/undo', { undo: removed.body.undo })).status, 200);
+  assert.equal((await h.get('/api/blocks')).body.shows.length, 1);
+  assert.equal((await h.get('/api/blocks')).body.blocks.length, 1);
+  assert.equal((await h.get('/api/settings')).body.safetyNet.length, 1);
 });

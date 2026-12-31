@@ -27,12 +27,12 @@ const MOST_CHANGES = 50;
 
 export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, playback }: Parts): Routes {
   /** The newest changes, which can be taken back one by one, each with what repeated every week before it. */
-  const changes: (Changed & { undo: string; repeated: State['repeat'] })[] = [];
+  const changes: (Changed & { undo: string; repeated: State['repeat']; restore?: (state: State) => void })[] = [];
 
   /** Remembers a change, and gives what `POST /api/undo` takes it back with. */
-  function canUndo(took: Block[], put: Block[], repeated = store.state.repeat): string {
+  function canUndo(took: Block[], put: Block[], repeated = store.state.repeat, restore?: (state: State) => void): string {
     const undo = randomUUID();
-    changes.push({ undo, took, put, repeated });
+    changes.push({ undo, took, put, repeated, restore });
     if (changes.length > MOST_CHANGES) changes.shift();
     return undo;
   }
@@ -183,31 +183,76 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
       };
     },
 
-    /** Sets which episode a show goes on with next. */
-    'POST /api/show/start': async ({ body: { showId, season, episode } }) => {
+    /** Sets which episode a show goes on with next. By default also skips all earlier seasons. */
+    'POST /api/show/start': async ({ body: { showId, season, episode, skipEarlier = true } }) => {
       if (!isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
       const { id, show } = await showOf(titles, showId);
       if (!show.episodes.some((item) => item.season === season && item.episode === episode)) {
         throw new Refusal(404, 'That episode is not in this show.');
       }
-      if (store.state.lockIn.checks[checkKey(id, { season, episode })]?.available === false) {
-        throw new Refusal(400, 'Nothing was found to play for that episode. Check it again first.');
-      }
       const now = clock.now();
-      const priorState = { ...store.state, shows: { ...store.state.shows, [id]: store.state.shows[id] ?? show } };
+      const existing = store.state.shows[id] ?? show;
+      const previousSkipped = [...existing.skipped];
+      const priorState = { ...store.state, shows: { ...store.state.shows, [id]: existing } };
       const priorNext = nextEpisode(priorState, { showId: id, blockId: null });
       const previous = store.state.pointers[id] ?? (priorNext ? { season: priorNext.season, episode: priorNext.episode } : null);
-      const next = store.change((state) => {
-        state.shows[id] ??= show;
-        if (state.shows[id]!.skipped.includes(season)) {
-          throw new Refusal(400, `Season ${season} is skipped. Turn it back on first.`);
-        }
+      const seasons = [...new Set(show.episodes.map((item) => item.season))].sort((a, b) => a - b);
+      const wantedSkipped = skipEarlier
+        ? [...new Set([...existing.skipped, ...seasons.filter((s) => s < season)])].filter((s) => s !== season).sort((a, b) => a - b)
+        : existing.skipped.filter((s) => s !== season);
+      const result = store.change((state) => {
+        state.shows[id] = { ...(state.shows[id] ?? show), skipped: wantedSkipped };
+        // Clear any old negative check on the explicitly chosen episode so it gets a fresh try.
+        const key = checkKey(id, { season, episode });
+        if (state.lockIn.checks[key]?.available === false) delete state.lockIn.checks[key];
+        delete state.lockIn.looks[id];
         state.pointers[id] = { season, episode };
         unlockShow(state, id, now);
-        return nextEpisode(state, { showId: id, blockId: null })!;
+        return {
+          next: nextEpisode(state, { showId: id, blockId: null })!,
+          skipped: [...state.shows[id]!.skipped],
+        };
       });
       dropIfChanged(id);
-      return { next: { season: next.season, episode: next.episode }, previous };
+      return { next: { season: result.next.season, episode: result.next.episode }, skipped: result.skipped, previous, previousSkipped };
+    },
+
+    /** Removes a show from "Your shows", along with its blocks, safety net entry, and plan entry. */
+    'POST /api/shows/remove': ({ body: { showId } }) => {
+      if (!isShowId(showId)) throw new Refusal(400, 'Choose a show first.');
+      const show = store.state.shows[showId];
+      if (!show) throw new Refusal(404, 'That show is not in Your shows.');
+      const beforeRepeat = store.state.repeat;
+      const took = store.state.blocks.filter((block) => block.showId === showId);
+      const savedShow = structuredClone(show);
+      const savedPointer = store.state.pointers[showId] ? { ...store.state.pointers[showId]! } : undefined;
+      const savedRecent = [...store.state.recentShows];
+      const savedNet = [...store.state.safetyNet];
+      const savedPlan = structuredClone(store.state.plan.shows);
+      store.change((state) => {
+        delete state.shows[showId];
+        delete state.pointers[showId];
+        delete state.lockIn.looks[showId];
+        const ids = new Set(took.map(({ id }) => id));
+        state.blocks = state.blocks.filter(({ id }) => !ids.has(id));
+        state.lockIn.asked = state.lockIn.asked.filter((id) => !ids.has(id));
+        state.recentShows = state.recentShows.filter((id) => id !== showId);
+        state.safetyNet = state.safetyNet.filter((id) => id !== showId);
+        state.plan.shows = state.plan.shows.filter(({ id }) => id !== showId);
+        if (state.repeat) {
+          const week = state.repeat.week.filter((block) => block.showId !== showId);
+          state.repeat = week.length ? { ...state.repeat, week } : null;
+        }
+      });
+      if (playback.offered?.showId === showId) playback.drop();
+      const undo = canUndo(took, [], beforeRepeat, (state) => {
+        state.shows[showId] = structuredClone(savedShow);
+        if (savedPointer) state.pointers[showId] = { ...savedPointer };
+        state.recentShows = [...savedRecent];
+        state.safetyNet = [...savedNet];
+        state.plan.shows = structuredClone(savedPlan);
+      });
+      return { removedBlocks: took.length, undo };
     },
 
     /** Sets which seasons of a show are skipped in normal order. */
@@ -252,13 +297,15 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
         if (!show?.episodes.some((item) => item.season === season && item.episode === episode)) {
           throw new Refusal(404, 'That episode is not in this show.');
         }
-        if (store.state.lockIn.checks[checkKey(before.showId, { season, episode })]?.available === false) {
-          throw new Refusal(400, 'Nothing was found to play for that episode. Check it again first.');
-        }
       }
       const { lock: _, pick: __, ...base } = before;
       const after: Block = clearing ? base : { ...base, pick: { season, episode, used: false } };
       const block = store.change((state) => {
+        // Clear any old negative check on the explicitly picked episode so it gets a fresh try.
+        if (!clearing) {
+          const key = checkKey(before.showId, { season, episode });
+          if (state.lockIn.checks[key]?.available === false) delete state.lockIn.checks[key];
+        }
         state.blocks = state.blocks.map((item) => (item.id === id ? after : item));
         state.lockIn.asked = state.lockIn.asked.filter((asked) => asked !== id);
         return shown(state, [after], now)[0]!;
@@ -323,6 +370,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
       const last = changes.at(-1);
       if (!last || undo !== last.undo) throw new Refusal(409, 'That cannot be undone any more: the schedule was changed again.');
       store.change((state) => {
+        if (last.restore) last.restore(state);
         const put = new Set(last.put.map(({ id }) => id));
         state.blocks = state.blocks.filter(({ id }) => !put.has(id)).concat(last.took);
         state.repeat = last.repeated;

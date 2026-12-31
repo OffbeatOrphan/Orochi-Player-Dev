@@ -561,9 +561,45 @@ async function refresh() {
 function drawShelf() {
   known.replaceChildren(
     ...(last.shows.length
-      ? [make('h2', {}, 'Your shows'), posterCards(last.shows, pick, (show) => [starButton(show), ringButton(show)])]
+      ? [make('h2', {}, 'Your shows'), posterCards(last.shows, pick, (show) => [starButton(show), ringButton(show), removeShelfButton(show)])]
       : [make('h2', {}, 'Your shows'), make('p', { className: 'quiet' }, 'Search for a show above. The ones you use stay here.')]),
   );
+}
+
+function removeShelfButton(show) {
+  return make(
+    'button',
+    {
+      type: 'button',
+      className: 'shelf-remove',
+      ariaLabel: `Remove ${show.name} from Your shows`,
+      title: `Remove ${show.name} from Your shows`,
+      onclick: (event) => {
+        event.stopPropagation();
+        removeFromShelf(show);
+      },
+    },
+    icon('close'),
+  );
+}
+
+async function removeFromShelf(show) {
+  try {
+    const { removedBlocks, undo } = await post('/api/shows/remove', { showId: show.id });
+    if (panel.picked?.show.id === show.id || last.blocks.find((b) => b.id === panel.editing)?.showId === show.id) panel.shut();
+    if (showPage.showing === show.id) showPage.shut();
+    const extra = removedBlocks ? ` (${removedBlocks === 1 ? '1 block' : `${removedBlocks} blocks`} taken off)` : '';
+    say(`Removed ${show.name} from Your shows${extra}.`, async () => {
+      await takeBack(undo);
+      await loadNet();
+      await loadPlan();
+    });
+    await loadNet();
+    await loadPlan();
+  } catch (error) {
+    say(error.message, null, 'bad');
+  }
+  await refresh();
 }
 
 let drawn = '';

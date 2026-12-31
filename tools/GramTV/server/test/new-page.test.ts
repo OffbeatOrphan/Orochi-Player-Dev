@@ -763,9 +763,10 @@ test('the cards are saved as they are typed, and the TV gets them', { skip }, as
   assert.deepEqual(page.errors, []);
 });
 
-test('the show page shows info, sets where to start, skips a season, checks an episode, and picks one for a slot', { skip }, async (t) => {
+test('the show page shows info, sets where to start, skips seasons by clicking red pills, checks without blocking start, picks for a slot, and removes from Your shows', { skip }, async (t) => {
   const h = await home(t, { checkPauseMs: 0 });
   await h.connect();
+  h.hub.episode(`${LAMPS.id}:2:2`, 'empty');
   const block = await h.block(LAMPS, TUESDAY, '09:00-10:00');
   const page = await browse(t, h.url);
 
@@ -776,24 +777,25 @@ test('the show page shows info, sets where to start, skips a season, checks an e
   await page.shows('About The Lamp Makers 1x1.');
   await page.shows('Slot: Tuesday, 9:00 to 10:00 AM');
 
-  // Switch to Season 2 and start at Season 2, Episode 2.
+  // Switch to Season 2, check Episode 2 (returns Nothing found), and verify Start here still works and skips Season 1!
   await page.click('Season 2', '#show');
   await page.shows('The Lamp Makers 2x2');
-  await press(page, '#show .episode-row:nth-child(2) .second-button');
-  await page.shows('Next up for The Lamp Makers: Season 2, episode 2.');
-  await until(async () => (await h.get(`/api/show?id=${LAMPS.id}`)).body.next.season === 2);
-
-  // Check an episode live right from the show page.
   await press(page, '#show .episode-row:nth-child(2) .link');
-  await page.shows('✓ Ready');
+  await page.shows('✕ Nothing found');
+  await press(page, '#show .episode-row:nth-child(2) .second-button');
+  await page.shows('Next up for The Lamp Makers: Season 2, episode 2 (season 1 skipped).');
+  await until(async () => (await h.get(`/api/show?id=${LAMPS.id}`)).body.skipped.includes(1));
 
-  // Skip Season 1 via its switch.
+  // Toggle Skip seasons mode and click Season 1 to turn it back on, then back to red (skipped).
+  await page.click('Skip seasons…', '#show');
   await page.click('Season 1', '#show');
-  await press(page, '[name="skip-season-1"]');
+  await page.shows('Season 1 of The Lamp Makers is back on.');
+  await page.click('Season 1', '#show');
   await page.shows('Season 1 of The Lamp Makers is skipped.');
-  assert.deepEqual((await h.get(`/api/show?id=${LAMPS.id}`)).body.skipped, [1]);
+  await page.click('Done skipping seasons', '#show');
 
   // Pick a specific episode (Season 1, Episode 3) for Tuesday's slot.
+  await page.click('Season 1', '#show');
   await press(page, '#show .episode-row:nth-child(3) .main-button');
   await page.shows('Picked for Tuesday, 9:00 to 10:00 AM: Season 1, episode 3.');
   await page.shows('Picked to play first: Season 1, Episode 3');
@@ -806,5 +808,13 @@ test('the show page shows info, sets where to start, skips a season, checks an e
   await page.click('Clear', '#panel');
   await page.shows('Tuesday, 9:00 to 10:00 AM is back to normal order.');
   assert.equal((await h.get(`/api/blocks?from=${TUESDAY}`)).body.blocks[0].pick, undefined);
+
+  // Close panel and remove The Lamp Makers from "Your shows" on the right, then Undo.
+  await key(page, 'Escape', 'Escape', 27);
+  await press(page, '#shelf .shelf-remove');
+  await page.shows('Removed The Lamp Makers from Your shows (1 block taken off).');
+  await until(async () => (await h.get('/api/blocks')).body.shows.length === 0);
+  await page.click('Undo');
+  await until(async () => (await h.get('/api/blocks')).body.shows.length === 1);
   assert.deepEqual(page.errors, []);
 });

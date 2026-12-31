@@ -2,7 +2,7 @@
 import { timesOf } from './block-words.js';
 import { weekday } from './dates.js';
 import { closed, opened } from './layers.js';
-import { choices, get, icon, make, messageLine, post } from './page.js';
+import { get, icon, make, messageLine, post } from './page.js';
 import { starButton } from './plan.js';
 import { poster } from './poster.js';
 import { ringButton } from './safety-net.js';
@@ -36,7 +36,7 @@ function blockKey(block) {
  * `on`: `{ changed(), takeBack(undo) }` to refresh the calendar and reuse the schedule's Undo.
  */
 export function makeShowPage(place, on) {
-  /** `{ show, block, info, failed, season, checking: Set<string> }`, null while closed. */
+  /** `{ show, block, info, failed, season, skipMode, checking: Set<string> }`, null while closed. */
   let state = null;
 
   const sheet = make('div', { className: 'sheet show-sheet' });
@@ -47,7 +47,7 @@ export function makeShowPage(place, on) {
   place.append(sheet);
 
   function open(show, block = null) {
-    const current = { show, block, info: null, failed: false, season: block?.pick?.season ?? null, checking: new Set() };
+    const current = { show, block, info: null, failed: false, season: block?.pick?.season ?? null, skipMode: false, checking: new Set() };
     state = current;
     place.hidden = false;
     status.say('');
@@ -105,24 +105,27 @@ export function makeShowPage(place, on) {
     const { id, name } = current.info;
     status.say('');
     try {
-      const { next, previous } = await post('/api/show/start', { showId: id, season, episode });
+      const { next, skipped, previous, previousSkipped } = await post('/api/show/start', { showId: id, season, episode, skipEarlier: true });
       if (state === current) {
         current.info.next = next;
+        current.info.skipped = skipped;
+        delete current.info.checks[`${season}:${episode}`];
         draw();
       }
-      const jumped = next.season !== season || next.episode !== episode;
-      const text = jumped
-        ? `Next up for ${name}: Season ${next.season}, episode ${next.episode} (skipped past unavailable episodes).`
-        : `Next up for ${name}: Season ${next.season}, episode ${next.episode}.`;
+      const newlySkipped = skipped.filter((s) => s < season && !previousSkipped.includes(s));
+      const skipNote = newlySkipped.length
+        ? newlySkipped.length === 1
+          ? ` (season ${newlySkipped[0]} skipped)`
+          : ` (seasons ${newlySkipped[0]} to ${newlySkipped.at(-1)} skipped)`
+        : '';
       say(
-        text,
-        previous
-          ? async () => {
-              await post('/api/show/start', { showId: id, season: previous.season, episode: previous.episode });
-              await on.changed();
-              await reloadInfo(id);
-            }
-          : null,
+        `Next up for ${name}: Season ${next.season}, episode ${next.episode}${skipNote}.`,
+        async () => {
+          await post('/api/show/skip', { showId: id, skipped: previousSkipped });
+          if (previous) await post('/api/show/start', { showId: id, season: previous.season, episode: previous.episode, skipEarlier: false });
+          await on.changed();
+          await reloadInfo(id);
+        },
       );
       await on.changed();
     } catch (error) {
@@ -147,7 +150,7 @@ export function makeShowPage(place, on) {
         isSkipped ? `Season ${season} of ${name} is skipped.` : `Season ${season} of ${name} is back on.`,
         async () => {
           await post('/api/show/skip', { showId: id, skipped: previousSkipped });
-          if (previousPointer) await post('/api/show/start', { showId: id, season: previousPointer.season, episode: previousPointer.episode });
+          if (previousPointer) await post('/api/show/start', { showId: id, season: previousPointer.season, episode: previousPointer.episode, skipEarlier: false });
           await on.changed();
           await reloadInfo(id);
         },
@@ -172,6 +175,7 @@ export function makeShowPage(place, on) {
       const { block: updated, undo } = await post('/api/blocks/pick', { id: block.id, season, episode });
       if (state === current) {
         current.block = updated;
+        if (!clearing && current.info) delete current.info.checks[`${season}:${episode}`];
         draw();
       }
       const when = `${weekday(block.date)}, ${timesOf(block)}`;
@@ -215,7 +219,7 @@ export function makeShowPage(place, on) {
 
   function draw() {
     if (!state) return;
-    const { show, block, info, failed } = state;
+    const { show, block, info, failed, skipMode } = state;
     const canPick = Boolean(block && !block.over);
 
     const headPoster = make('div', { className: 'show-poster' }, poster(show));
@@ -274,21 +278,94 @@ export function makeShowPage(place, on) {
     const activeSeason = seasons.includes(state.season) ? state.season : (seasons[0] ?? 1);
     state.season = activeSeason;
 
-    const tabs = choices(
-      'Seasons',
-      seasons.map((s) => {
-        const isSkipped = info.skipped.includes(s);
-        const label = isSkipped ? `Season ${s} (skipped)` : `Season ${s}`;
-        return [s, label, { className: isSkipped ? 'season-tab skipped' : 'season-tab' }];
-      }),
-      (s) => {
-        state.season = s;
-        status.say('');
-        draw();
-      },
+    // Quick season skipping: click the X on any season pill, or turn on "Click seasons to skip" and tap pills to turn them red.
+    const skipModeBtn =
+      seasons.length > 1
+        ? make(
+            'button',
+            {
+              type: 'button',
+              className: skipMode ? 'second-button skip-mode-btn on' : 'second-button skip-mode-btn',
+              ariaPressed: String(skipMode),
+              onclick: () => {
+                state.skipMode = !state.skipMode;
+                status.say('');
+                draw();
+              },
+            },
+            skipMode ? 'Done skipping seasons' : 'Skip seasons…',
+          )
+        : '';
+
+    const tabsHead = make(
+      'div',
+      { className: 'season-tabs-head' },
+      make(
+        'p',
+        { className: 'quiet' },
+        skipMode
+          ? 'Click any season below to turn it red (skipped) or click a red one to bring it back.'
+          : 'Click a season to view its episodes, or click ✕ on a season to skip it (red).',
+      ),
+      skipModeBtn,
     );
-    tabs.classList.add('season-tabs');
-    tabs.press((s) => s === activeSeason);
+
+    const tabs = make(
+      'div',
+      { role: 'group', ariaLabel: 'Seasons', className: skipMode ? 'season-tabs skip-mode' : 'season-tabs' },
+      ...seasons.map((s) => {
+        const isSkipped = info.skipped.includes(s);
+        const isActive = s === activeSeason;
+        const isLastUnskipped = !isSkipped && seasons.length - info.skipped.length <= 1;
+
+        if (skipMode) {
+          return make(
+            'button',
+            {
+              type: 'button',
+              className: `season-pill-btn${isSkipped ? ' skipped' : ''}`,
+              ariaPressed: String(isSkipped),
+              disabled: isLastUnskipped,
+              title: isLastUnskipped ? 'Keep at least one season' : isSkipped ? `Bring season ${s} back` : `Skip season ${s}`,
+              onclick: () => toggleSkip(s, !isSkipped),
+            },
+            `Season ${s}`,
+          );
+        }
+
+        const viewBtn = make(
+          'button',
+          {
+            type: 'button',
+            className: 'season-pill-main',
+            ariaPressed: String(isActive),
+            onclick: () => {
+              state.season = s;
+              status.say('');
+              draw();
+            },
+          },
+          `Season ${s}`,
+        );
+        const quickSkip =
+          seasons.length > 1
+            ? make(
+                'button',
+                {
+                  type: 'button',
+                  className: 'season-pill-skip',
+                  disabled: isLastUnskipped,
+                  ariaLabel: isSkipped ? `Include season ${s}` : `Skip season ${s}`,
+                  title: isLastUnskipped ? 'Keep at least one season' : isSkipped ? `Bring season ${s} back` : `Skip season ${s}`,
+                  onclick: () => toggleSkip(s, !isSkipped),
+                },
+                isSkipped ? '+' : '✕',
+              )
+            : '';
+
+        return make('span', { className: `season-pill${isActive ? ' active' : ''}${isSkipped ? ' skipped' : ''}` }, viewBtn, quickSkip);
+      }),
+    );
 
     const seasonEpisodes = info.episodes.filter(({ season }) => season === activeSeason);
     const isSeasonSkipped = info.skipped.includes(activeSeason);
@@ -297,6 +374,7 @@ export function makeShowPage(place, on) {
     const watchedCount = seasonEpisodes.filter(({ season, episode }) => Boolean(info.seen[`${season}:${episode}`])).length;
 
     const summaryBits = [`${seasonEpisodes.length} ${seasonEpisodes.length === 1 ? 'episode' : 'episodes'}`];
+    if (isSeasonSkipped) summaryBits.push('skipped');
     if (readyCount) summaryBits.push(`${readyCount} ready`);
     if (watchedCount) summaryBits.push(`${watchedCount} watched`);
 
@@ -316,17 +394,25 @@ export function makeShowPage(place, on) {
     );
 
     const firstOfSeason = seasonEpisodes[0];
-    const firstFailed = firstOfSeason && info.checks[`${firstOfSeason.season}:${firstOfSeason.episode}`] === false;
     const isAlreadySeasonStart = firstOfSeason && info.next.season === firstOfSeason.season && info.next.episode === firstOfSeason.episode;
     const startSeasonBtn =
-      firstOfSeason && !isSeasonSkipped && !isAlreadySeasonStart && !firstFailed
-        ? make('button', { type: 'button', className: 'second-button', onclick: () => setStart(firstOfSeason.season, firstOfSeason.episode) }, `Start at season ${activeSeason}`)
+      firstOfSeason && !isAlreadySeasonStart
+        ? make(
+            'button',
+            {
+              type: 'button',
+              className: 'second-button',
+              title: activeSeason > seasons[0] ? `Start at season ${activeSeason} and skip earlier seasons` : `Start at season ${activeSeason}`,
+              onclick: () => setStart(firstOfSeason.season, firstOfSeason.episode),
+            },
+            `Start at season ${activeSeason}`,
+          )
         : '';
 
     const seasonBar = make(
       'div',
       { className: 'season-bar' },
-      make('div', {}, make('h3', {}, `Season ${activeSeason}`), make('p', { className: 'quiet' }, summaryBits.join(' · '))),
+      make('div', {}, make('h3', {}, `Season ${activeSeason}`), make('p', { className: isSeasonSkipped ? 'bad' : 'quiet' }, summaryBits.join(' · '))),
       make('div', { className: 'season-controls' }, startSeasonBtn, skipLabel),
     );
 
@@ -342,13 +428,12 @@ export function makeShowPage(place, on) {
         const activePick = canPick && block.pick && !block.pick.used ? block.pick : null;
         const isPicked = Boolean(activePick && activePick.season === ep.season && activePick.episode === ep.episode);
         const isChecking = state.checking.has(key);
-        const isUnavailable = check === false;
 
         const badges = [];
         if (isNext) badges.push(make('span', { className: 'pill next-pill' }, 'Next up'));
         if (isPicked) badges.push(make('span', { className: 'pill pick-pill' }, 'Picked for this slot'));
         if (check === true) badges.push(make('span', { className: 'good ep-status' }, '✓ Ready'));
-        else if (isUnavailable) badges.push(make('span', { className: 'bad ep-status' }, '✕ Nothing found'));
+        else if (check === false) badges.push(make('span', { className: 'bad ep-status' }, '✕ Nothing found'));
         if (seenDate) badges.push(make('span', { className: 'quiet ep-status' }, `Watched ${shortDate(seenDate)}`));
 
         const actions = [];
@@ -356,28 +441,17 @@ export function makeShowPage(place, on) {
           actions.push(
             isPicked
               ? make('button', { type: 'button', className: 'second-button', onclick: () => pickForBlock(null, null) }, 'Clear pick')
-              : make(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'main-button small-btn',
-                    disabled: isUnavailable,
-                    title: isUnavailable ? 'Nothing was found for this episode. Click Check again to retry.' : '',
-                    onclick: () => pickForBlock(ep.season, ep.episode),
-                  },
-                  'Play in this slot',
-                ),
+              : make('button', { type: 'button', className: 'main-button small-btn', onclick: () => pickForBlock(ep.season, ep.episode) }, 'Play in this slot'),
           );
         }
-        if (!isNext && !isSeasonSkipped) {
+        if (!isNext) {
           actions.push(
             make(
               'button',
               {
                 type: 'button',
                 className: 'second-button',
-                disabled: isUnavailable,
-                title: isUnavailable ? 'Nothing was found for this episode. Click Check again to retry.' : '',
+                title: ep.season > seasons[0] ? `Start here and skip seasons before season ${ep.season}` : 'Start the show from this episode',
                 onclick: () => setStart(ep.season, ep.episode),
               },
               'Start here',
@@ -414,8 +488,8 @@ export function makeShowPage(place, on) {
       }),
     );
 
-    body.replaceChildren(hero, banner, tabs, seasonBar, list);
+    body.replaceChildren(hero, banner, tabsHead, tabs, seasonBar, list);
   }
 
-  return { open, shut, sync };
+  return { open, shut, sync, get showing() { return state?.show.id ?? null; } };
 }

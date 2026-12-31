@@ -1266,17 +1266,164 @@ dialog small {
   line-height: 18px;
 }
 
+.season-tabs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.season-tabs-head p {
+  font-size: 13px;
+}
+
+.skip-mode-btn.on {
+  background: var(--problem);
+  color: var(--dark);
+}
+
 .season-tabs {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.season-tab.skipped {
-  opacity: 0.55;
-  text-decoration: line-through;
+.season-pill {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.1);
 }
 
-.season-tab.skipped[aria-pressed='true'] {
-  opacity: 0.85;
+.season-pill.active {
+  background: var(--light);
+  color: var(--dark);
+}
+
+.season-pill.skipped {
+  background: rgb(255 105 97 / 0.24);
+  border-color: var(--problem);
+  color: #ffb0aa;
+}
+
+.season-pill.skipped.active {
+  background: var(--problem);
+  color: var(--dark);
+}
+
+.season-pill-main {
+  min-height: 36px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  background: none;
+  font-weight: 600;
+}
+
+.season-pill-main:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+
+.season-pill-skip {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 0.14);
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.season-pill.active .season-pill-skip {
+  border-left-color: rgb(17 17 19 / 0.2);
+}
+
+.season-pill-skip:hover:enabled {
+  background: var(--problem);
+  color: var(--dark);
+  opacity: 1;
+}
+
+.season-pill.skipped .season-pill-skip:hover:enabled {
+  background: var(--good);
+  color: var(--dark);
+}
+
+.season-pill-skip:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.season-pill-btn {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 19px;
+  background: rgb(255 255 255 / 0.1);
+  font-weight: 600;
+}
+
+.season-pill-btn:hover:enabled {
+  border-color: var(--problem);
+  background: rgb(255 105 97 / 0.2);
+}
+
+.season-pill-btn.skipped {
+  background: var(--problem);
+  border-color: var(--problem);
+  color: var(--dark);
+}
+
+.season-pill-btn.skipped:hover:enabled {
+  background: #ff857e;
+}
+
+.season-pill-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Remove button on "Your shows" shelf posters */
+#shelf .marks {
+  inset: 6px 6px auto 6px;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+#shelf .marks > * {
+  pointer-events: auto;
+}
+
+#shelf .marks .shelf-remove {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(19 18 20 / 0.88);
+  color: var(--text);
+  opacity: 0;
+}
+
+#shelf .cards li:hover .shelf-remove,
+#shelf .cards li:focus-within .shelf-remove {
+  opacity: 1;
+}
+
+#shelf .marks .shelf-remove:hover {
+  background: var(--problem);
+  color: var(--dark);
 }
 
 .season-bar {
