@@ -448,9 +448,8 @@ test('while Lock In works, it is seen what it looks for, which block that is for
   openLamps();
   await page.shows('Looking for The Old Mill, season 2, episode 1…');
   await says(mill, 'Looking: season 2');
-  // What found nothing moves the line too.
-  const [, ready, tried] = /^(\d+) of \d+ ready, (\d+) tried\./.exec(await count())!;
-  assert.ok(Number(tried) > Number(ready), await count());
+  // The five episodes of the lamps, and the one that had nothing: that counts too.
+  assert.match(await count(), / 6 tried\./);
   openMill();
   await page.shows('Everything here is ready to play.');
   assert.deepEqual(page.errors, []);
