@@ -6,6 +6,7 @@ import type { Hub, Hunt } from './hub.ts';
 import { blockAt, nextEpisode, pass } from './schedule.ts';
 import type { Turn } from './schedule.ts';
 import type { Store } from './store.ts';
+import type { Subtitles } from './subtitles.ts';
 import type { Episode, Titles } from './titles.ts';
 
 /** One showing of one episode on the TV. */
@@ -46,14 +47,16 @@ export class Playback {
   readonly #clock: Clock;
   readonly #hub: Hub;
   readonly #titles: Titles;
+  readonly #subtitles: Subtitles;
   /** The hunt that is under way for the Play that is being prepared. */
   #hunting: { playId: string; stop: AbortController } | null = null;
 
-  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles) {
+  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles, subtitles: Subtitles) {
     this.#store = store;
     this.#clock = clock;
     this.#hub = hub;
     this.#titles = titles;
+    this.#subtitles = subtitles;
   }
 
   /** What to play once the Play `after` is over, or now. It answers at once and prepares in the background. */
@@ -152,7 +155,8 @@ export class Playback {
   #hunt(play: Play): void {
     const stop = new AbortController();
     this.#hunting = { playId: play.playId, stop };
-    void this.#hub.hunt(play, stop.signal).then((hunt) => {
+    void this.#hub.hunt(play, stop.signal).then(async (hunt) => {
+      if (hunt.got === 'video') await this.#subtitles.find(play, hunt, stop.signal);
       if (this.#hunting?.playId !== play.playId) return;
       this.#hunting = null;
       this.#found(play, hunt);

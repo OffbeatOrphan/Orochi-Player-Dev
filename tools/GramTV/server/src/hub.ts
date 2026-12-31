@@ -1,5 +1,6 @@
 // The one place that talks to Codename: Kaiju. It never logs an address, as each one holds the install link's key.
-import { field, readJson } from './ask.ts';
+import { field, readJson, textOf } from './ask.ts';
+import type { Listed } from './copy.ts';
 import type { EpisodeNumber } from './schedule.ts';
 import type { Store } from './store.ts';
 
@@ -10,7 +11,14 @@ export interface HubEpisode extends EpisodeNumber {
 /** Why nothing can be asked right now. It never says anything about an episode. */
 export type HubProblem = 'no-link' | 'away' | 'refused';
 
-export type Hunt = { got: 'video'; url: string } | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
+/** A video that plays. */
+export interface HubVideo {
+  url: string;
+  /** The releases on the episode's list. Which of them this one is, the Hub does not say. */
+  listed: Listed[];
+}
+
+export type Hunt = ({ got: 'video' } & HubVideo) | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
 
 const ADDON_ID = 'com.codenamekaiju.addon';
 const MANIFEST = '/manifest.json';
@@ -120,7 +128,7 @@ export class Hub {
   async available(episode: HubEpisode): Promise<boolean | HubProblem> {
     return this.#ask(false, async (stop) => {
       try {
-        return (await this.#firstEntry(episode, stop)) !== null;
+        return (await this.#list(episode, stop)).first !== null;
       } catch (error) {
         if (!(error instanceof NoAnswer)) throw error;
         return error.problem === 'stopped' ? 'away' : error.problem;
@@ -180,8 +188,8 @@ export class Hub {
 
   // What is asked
 
-  /** The address of the first entry of an episode's list, or `null` when there is nothing to play. */
-  async #firstEntry(episode: HubEpisode, stop: AbortSignal): Promise<URL | null> {
+  /** An episode's list: the address of its first entry, or `null` when there is nothing to play, and its releases. */
+  async #list(episode: HubEpisode, stop: AbortSignal): Promise<{ first: URL | null; listed: Listed[] }> {
     const link = this.#link();
     const path = `/stream/series/${episode.showId}:${episode.season}:${episode.episode}.json`;
     const answer = await this.#get(new URL(base(link) + path, link), this.#store.state.settings.listMs, stop);
@@ -190,7 +198,7 @@ export class Hub {
     if (!Array.isArray(list)) throw this.#silent();
     const first = field(list[0], 'url');
     const url = typeof first === 'string' ? own(link, URL.parse(first, link)) : null;
-    return url?.pathname.endsWith('/never-plays') ? null : url;
+    return { first: url?.pathname.endsWith('/never-plays') ? null : url, listed: list.slice(0, 500).flatMap(listedOf) };
   }
 
   /**
@@ -199,10 +207,11 @@ export class Hub {
    */
   async #hunt(episode: HubEpisode, stop: AbortSignal): Promise<Hunt> {
     const link = this.#link();
-    let url = await this.#firstEntry(episode, stop);
+    const { first, listed } = await this.#list(episode, stop);
+    let url = first;
     if (!url) return { got: 'fail', reason: 'Codename: Kaiju has nothing to play for it.' };
     for (let step = 0; url && step < MOST_STEPS; step++) {
-      if (url.pathname.endsWith('/play/v')) return { got: 'video', url: url.href };
+      if (url.pathname.endsWith('/play/v')) return { got: 'video', url: url.href, listed };
       const answer = await this.#get(url, this.#store.state.settings.stepMs, stop);
       const to = answer.headers.get('location');
       await answer.body?.cancel().catch(() => {});
@@ -241,6 +250,23 @@ export class Hub {
 function problemOf(answer: Response): 'away' | 'refused' | null {
   if ([401, 403, 404].includes(answer.status)) return 'refused';
   return answer.status >= 200 && answer.status < 400 ? null : 'away';
+}
+
+/** The release an entry is of. Its address holds the name, and its text the size. Pulse Hunt's own entry has neither. */
+function listedOf(entry: unknown): Listed[] {
+  const packed = URL.parse(textOf(field(entry, 'url'), 10_000), 'http://hub')?.searchParams.get('t');
+  let name;
+  try {
+    name = textOf(field(JSON.parse(Buffer.from(packed ?? '', 'base64url').toString('utf8')), 'title'), 300);
+  } catch {
+    // Pulse Hunt's address, or one that is made in another way.
+  }
+  if (!name) return [];
+  const text = textOf(`${field(entry, 'name')} ${field(entry, 'title')}`, 1000);
+  const [, size, unit] = /(\d+(?:\.\d+)?) ?([KMGT])B\b/.exec(text) ?? [];
+  // For a season it says a guess.
+  const bytes = unit && !/\bpack\b/i.test(text) ? Number(size) * 1024 ** (' KMGT'.indexOf(unit)) : null;
+  return [{ name, bytes }];
 }
 
 /** An install link as it is kept, `null` when the text is none. */
