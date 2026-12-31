@@ -3,7 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 
 import { field, readBytes, readJson, textOf } from './ask.ts';
-import { readFile } from './copy.ts';
+import { isOfAnother, isSameRelease, readFile, releaseOf, releasesOf } from './copy.ts';
+import type { FileFacts, Release } from './copy.ts';
 import type { HubEpisode, HubVideo } from './hub.ts';
 import { readSrt, writeSrt } from './srt.ts';
 import type { Subtitle } from './srt.ts';
@@ -22,8 +23,10 @@ export interface KeptSubtitle {
 /** One that the add-on names. */
 interface Offer {
   url: string;
-  /** Made for this very file. */
-  exact: boolean;
+  /** The names it was given: of the release it was made for, and of its own file. */
+  names: string[];
+  /** What shows that it fits, before its text is read: made for this very file, or for the same release. */
+  claim: 'file' | 'release' | null;
 }
 
 const LIST_LIMIT = 4 * 1024 * 1024;
@@ -47,9 +50,10 @@ export class Subtitles {
     try {
       const file = await readFile(video.url, stop);
       const name = `${file ? `${file.hash}-${file.bytes}` : play.playId}.srt`;
-      const offers = await this.#offers(play, file, stop);
-      const read = await this.#read(offers.filter((offer) => offer.exact).slice(0, MOST_READ), stop);
-      const chosen = read[0];
+      const releases = releasesOf(file, video.listed, play);
+      const offers = await this.#offers(play, file, releases, stop);
+      const read = await this.#read(offers.filter((offer) => offer.claim).slice(0, MOST_READ), stop);
+      const chosen = read.find((subtitle) => subtitle.hearingImpaired) ?? read[0];
       if (!chosen || stop.aborted) return null;
       return this.#keep(name, chosen);
     } catch (error) {
@@ -75,14 +79,20 @@ export class Subtitles {
     return { file, hearingImpaired };
   }
 
-  async #offers(episode: HubEpisode, file: { hash: string; bytes: number } | null, stop: AbortSignal): Promise<Offer[]> {
+  async #offers(episode: HubEpisode, file: FileFacts | null, releases: Release[], stop: AbortSignal): Promise<Offer[]> {
     const of = file ? `/videoHash=${file.hash}&videoSize=${file.bytes}` : '';
     const path = `/subtitles/series/${episode.showId}:${episode.season}:${episode.episode}${of}.json`;
     const list = field(await readJson(await fetch(this.#url + path, { signal: stop }), LIST_LIMIT), 'subtitles');
     if (!Array.isArray(list)) return [];
     return list
       .filter((from) => field(from, 'lang') === 'eng')
-      .map((from) => ({ url: textOf(field(from, 'url'), 500), exact: field(from, 'm') === 'h' }));
+      .map((from) => {
+        const names = ['movieReleaseName', 'subtitleFileName'].map((name) => textOf(field(from, name), 300));
+        const isSame = releases.length > 0 && releases.every((release) => names.some((name) => isSameRelease(release, releaseOf(name))));
+        const claim = field(from, 'm') === 'h' ? 'file' : isSame ? 'release' : null;
+        return { url: textOf(field(from, 'url'), 500), names, claim } satisfies Offer;
+      })
+      .filter(({ names }) => !names.some((name) => isOfAnother(episode, name)));
   }
 
   async #read(offers: Offer[], stop: AbortSignal): Promise<Subtitle[]> {

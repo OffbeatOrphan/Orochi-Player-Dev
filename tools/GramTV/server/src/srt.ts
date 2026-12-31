@@ -17,6 +17,19 @@ export interface Subtitle {
 
 /** Fewer lines than any whole episode has: signs only, or an advertisement in place of the subtitle. */
 const FEWEST_LINES = 30;
+const ADVERTISEMENT = new RegExp(
+  [
+    /\b(subtitles?|subs|captions?|captioned|captioning|transcripts?|synced|sync|synchroni[sz]ed|resync(ed)?)\b[ ,&+\w]{0,40}\bby\b/,
+    /https?:|\bwww\.|\b[a-z\d-]+\.(com|org|net|info|tv|io)\b/,
+    /\b(opensubtitles|addic7ed|subscene|advertise your product|become vip member)\b/,
+  ]
+    .map((pattern) => pattern.source)
+    .join('|'),
+  'i',
+);
+const SOUND = /[[(][^\])]*[\])]/;
+/** `MRS. OAK:` */
+const SPEAKER = /^(- ?)?[A-Z][A-Z .'’]+:/m;
 const TIMES = /^\s*(\d{1,2}):(\d\d):(\d\d)[,.](\d{3})\s*-->\s*(\d{1,2}):(\d\d):(\d\d)[,.](\d{3})/;
 
 /** The subtitle in a text, without what is no speech or sound, or `null` when it is none that can be used. */
@@ -34,7 +47,7 @@ export function readSrt(text: string): Subtitle | null {
     lines.push({ start, end, text: said });
   }
   // A few lines out of place are a slip. More are no subtitle of one video.
-  if (lines.length < FEWEST_LINES || backwards > lines.length / 50) return null;
+  if (lines.length < FEWEST_LINES || backwards > lines.length / 50 || !isEnglish(lines)) return null;
   lines.sort((a, b) => a.start - b.start);
   return { lines, hearingImpaired: isForHearingImpaired(lines), starts: startsOf(lines) };
 }
@@ -52,12 +65,23 @@ function time(ms: number): string {
   return new Date(ms).toISOString().slice(11, 23).replace('.', ',');
 }
 
+/** A block's text without formatting, empty when the block is an advertisement. */
 function plain(rows: string[]): string {
-  return rows.join('\n').trim();
+  const text = rows
+    .map((row) => row.replace(/<[^>]*>|\{[^}]*\}|[<>\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  return ADVERTISEMENT.test(text) ? '' : text;
 }
 
-function isForHearingImpaired(_lines: Line[]): boolean {
-  return false;
+/** Each of these stands many times in a subtitle for the hearing impaired, and next to never in another one. */
+function isForHearingImpaired(lines: Line[]): boolean {
+  const marked = lines.filter(({ text }) => SOUND.test(text) || SPEAKER.test(text)).length;
+  return marked >= Math.max(5, lines.length / 50);
+}
+
+function isEnglish(lines: Line[]): boolean {
+  return lines.filter(({ text }) => /\b(the|you|and|it|that|what)\b/i.test(text)).length > lines.length / 5;
 }
 
 function startsOf(_lines: Line[]): Map<string, number> {

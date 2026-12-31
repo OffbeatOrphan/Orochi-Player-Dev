@@ -51,3 +51,110 @@ test('a subtitle made for the exact file goes to the TV with its Play', async (t
   assert.equal(h.subtitles.asked[0], `/subtitles/series/${EPISODE}/videoHash=${PLAIN_HASH}&videoSize=200000.json`);
   assert.equal((await fetch(`${h.url}/api/tv/subtitle/another`)).status, 404);
 });
+
+/** The subtitles are all made for the exact file, so that only their text decides. */
+async function withExact(t: TestContext, ...texts: string[]): Promise<{ h: Home; play: Json }> {
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, { file: plainFile() });
+  h.subtitles.episode(EPISODE, ...texts.map((text) => ({ name: 'The.Lamp.Makers.S01E01', text, hash: PLAIN_HASH })));
+  return { h, play: await h.play() };
+}
+
+test('among equals the one for the hearing impaired wins, as its text shows', async (t) => {
+  const { h, play } = await withExact(t, srt(), srt({ hearingImpaired: true }), srt());
+  assert.equal(play.subtitle.hearingImpaired, true);
+  assert.match(await text(h, play), /\n\[thunder\]\n/);
+});
+
+test('speakers’ names count for the hearing impaired too, and a line that begins like one does not', async (t) => {
+  const named = await withExact(t, srt().replaceAll('The we said', 'MRS. OAK: We said'));
+  assert.equal(named.play.subtitle.hearingImpaired, true);
+  const plain = await withExact(t, srt().replaceAll('The we said', 'Listen: we said'));
+  assert.equal(plain.play.subtitle.hearingImpaired, false);
+});
+
+test('advertising and formatting are taken out, and speech stays', async (t) => {
+  const block = (at: string, words: string) => `1\n${at}\n${words}\n`;
+  const { h, play } = await withExact(
+    t,
+    srt({
+      first: [
+        block('00:00:00,100 --> 00:00:00,500', 'Subtitles by <b>somebody</b>'),
+        block('00:00:00,600 --> 00:00:00,900', 'Advertise your product or brand here\ncontact www.subtitles.example today'),
+        block('00:00:01,000 --> 00:00:01,900', '{\\an8}<font color="#ff0000">- He was moved <i>by</i> it.</font>\n- R&B < jazz.'),
+      ].join('\n'),
+      last: block('00:20:10,000 --> 00:20:12,000', '== sync, corrected by <font color="#00ff00">someone</font> =='),
+    }),
+  );
+  const got = await text(h, play);
+  assert.ok(got.startsWith('1\n00:00:01,000 --> 00:00:01,900\n- He was moved by it.\n- R&B jazz.\n\n2\n00:00:02,000'), got.slice(0, 200));
+  assert.equal(got.match(/-->/g)!.length, 301);
+  assert.doesNotMatch(got, /somebody|someone|Advertise|example|[<{]/);
+});
+
+test('what is no subtitle of a whole episode is not used', async (t) => {
+  const mixed = srt().split('\n\n').reverse().join('\n\n');
+  const wrong = {
+    'a page': '<html><body>Too many requests</body></html>',
+    'a handful of lines': srt({ lines: 12 }),
+    'times that do not rise': mixed,
+    'another language': srt().replace(/The .*,/g, 'Het schip is weer te laat,'),
+    'far too much': srt() + ' '.repeat(2 * 1024 * 1024),
+    'nothing': '',
+  };
+  for (const [what, wrongText] of Object.entries(wrong)) {
+    assert.equal((await withExact(t, wrongText)).play.subtitle, null, what);
+    assert.ok((await withExact(t, wrongText, srt())).play.subtitle, `a good one beside ${what}`);
+  }
+});
+
+const at = (release: string) => `The.Lamp.Makers.S01E01.${release}`;
+const OAK = at('1080p.HULU.WEB-DL.DD5.1.H.264-OAK');
+
+/** Its first episode is a file of 200 KB and 20 minutes and a bit, and the list has these releases. */
+async function withList(t: TestContext, releases: { name: string; size?: string }[], file = film({ minutes: 20.5 })): Promise<Home> {
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, { file, releases });
+  return h;
+}
+
+test('one for the same release fits: by the list, when nothing else on it can be the file', async (t) => {
+  const h = await withList(t, [
+    { name: `${OAK}-xpost`, size: '210 KB' },
+    { name: at('1080p.BluRay.x264-FIR'), size: '900 KB' },
+    { name: OAK.replace('1080p', '720p'), size: '205.5 KB' },
+  ]);
+  h.subtitles.episode(
+    EPISODE,
+    { name: at('1080p.BluRay.x264-FIR'), text: srt({ late: 9, hearingImpaired: true }) },
+    { name: `${at('WEBRip.x264-OAK')}.HI`, text: srt({ late: 0.5 }) },
+  );
+  assert.match(await text(h, await h.play()), /^1\n00:00:02,500 /);
+});
+
+test('one for the same release fits: by the title inside the file', async (t) => {
+  const h = await withList(t, [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '210 KB' }], film({ minutes: 20.5, title: at('BluRay.x264-FIR') }));
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt({ late: 9 }) }, { name: at('720p.BDRip-FIR'), text: srt() });
+  assert.match(await text(h, await h.play()), /^1\n00:00:02,000 /);
+});
+
+test('nothing goes to the TV when nothing shows that it fits', async (t) => {
+  const either = [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '215 KB' }];
+  const unsaid = [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '4 GB (season pack)' }];
+  const oak = [{ name: OAK, size: '210 KB' }];
+  const cases: [string, { name: string; size?: string }[], string][] = [
+    ['two releases can be the file', either, OAK],
+    ['the size of one is not known', unsaid, OAK],
+    ['there is no list', [], OAK],
+    ['another group', oak, at('WEB-DL-ELM')],
+    ['another kind of the same group', oak, at('BluRay.x264-OAK')],
+    ['the same group from another service', oak, at('AMZN.WEB-DL-OAK')],
+    ['no release is said', oak, 'The Lamp Makers 1x01'],
+    ['another episode by its name', oak, OAK.replace('E01', 'E02')],
+  ];
+  for (const [what, releases, name] of cases) {
+    const h = await withList(t, releases);
+    h.subtitles.episode(EPISODE, { name, text: srt() });
+    assert.equal((await h.play()).subtitle, null, what);
+  }
+});
