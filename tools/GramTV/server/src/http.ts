@@ -48,15 +48,18 @@ const TYPES: Record<string, string> = {
 const HEADERS = {
   'cache-control': 'no-store',
   'content-security-policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
 };
 
-export function webServer(routes: Routes, webFolder: string): Server {
+export function webServer(routes: Routes, webFolder: string, redact: (text: string) => string = (text) => text): Server {
   const files = pageFiles(webFolder);
   const handlers = new Map(Object.entries(routes));
 
-  const server = createServer({ requestTimeout: 30_000 }, async (request, response) => {
+  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, async (request, response) => {
     try {
       const url = checkedUrl(request);
       const file = request.method === 'GET' || request.method === 'HEAD' ? files.get(url.pathname) : undefined;
@@ -71,8 +74,8 @@ export function webServer(routes: Routes, webFolder: string): Server {
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof Refusal) return sendJson(response, error.status, { error: error.message });
-      // Only the stack: an error's other fields can hold an address with the key in it.
-      console.error(error instanceof Error ? error.stack : 'An unknown error.');
+      // Only the redacted stack: an error's message or fields can hold an address with the key in it.
+      console.error(error instanceof Error ? redact(error.stack ?? error.message) : 'An unknown error.');
       sendJson(response, 500, { error: 'Something went wrong in GramTV. Its log says more.' });
     }
   });
@@ -99,17 +102,18 @@ function checkedUrl(request: IncomingMessage): URL {
   const host = request.headers.host?.toLowerCase() ?? '';
   const url = /^(\[[\da-f:.]+\]|[a-z\d.-]+)(:\d+)?$/.test(host) ? URL.parse(`http://${host}`) : null;
   if (!url || !isOwnName(url.hostname)) throw new Refusal(403, 'GramTV answers only under this computer’s name or address.');
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    const { origin, 'sec-fetch-site': site } = request.headers;
-    if ((origin !== undefined && origin.toLowerCase() !== `http://${host}`) || (site && site !== 'same-origin' && site !== 'none')) {
-      throw new Refusal(403, 'Changes come only from GramTV’s own page.');
-    }
-    if (!/^application\/json *(;|$)/i.test(request.headers['content-type'] ?? '')) {
-      throw new Refusal(415, 'GramTV takes only JSON.');
-    }
-  }
   const asked = request.url?.startsWith('/') ? URL.parse(`http://gramtv${request.url}`) : null;
   if (!asked) throw new Refusal(400, 'That address cannot be read.');
+  const isChange = request.method !== 'GET' && request.method !== 'HEAD';
+  if (isChange || asked.pathname.startsWith('/api/')) {
+    const { origin, 'sec-fetch-site': site } = request.headers;
+    if ((origin !== undefined && origin.toLowerCase() !== `http://${host}`) || (site && site !== 'same-origin' && site !== 'none')) {
+      throw new Refusal(403, 'GramTV’s API answers only GramTV’s own page.');
+    }
+  }
+  if (isChange && !/^application\/json *(;|$)/i.test(request.headers['content-type'] ?? '')) {
+    throw new Refusal(415, 'GramTV takes only JSON.');
+  }
   return asked;
 }
 
@@ -119,6 +123,8 @@ function isOwnName(name: string): boolean {
 }
 
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const declared = Number(request.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MOST_BYTES) throw new Refusal(413, 'That is too much at once.');
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of request as AsyncIterable<Buffer>) {

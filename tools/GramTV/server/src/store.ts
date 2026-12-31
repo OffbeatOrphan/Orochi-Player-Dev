@@ -1,5 +1,18 @@
 // The one state file. It holds the install link, which is a key: only its owner can read it, and it is never logged.
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import type { LockInState } from './lockin.ts';
@@ -118,13 +131,17 @@ const FRESH: State = {
 };
 
 export class Store {
+  readonly #folder: string;
   readonly #file: string;
   #state: State;
 
   constructor(folder: string) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
+    chmodSync(folder, 0o700);
+    this.#folder = folder;
     this.#file = join(folder, 'state.json');
     this.#state = read(this.#file);
+    if (existsSync(this.#file)) chmodSync(this.#file, 0o600);
   }
 
   /** The state as it is now. Change it only through `change` and `note`: what was read before stays as it was. */
@@ -156,14 +173,33 @@ export class Store {
 
   #write(state: State): void {
     const half = `${this.#file}.new`;
-    const file = openSync(half, 'w', 0o600);
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
+    const file = openSync(half, flags, 0o600);
     try {
+      fchmodSync(file, 0o600);
       writeFileSync(file, JSON.stringify(state, null, 1));
       fsyncSync(file);
+    } catch (error) {
+      try {
+        unlinkSync(half);
+      } catch {
+        // Best-effort cleanup of half-written file.
+      }
+      throw error;
     } finally {
       closeSync(file);
     }
     renameSync(half, this.#file);
+    try {
+      const dir = openSync(this.#folder, constants.O_RDONLY);
+      try {
+        fsyncSync(dir);
+      } finally {
+        closeSync(dir);
+      }
+    } catch {
+      // Some filesystems do not support fsync on directories.
+    }
   }
 }
 
@@ -176,12 +212,16 @@ function read(file: string): State {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return structuredClone(FRESH);
     throw error;
   }
-  let saved: Partial<State>;
+  let parsed: unknown;
   try {
-    saved = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error(`${file} is damaged. Put a good copy in its place, or move it away to start anew.`);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${file} is damaged. Put a good copy in its place, or move it away to start anew.`);
+  }
+  const saved = parsed as Partial<State>;
   return structuredClone({
     ...FRESH,
     ...saved,

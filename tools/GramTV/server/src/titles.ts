@@ -106,7 +106,7 @@ export class Titles {
   async #ask(path: string): Promise<unknown> {
     let answer;
     try {
-      answer = await fetch(this.#url + path, { signal: AbortSignal.timeout(ASK_MS) });
+      answer = await fetch(this.#url + path, { redirect: 'error', signal: AbortSignal.timeout(ASK_MS) });
     } catch {
       throw new TitlesAway();
     }

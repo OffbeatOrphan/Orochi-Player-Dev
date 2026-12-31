@@ -16,6 +16,7 @@ import type { Show, Titles } from '../titles.ts';
 const GONE = 'That block is not on the schedule any more.';
 
 const MOST_COPIES = 60;
+const MOST_BLOCKS = 5_000;
 
 export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Routes {
   /** Does the copy, unless it would take off a block that the page did not name in `replace`. */
@@ -38,6 +39,9 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       }
       if (instead.some((block) => !replace.includes(block.id))) {
         return { copied: 0, instead: shown(state, instead, clock.now()) };
+      }
+      if (state.blocks.length - instead.length + blocks.length > MOST_BLOCKS) {
+        throw new Refusal(400, `The schedule holds at most ${MOST_BLOCKS} blocks.`);
       }
       state.blocks = state.blocks.filter((block) => !instead.includes(block)).concat(blocks);
       return { copied: blocks.length, instead: [] };
@@ -95,6 +99,9 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       if (endsAt(block) <= clock.now()) throw new Refusal(400, 'That time is over already.');
       return store.change((state) => {
         state.blocks = state.blocks.filter((other) => other.id !== block.id);
+        if (state.blocks.length >= MOST_BLOCKS) {
+          throw new Refusal(400, `The schedule holds at most ${MOST_BLOCKS} blocks.`);
+        }
         const other = state.blocks.find((other) => overlap(other, block));
         if (other) {
           const { showId, start, end } = other;

@@ -69,9 +69,13 @@ type Times = Pick<Block, 'date' | 'start' | 'end'>;
 
 /** Whether two blocks are in each other's way. Two that only touch are not. */
 export function overlap(a: Times, b: Times): boolean {
-  const from = (block: Times) => wall(block.date, block.start);
-  const to = (block: Times) => wall(endDate(block), block.end);
-  return from(a) < to(b) && from(b) < to(a);
+  const [aFrom, aTo] = spanOf(a);
+  const [bFrom, bTo] = spanOf(b);
+  return aFrom < bTo && bFrom < aTo;
+}
+
+function spanOf(block: Times): [number, number] {
+  return [wall(block.date, block.start), wall(endDate(block), block.end)];
 }
 
 /** The blocks that show anything on the dates from `from` to `to`, in order. */
@@ -140,19 +144,53 @@ export interface Copy {
  * before or the morning after where they meet. What is over stays, and nothing is copied to a time that is over.
  */
 export function copy(state: State, from: string, days: number, to: string[], now: number): Copy {
-  const within = (block: Block, first: string) => block.date >= first && block.date < addDays(first, days);
-  const source = state.blocks.filter((block) => within(block, from));
+  const windows = to.map((first) => [first, addDays(first, days)] as const);
+  const sourceEnd = addDays(from, days);
+  const source = state.blocks.filter((block) => block.date >= from && block.date < sourceEnd);
+  const sourceSet = new Set(source);
   const blocks = to.flatMap((date) =>
     source
       .map(({ lock: _, ...block }) => ({ ...block, id: randomUUID(), date: addDays(date, daysBetween(from, block.date)) }))
       .filter((block) => endsAt(block) > now),
   );
+  const copySpans = blocks.map((block) => ({ block, span: spanOf(block) })).sort((a, b) => a.span[0] - b.span[0]);
+  const copyStarts = copySpans.map(({ span }) => span[0]);
+  const overlapsAnyCopy = (block: Block): boolean => {
+    if (!copySpans.length) return false;
+    const [bFrom, bTo] = spanOf(block);
+    // Find first copy with start >= bTo; check backwards from there while copy could reach bFrom.
+    let lo = 0;
+    let hi = copyStarts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (copyStarts[mid]! < bTo) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo - 1; i >= 0; i--) {
+      if (copySpans[i]!.span[1] > bFrom) return true;
+      // Spans are at most 24 hours long; once start is > 24h before bFrom, no earlier span can overlap.
+      if (bFrom - copyStarts[i]! > 24 * 60 * 60_000) break;
+    }
+    return false;
+  };
   const instead = state.blocks.filter(
     (block) =>
-      !source.includes(block) &&
-      ((endsAt(block) > now && to.some((date) => within(block, date))) || blocks.some((other) => overlap(block, other))),
+      !sourceSet.has(block) &&
+      ((endsAt(block) > now && windows.some(([first, end]) => block.date >= first && block.date < end)) || overlapsAnyCopy(block)),
   );
-  const clash = source.concat(blocks).find((a) => blocks.some((b) => a !== b && overlap(a, b))) ?? null;
+  const combined = [
+    ...source.map((block) => ({ block, isCopy: false, span: spanOf(block) })),
+    ...copySpans.map(({ block, span }) => ({ block, isCopy: true, span })),
+  ].sort((a, b) => a.span[0] - b.span[0]);
+  let clash: Block | null = null;
+  for (let i = 0; i + 1 < combined.length; i++) {
+    const a = combined[i]!;
+    const b = combined[i + 1]!;
+    if (a.span[1] > b.span[0] && (a.isCopy || b.isCopy)) {
+      clash = a.block;
+      break;
+    }
+  }
   return { blocks, instead, clash };
 }
 

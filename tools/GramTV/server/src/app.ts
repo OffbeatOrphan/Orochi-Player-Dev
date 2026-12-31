@@ -64,7 +64,7 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
     ...tvRoutes(parts),
     ...subtitleRoutes(parts),
   };
-  const server = webServer(routes, join(import.meta.dirname, '../web'));
+  const server = webServer(routes, join(import.meta.dirname, '../web'), (text) => hub.redact(text));
   await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
   // One that was under way when the server went off.
   lockIn.goOn();
