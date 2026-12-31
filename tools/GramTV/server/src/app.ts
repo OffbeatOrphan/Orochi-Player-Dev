@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import type { Clock } from './clock.ts';
 import { webServer } from './http.ts';
 import { Hub } from './hub.ts';
+import { LockIn } from './lockin.ts';
 import { Playback } from './playback.ts';
 import { Remote } from './remote.ts';
 import { calendarRoutes } from './routes/calendar.ts';
+import { lockInRoutes } from './routes/lockin.ts';
 import { nowRoutes } from './routes/now.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { subtitleRoutes } from './routes/subtitles.ts';
@@ -35,6 +37,7 @@ export interface Parts {
   titles: Titles;
   subtitles: Subtitles;
   playback: Playback;
+  lockIn: LockIn;
   remote: Remote;
 }
 
@@ -49,11 +52,13 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   const titles = new Titles(store, clock, titlesUrl);
   const subtitles = new Subtitles(store, subtitlesUrl);
   const playback = new Playback(store, clock, hub, titles, subtitles);
+  const lockIn = new LockIn(store, clock, hub);
   const remote = new Remote(store, clock, hub, playback);
-  const parts: Parts = { store, clock, hub, titles, subtitles, playback, remote };
+  const parts: Parts = { store, clock, hub, titles, subtitles, playback, lockIn, remote };
 
   const routes = {
     ...calendarRoutes(parts),
+    ...lockInRoutes(parts),
     ...nowRoutes(parts),
     ...settingsRoutes(parts),
     ...tvRoutes(parts),
@@ -61,10 +66,13 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   };
   const server = webServer(routes, join(import.meta.dirname, '../web'));
   await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
+  // One that was under way when the server went off.
+  lockIn.goOn();
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async stop() {
+      lockIn.close();
       playback.close();
       remote.close();
       hub.close();

@@ -43,6 +43,15 @@ export function addDays(date: string, days: number): string {
   return new Date(wall(date, '00:00') + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
 }
 
+export function daysBetween(from: string, to: string): number {
+  return (wall(to, '00:00') - wall(from, '00:00')) / (24 * 60 * MINUTE);
+}
+
+/** The Monday of the week a date is in. */
+export function mondayOf(date: string): string {
+  return addDays(date, -((new Date(wall(date, '00:00')).getUTCDay() + 6) % 7));
+}
+
 /** A date that is on the calendar: 30 February is none. */
 export function isDate(text: unknown): text is string {
   if (typeof text !== 'string' || !/^2\d{3}-\d\d-\d\d$/.test(text)) return false;

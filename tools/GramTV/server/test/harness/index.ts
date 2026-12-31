@@ -166,14 +166,14 @@ export class Home {
   }
 }
 
-/** Looks again and again until there is something, for 10 seconds at most. */
-export async function until<T>(look: () => T | Promise<T>): Promise<Exclude<T, false | null | undefined>> {
-  for (const end = Date.now() + 10_000; Date.now() < end; ) {
+/** Looks again and again until there is something, for 10 seconds at most unless a test gives it longer. */
+export async function until<T>(look: () => T | Promise<T>, seconds = 10): Promise<Exclude<T, false | null | undefined>> {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
     const found = await look();
     if (found) return found as Exclude<T, false | null | undefined>;
     await new Promise((done) => setTimeout(done, 10));
   }
-  throw new Error('It did not happen within 10 seconds.');
+  throw new Error(`It did not happen within ${seconds} seconds.`);
 }
 
 /** `1x2` for season 1, episode 2. */

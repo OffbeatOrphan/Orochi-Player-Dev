@@ -185,7 +185,7 @@ export class Playback {
     if (!turn) return 'nothing';
     if (this.offered?.playId === playId) this.#putAside('skipped');
     this.#store.note((state) => {
-      if (play.status !== 'started') pass(state, play, play);
+      if (play.status !== 'started') pass(state, play, play, this.#clock.now());
       if (play.why === 'catch-up') state.playback.owed = null;
       update(state.playback, playId, { status: 'skipped', at: this.#clock.now() });
     });
@@ -257,7 +257,7 @@ export class Playback {
   /** Whose turn it is at a moment, as it stood when `asOf`. `null`: nobody's, or every one of them has to rest. */
   #turn(moment: number, { asOf = this.#clock.now(), owed = true } = {}): Choice | null {
     const { state } = this.#store;
-    return this.#inTurn(moment, { owed }).find((turn) => !this.#isResting(turn, asOf) && nextEpisode(state, turn)) ?? null;
+    return this.#inTurn(moment, { owed }).find((turn) => !this.#isResting(turn, asOf) && nextEpisode(state, turn, asOf)) ?? null;
   }
 
   /** After 3 Fails in a row a turn rests for a while, so that a broken show does not keep the Hub busy without a pause. */
@@ -294,7 +294,7 @@ export class Playback {
     const turn = this.#turn(moment);
     if (!turn) return;
     this.#titles.renew(turn.showId);
-    const episode = nextEpisode(this.#store.state, turn);
+    const episode = nextEpisode(this.#store.state, turn, this.#clock.now());
     const show = this.#store.state.shows[turn.showId];
     if (!episode || !show) return;
     const now = this.#clock.now();
@@ -408,7 +408,7 @@ export class Playback {
     const yesterday = addDays(dateOf(this.#clock.now()), -1);
     this.#store.note((state) => {
       const { blocks, playback } = state;
-      pass(state, play, play);
+      pass(state, play, play, this.#clock.now());
       playback.silent = null;
       update(playback, play.playId, { status: 'started', at: this.#clock.now(), before: takeRow(playback, play) });
       if (play.why === 'catch-up') playback.owed = null;
@@ -421,7 +421,7 @@ export class Playback {
     const at = this.#clock.now();
     this.#store.note((state) => {
       const { playback, comfort, shows } = state;
-      if (play.status !== 'started') pass(state, play, play);
+      if (play.status !== 'started') pass(state, play, play, this.#clock.now());
       playback.silent = null;
       update(playback, play.playId, { status: 'failed', reason, at });
       this.#owedAgain(playback, play);
