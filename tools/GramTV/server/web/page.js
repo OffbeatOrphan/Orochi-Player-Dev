@@ -68,3 +68,34 @@ export function dayName(date) {
 export function showName({ name, year }) {
   return year ? `${name} (${year})` : name;
 }
+
+const DRAWN = {
+  before: 'M15 5l-7 7 7 7',
+  after: 'M9 5l7 7-7 7',
+  close: 'M6 6l12 12M18 6L6 18',
+  copy: 'M9 9h10v10H9zM15 9V5H5v10h4',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  cross: 'M7 7l10 10M17 7L7 17',
+};
+
+/** A small drawing. What it means is said by what holds it. */
+export function icon(name) {
+  const SVG = 'http://www.w3.org/2000/svg';
+  const drawing = document.createElementNS(SVG, 'svg');
+  const line = document.createElementNS(SVG, 'path');
+  drawing.setAttribute('viewBox', '0 0 24 24');
+  drawing.setAttribute('aria-hidden', 'true');
+  drawing.setAttribute('class', 'icon');
+  line.setAttribute('d', DRAWN[name]);
+  drawing.append(line);
+  return drawing;
+}
+
+/** Buttons of which some are pressed: `choices(name, [[value, text]], onpress)`. `press` says which. */
+export function choices(name, all, onpress) {
+  const buttons = all.map(([value, text, more]) => make('button', { type: 'button', onclick: () => onpress(value), ...more }, text));
+  return Object.assign(make('div', { role: 'group', ariaLabel: name, className: 'choices' }, ...buttons), {
+    press: (isPressed) => all.forEach(([value], at) => (buttons[at].ariaPressed = String(isPressed(value)))),
+    buttons,
+  });
+}

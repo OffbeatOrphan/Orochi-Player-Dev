@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { KEY } from './harness/hub.ts';
-import { home } from './harness/index.ts';
+import { FERRY, HARBOR, home, LAMPS } from './harness/index.ts';
 
 test('the install link is kept over a restart, and the page gets only where it leads', async (t) => {
   const h = await home(t);
@@ -54,4 +54,18 @@ test('only its owner can read the state, and no half-written file stays behind',
   assert.deepEqual(readdirSync(h.folder), ['state.json']);
   assert.equal(statSync(join(h.folder, 'state.json')).mode & 0o777, 0o600);
   assert.ok(readFileSync(join(h.folder, 'state.json'), 'utf8').includes(KEY));
+});
+
+test('a show is put in the safety net and taken out of it', async (t) => {
+  const h = await home(t);
+  const net = async (show: unknown, on: unknown) => {
+    const { status, body } = await h.post('/api/safety-net', { showId: show, on });
+    return status === 200 ? body.safetyNet.map(({ name }: { name: string }) => name) : status;
+  };
+  assert.deepEqual(await net(HARBOR.id, true), ['Harbor Nights']);
+  assert.deepEqual(await net(FERRY.id, true), ['Harbor Nights', 'Ferry Lane']);
+  assert.deepEqual(await net(HARBOR.id, false), ['Ferry Lane']);
+  assert.equal(await net('tt0000099', true), 404);
+  assert.equal(await net(LAMPS.id, 'yes'), 400);
+  assert.deepEqual((await h.get('/api/settings')).body.safetyNet, [{ id: FERRY.id, name: 'Ferry Lane', year: '1988' }]);
 });

@@ -4,20 +4,36 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
     <title>GramTV</title>
+    <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/calendar.css" />
     <link rel="stylesheet" href="/now.css" />
-    <script type="module" src="/now.js"></script>
     <script type="module" src="/calendar.js"></script>
-    <script type="module" src="/tv-settings.js"></script>
-    <script type="module" src="/settings.js"></script>
+    <script type="module" src="/now.js"></script>
   </head>
   <body>
-    <h1>GramTV</h1>
-    <!-- Each part of the page is filled by the script of the same name. -->
-    <section id="now"></section>
-    <main id="calendar"></main>
-    <section id="tv-settings"></section>
-    <section id="settings"></section>
+    <header class="top-bar">
+      <h1>GramTV</h1>
+      <input
+        type="search"
+        id="search"
+        class="search-box"
+        name="show"
+        aria-label="Search for a show"
+        placeholder="Search for a show"
+        maxlength="100"
+        autocomplete="off"
+        spellcheck="false"
+        autofocus
+      />
+      <a class="second-button" href="/settings.html">Settings</a>
+    </header>
+    <!-- What is found covers the week until a show is chosen. The scripts fill the rest. -->
+    <section id="found" aria-label="Shows found" hidden></section>
+    <main>
+      <div id="calendar"></div>
+      <aside id="side"></aside>
+    </main>
+    <section id="now" aria-label="On the TV now"></section>
   </body>
 </html>

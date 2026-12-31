@@ -59,3 +59,11 @@ export function spanOf({ start, end }) {
   const to = minutesOf(end);
   return { from, to: to > from ? to : to + 24 * 60 };
 }
+
+/** `Monday`, `Monday and Friday`, `Monday to Friday` or `every day`, for dates of one week in order. */
+export function daysName(dates) {
+  if (dates.length === 7) return 'every day';
+  const names = dates.map(weekday);
+  if (names.length > 2 && daysBetween(dates[0], dates.at(-1)) === dates.length - 1) return `${names[0]} to ${names.at(-1)}`;
+  return new Intl.ListFormat('en-US').format(names).replace(', and ', ' and ');
+}

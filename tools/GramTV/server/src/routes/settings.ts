@@ -30,6 +30,7 @@ export function settingsRoutes({ store, hub, titles, playback }: Parts): Routes 
     /** The install link is a key, so the page only gets where it leads. */
     hub: hub.host === null ? null : { host: hub.host, problem: hub.problem },
     comfort: { overnight: chosen(store.state.comfort.overnight), backup: chosen(store.state.comfort.backup) },
+    safetyNet: [...new Set(Object.values(store.state.comfort))].map(chosen).filter((show) => show !== null),
     cards: cards(),
     limits: { letters: MOST_LETTERS, minutes: MOST_MINUTES },
   });
@@ -51,6 +52,20 @@ export function settingsRoutes({ store, hub, titles, playback }: Parts): Routes 
       store.change((state) => {
         if (id !== null) state.shows[id] ??= show;
         state.comfort[which] = id;
+      });
+      return settings();
+    },
+
+    /** For now the two fallback shows stand for it, until the net takes any number. */
+    'POST /api/safety-net': async ({ body }) => {
+      if (typeof body.on !== 'boolean') throw new Refusal(400, 'The safety net has a show or not.');
+      const { id, show } = await showOf(titles, body.showId);
+      store.change((state) => {
+        state.shows[id] ??= show;
+        const { overnight, backup } = state.comfort;
+        const kept = [...new Set([overnight, backup])].filter((other) => other !== null && other !== id);
+        const net = body.on ? [...kept.slice(0, 1), id] : kept;
+        state.comfort = { overnight: net[0] ?? null, backup: net.at(-1) ?? null };
       });
       return settings();
     },
