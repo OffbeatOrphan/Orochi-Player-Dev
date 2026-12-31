@@ -290,16 +290,16 @@ test('the hour that is skipped when the clocks go forward takes no block, nor a 
   assert.deepEqual(await schedule(h, '2026-03-08'), ['2026-03-08 20:00-21:00 Ferry Lane']);
 });
 
-test('what is over stays for a year, to be copied, and then goes with the next thing that is saved', async (t) => {
+test('what is over stays for 8 weeks, to be copied, and then goes with the next thing that is saved', async (t) => {
   const h = await home(t);
   await h.block(LAMPS, MONDAY, '09:00-10:00');
   await h.block(FERRY, TUESDAY, '09:00-10:00');
-  h.at('2027-03-02 08:00');
-  await h.block(FERRY, '2027-03-02', '09:00-10:00');
+  h.at('2026-04-27 08:00');
+  await h.block(FERRY, '2026-04-27', '09:00-10:00');
   assert.equal((await schedule(h)).length, 3);
-  h.at('2027-03-03 08:00');
+  h.at('2026-04-28 08:00');
   await h.beat(null);
-  assert.deepEqual(await schedule(h), ['2026-03-03 09:00-10:00 Ferry Lane', '2027-03-02 09:00-10:00 Ferry Lane']);
+  assert.deepEqual(await schedule(h), ['2026-03-03 09:00-10:00 Ferry Lane', '2026-04-27 09:00-10:00 Ferry Lane']);
 });
 
 test('a length the show site does not say is not made up: an hour is planned, until the TV played an episode', async (t) => {

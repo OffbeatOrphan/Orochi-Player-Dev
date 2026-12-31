@@ -105,8 +105,8 @@ test('a TV that was on through the Must-See block without a wake has seen it', a
   h.at(`${MONDAY} 07:10`);
   play = await h.watch(play.playId);
   assert.equal(named(play), 'Ferry Lane 1x1');
-  // Many episodes later nobody forgot it.
-  h.at(`${MONDAY} 09:00`);
+  // Nothing for hours, and then many episodes: nobody forgot it.
+  h.at(`${MONDAY} 10:30`);
   for (let count = 0; count < 25; count++) play = await h.watch(play.playId);
   assert.equal(play.show, 'Garden Hour');
   h.at(`${MONDAY} 20:00`);

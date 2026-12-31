@@ -44,7 +44,7 @@ export interface Check {
 /** After so many episodes in a row with nothing to play, the rest of their season is passed over. */
 const MOST_NOTHING = 2;
 /** How long a block that is over can still be copied. */
-const DAYS_KEPT = 365;
+const DAYS_KEPT = 56;
 
 /** What fills the screen for now: a show, in its block or outside of any. */
 export interface Turn {
@@ -76,6 +76,25 @@ export function dropOld(state: State, now: number): void {
   const ids = new Set(kept.map(({ id }) => id));
   state.blocks = kept;
   state.lockIn.asked = state.lockIn.asked.filter((id) => ids.has(id));
+}
+
+/** Until when a show has the TV when an episode of it begins at a moment: its usual length and the break after it. */
+function lengthOf(state: State, showId: string): number {
+  const show = state.shows[showId];
+  return ((show && minutesOf(show)) ?? UNKNOWN_MINUTES) * 60_000 + state.settings.upNextMs;
+}
+
+/**
+ * The block an episode that begins at a moment belongs to. A block's first episode always plays, however late it is.
+ * Another one begins only when at least half of it still fits: otherwise the block after it begins at once. Without one
+ * that follows directly, a block goes on until its end.
+ */
+export function blockFor(state: State, moment: number): Block | null {
+  const block = blockAt(state, moment);
+  if (!block || !state.playback.shown.includes(block.id)) return block;
+  const end = endsAt(block);
+  if (end - moment >= lengthOf(state, block.showId) / 2) return block;
+  return state.blocks.find((other) => startsAt(other) === end) ?? block;
 }
 
 type Times = Pick<Block, 'date' | 'start' | 'end'>;
@@ -115,12 +134,14 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
   const offers = new Map<string, Set<Episode>>();
   const pointers = { ...state.pointers };
   const blocks = state.blocks.filter((block) => endsAt(block) > now).sort((a, b) => startsAt(a) - startsAt(b));
-  for (const block of blocks) {
+  for (const [at, block] of blocks.entries()) {
     const { id, showId, lock } = block;
+    const next = blocks[at + 1];
+    const isFollowed = next !== undefined && startsAt(next) === endsAt(block);
     if (!offers.has(showId)) offers.set(showId, onOffer(state, showId));
     const planned: Planned[] =
       lock?.episodes ??
-      take(following(state, showId, pointers[showId], offers.get(showId)!), episodesIn(state, block, now)).map((episode) => ({
+      take(following(state, showId, pointers[showId], offers.get(showId)!), episodesIn(state, block, now, isFollowed)).map((episode) => ({
         ...episode,
         used: false,
       }));
@@ -146,13 +167,19 @@ export function minutesOf({ minutes, played }: Show): number | null {
 /** What is planned for an episode nobody knows the length of. */
 const UNKNOWN_MINUTES = 60;
 
-/** How many episodes of the usual length, each with the break after it, begin in a block from now on, or after the one that plays. */
-function episodesIn(state: State, block: Block, now: number): number {
-  const show = state.shows[block.showId];
-  const length = ((show && minutesOf(show)) ?? UNKNOWN_MINUTES) * 60_000 + state.settings.upNextMs;
+/**
+ * How many episodes of the usual length, each with the break after it, begin in a block from now on. The one that plays
+ * in it now goes to its end first. It goes by the rule of `blockFor`.
+ */
+function episodesIn(state: State, block: Block, now: number, isFollowed: boolean): number {
+  const length = lengthOf(state, block.showId);
   const playing = state.playback.plays.findLast(({ status, blockId }) => status === 'started' && blockId === block.id);
   const from = Math.max(startsAt(block), now, playing ? playing.at + length : 0);
-  return Math.max(0, Math.ceil((endsAt(block) - from) / length));
+  const left = endsAt(block) - from;
+  if (left <= 0) return 0;
+  if (!isFollowed) return Math.ceil(left / length);
+  const first = state.playback.shown.includes(block.id) ? 0 : 1;
+  return first + Math.max(0, Math.round(left / length - first));
 }
 
 export interface Copy {

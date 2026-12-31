@@ -110,7 +110,7 @@ A forced track never stands in for a full one, but shows when there is nothing e
 5. **In the safety net** the shows take turns, one episode each: the one that waited longest is next, and a show that was just added is the first. One that Fails or is skipped gives its turn to the next at once. A show rests 10 minutes after 3 Fails in a row, and the others go on without it. It uses up no episode of a locked block, also when its show is on the schedule.
 6. When none of them has anything, `waiting`; it never loops without a pause.
 
-An episode always runs to its end; a block's end only decides what comes after. Intros and end credits are never skipped. A Play that started counts its episode as used. Shows go from the first episode to the last, then start again.
+An episode always runs to its end; a block's end only decides what comes after. A block's first episode always plays, however late it begins, unless the block is over by then. Another one begins in it only when at least half of it, its break included, still fits. Otherwise the block after it begins at once, a few minutes early. A block that none follows directly goes on until its end. Lock In counts by the same rule (`blockFor` and `episodesIn` in `schedule`). So with blocks of half an hour and shows of 22 minutes each block has its one episode, or now and then two, and stays near its time all day. A Must-See block that went by while a long episode was still on is on right after it: late, but not lost. Intros and end credits are never skipped. A Play that started counts its episode as used. Shows go from the first episode to the last, then start again.
 
 **What is a Fail.** An episode the Hub has nothing for, or that the TV tells `failed`. When the Hub is away it is none: the server asks the Hub's manifest before each hunt and after each `failed`, and an episode that did not start then stays the next one. But a Hub that answers at its manifest and goes silent on the same episode 3 times in a row makes that a Fail of the episode, so that one episode cannot hold the TV for ever. So does a Play the TV got at 3 wakes and never started.
 
@@ -134,6 +134,6 @@ An episode always runs to its end; a block's end only decides what comes after. 
 
 ## What is kept
 
-Blocks that are over stay for a year, to be copied. Then the server drops them as it saves. A block that the clock skips whole, in the night it goes forward, is refused, and a copy leaves it out.
+Blocks that are over stay for 8 weeks, to be copied. Then the server drops them as it saves. A block that the clock skips whole, in the night it goes forward, is refused, and a copy leaves it out.
 
 After a restart the server goes on where it was: an episode that was being prepared is hunted for again, one that is ready keeps the Hub to itself until it plays, and its subtitle is looked up again.

@@ -137,7 +137,7 @@ const FRESH: State = {
   safetyNet: [],
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
   plan: { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00' },
-  playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
+  playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], late: null, silent: null, problems: [] },
   remote: { onSince: null, seenAt: null, presses: {} },
 };
 

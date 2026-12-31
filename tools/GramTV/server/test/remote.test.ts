@@ -151,8 +151,9 @@ test('Skip Episode while the next one is being prepared or shown as Up Next pass
 test('Skip Episode chooses by the clock of now, not of the end of what is skipped', async (t) => {
   const { h, play } = await playing(t);
   await h.block(FERRY, MONDAY, '12:00-13:00');
-  h.at(`${MONDAY} 11:56`);
+  h.at(`${MONDAY} 11:44`);
   await h.beat(play.playId);
+  // In 7 minutes hardly any of another episode would fit in the block.
   assert.equal((await h.play(play.playId, false, 7 * MINUTE)).show, 'Ferry Lane');
   await h.post('/api/skip', { playId: play.playId });
   assert.equal(named(await h.play(play.playId)), 'The Lamp Makers 1x2');
@@ -172,7 +173,7 @@ test('an episode that ends by itself just after the click does not cost the next
 test('Switch Now leaves what plays for the block that is on by now', async (t) => {
   const { h, play } = await playing(t);
   await h.block(FERRY, MONDAY, '12:00-13:00');
-  h.at(`${MONDAY} 11:59`);
+  h.at(`${MONDAY} 11:45`);
   await h.beat(play.playId);
   assert.equal((await h.post('/api/switch', {})).status, 409);
   h.at(`${MONDAY} 12:01`);
@@ -212,9 +213,10 @@ test('Switch Now during the hunt for the next episode goes to the edited block, 
 test('Switch Now right after an episode began leaves it, though no heartbeat told of it yet', async (t) => {
   const { h, play } = await playing(t);
   await h.block(FERRY, MONDAY, '12:00-13:00');
-  h.at(`${MONDAY} 11:59`);
+  h.at(`${MONDAY} 11:47`);
   await h.event(play.playId, 'ended');
   const second = await h.play(play.playId);
+  h.at(`${MONDAY} 11:59`);
   h.later(50 / 60);
   await h.beat(null, { state: 'loading' });
   h.later(2 / 60);

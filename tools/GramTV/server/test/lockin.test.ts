@@ -403,7 +403,7 @@ test('a check that takes too long cannot tell: the others go on, it is asked aga
   const h = await ready(t, { checkHuntMs: 200 });
   for (const episode of [1, 2]) h.hub.episode(`${LAMPS.id}:1:${episode}`, 'endless');
   await h.block(LAMPS, TUESDAY, '09:00-10:00');
-  await h.block(FERRY, TUESDAY, '10:00-10:20');
+  await h.block(FERRY, TUESDAY, '10:30-10:50');
   await h.block(LAMPS, TUESDAY, '11:00-11:20');
   await lockIn(h);
   await until(async () => (await status(h)).standing === 'slow');

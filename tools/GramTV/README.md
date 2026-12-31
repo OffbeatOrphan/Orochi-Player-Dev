@@ -43,7 +43,7 @@ It starts now, and with the computer from then on. Then open `http://<that compu
 
 `gramtv.sh install` keeps the first two for the service.
 
-The state file, `state.json` in that folder, holds everything: the install link (a key: only its owner can read the file), the shows with their episodes, the blocks, the safety net, what the cards say, which episode comes next, and what Lock In found out. Blocks that are over for a year are dropped. Under `settings` it has every limit and pause, such as `huntMs`, the longest hunt for one episode of the TV, and `checkHuntMs`, that of a check. To change one: stop the server, edit the file, start it.
+The state file, `state.json` in that folder, holds everything: the install link (a key: only its owner can read the file), the shows with their episodes, the blocks, the safety net, what the cards say, which episode comes next, and what Lock In found out. Blocks that are over for 8 weeks are dropped. Under `settings` it has every limit and pause, such as `huntMs`, the longest hunt for one episode of the TV, and `checkHuntMs`, that of a check. To change one: stop the server, edit the file, start it.
 
 ### Who can use it
 

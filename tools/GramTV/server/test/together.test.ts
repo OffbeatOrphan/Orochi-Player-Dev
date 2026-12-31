@@ -65,7 +65,7 @@ test('a show of the safety net never uses up the episodes of a locked block', as
   for (const episode of [1, 2, 3]) h.hub.episode(`${HARBOR.id}:1:${episode}`, 'fails');
   const instead = await h.watch(night.playId);
   assert.equal(named(instead), 'Ferry Lane 1x1');
-  assert.deepEqual((await left(h)).slice(1), ['The Lamp Makers locked 1x1 1x2 1x3', 'Ferry Lane locked 1x1 1x2 1x3']);
+  assert.deepEqual((await left(h)).slice(1), ['The Lamp Makers locked 1x1 1x2', 'Ferry Lane locked 1x1 1x2 1x3']);
   h.at(`${MONDAY} 13:00`);
   const lamps = await h.watch(instead.playId);
   assert.equal(named(lamps), 'The Lamp Makers 1x1');

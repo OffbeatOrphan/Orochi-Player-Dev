@@ -5,7 +5,7 @@ import { addDays, dateOf } from './clock.ts';
 import type { Clock } from './clock.ts';
 import type { Listed } from './copy.ts';
 import type { Hub, HubProblem, Hunt } from './hub.ts';
-import { blockAt, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
+import { blockFor, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
 import type { EpisodeNumber, Turn } from './schedule.ts';
 import type { State, Store } from './store.ts';
 import type { Subtitles } from './subtitles.ts';
@@ -73,6 +73,8 @@ export interface PlaybackState {
   owed: string | null;
   /** The blocks of yesterday and today whose show played. */
   shown: string[];
+  /** The Must-See block that went by while an episode before it was still on, and is next. */
+  late: string | null;
   /** The episode the Hub went silent on, and how often in a row. */
   silent: (EpisodeNumber & { showId: string; count: number }) | null;
   /** The newest problems, oldest first. */
@@ -91,6 +93,9 @@ const ROWS_KEPT = 20;
 const PROBLEMS_KEPT = 20;
 /** In a row, and the thing is given up: Fails of a show, silences of the Hub on an episode, falls of the TV app over it. */
 const MOST_TRIES = 3;
+
+/** No episode is longer than this, with its break. */
+const LONGEST_MS = 3 * 60 * 60_000;
 
 const HUB_PROBLEMS = {
   away: 'Codename: Kaiju did not answer.',
@@ -130,6 +135,7 @@ export class Playback {
     const { prepareMs, upNextMs, welcomeMs } = this.#store.state.settings;
     const moment = this.#clock.now() + Math.min(inMs, Math.max(prepareMs + upNextMs, welcomeMs));
     if (wake) this.#woke(moment);
+    else if (after !== null) this.#wentBy(moment);
 
     const offered = this.offered;
     if (offered && (this.#isStale(offered) || !this.#fits(offered, wake ? moment : null))) this.drop();
@@ -267,11 +273,31 @@ export class Playback {
   #inTurn(moment: number, { owed = true } = {}): Choice[] {
     const { state } = this.#store;
     const net = state.safetyNet.map((showId): Choice => ({ showId, blockId: null, why: 'safety-net' }));
-    const catchUp = owed ? this.#catchUp() : [];
-    const block = blockAt(state, moment);
+    const catchUp = [...(owed ? this.#catchUp() : []), ...this.#late()];
+    const block = blockFor(state, moment);
     if (!block) return [...catchUp, ...net];
     const own: Choice = { showId: block.showId, blockId: block.id, why: 'block' };
     return [...catchUp, ...(this.#row(own)?.broken ? [...net, own] : [own, ...net])];
+  }
+
+  /** A Must-See block that was over before a long episode was: it is on now, late but not lost. */
+  #late(): Choice[] {
+    const { blocks, playback } = this.#store.state;
+    const late = blocks.find(({ id }) => id === playback.late && !playback.shown.includes(id));
+    if (!late) return [];
+    const choice: Choice = { showId: late.showId, blockId: late.id, why: 'block' };
+    return this.#row(choice)?.broken ? [] : [choice];
+  }
+
+  /** Looks for such a block when the TV asks what comes after an episode. */
+  #wentBy(moment: number): void {
+    const { blocks, playback } = this.#store.state;
+    const last = playback.plays.findLast(({ before }) => before !== null);
+    if (!last || moment - last.playsAt > LONGEST_MS) return;
+    const [late] = blocks
+      .filter((block) => block.mustSee && !playback.shown.includes(block.id) && endsAt(block) > last.playsAt && endsAt(block) <= moment)
+      .sort((a, b) => startsAt(a) - startsAt(b));
+    if (late && late.id !== playback.late) this.#store.note(({ playback }) => (playback.late = late.id));
   }
 
   #catchUp(): Choice[] {
@@ -304,6 +330,8 @@ export class Playback {
    */
   #woke(moment: number): void {
     const { blocks, playback } = this.#store.state;
+    // Turned on anew, only the catch-up of the day counts.
+    if (playback.late !== null) this.#store.note(({ playback }) => (playback.late = null));
     const now = this.#clock.now();
     const today = dateOf(now);
     const ofToday = blocks.filter((block) => block.date === today);
@@ -460,8 +488,8 @@ export class Playback {
       this.#use(state, play);
       playback.silent = null;
       update(playback, play.playId, { status: 'started', at: this.#clock.now(), before: takeRow(playback, play) });
-      if (play.why === 'catch-up') playback.owed = null;
-      if (play.why === 'block') playback.shown.push(play.blockId!);
+      if (play.blockId !== null && playback.owed === play.blockId) playback.owed = null;
+      if (play.blockId !== null) playback.shown.push(play.blockId);
       playback.shown = playback.shown.filter((id) => blocks.some((block) => block.id === id && block.date >= yesterday));
     });
   }
