@@ -139,6 +139,15 @@ test('one for the same release fits: by the title inside the file', async (t) =>
   assert.match(await text(h, await h.play()), /^1\n00:00:02,000 /);
 });
 
+test('a Matroska file with a SeekHead reference before SegmentInfo still reads its duration and title', async (t) => {
+  const mkv = film({ minutes: 20.5, title: at('BluRay.x264-FIR') });
+  const seekHead = Buffer.from('114d9b748b4dbb8953ab841549a96653ac821003', 'hex');
+  const withSeekHead = Buffer.concat([seekHead, mkv.subarray(0, mkv.length - seekHead.length)]);
+  const h = await withList(t, [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '210 KB' }], withSeekHead);
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt({ late: 9 }) }, { name: at('720p.BDRip-FIR'), text: srt() });
+  assert.match(await text(h, await h.play()), /^1\n00:00:02,000 /);
+});
+
 test('nothing goes to the TV when nothing shows that it fits', async (t) => {
   const either = [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '215 KB' }];
   const unsaid = [{ name: OAK, size: '210 KB' }, { name: at('BluRay.x264-FIR'), size: '4 GB (season pack)' }];

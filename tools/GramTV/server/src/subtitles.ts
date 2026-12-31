@@ -34,7 +34,7 @@ const BECAUSE = { file: 'its file', release: 'its release', agreement: 'several 
 const MOST_KEPT = 10;
 const LIST_LIMIT = 4 * 1024 * 1024;
 const TEXT_LIMIT = 1024 * 1024;
-const MOST_READ = 6;
+const MOST_READ = 10;
 const MOST_CLAIMING = 4;
 
 export class Subtitles {
@@ -83,7 +83,7 @@ export class Subtitles {
     if (before) return before;
 
     const releases = releasesOf(file, listed, play);
-    const kinds = new Set(releases.map(({ kind }) => kind));
+    const kinds = dominantKinds(releases);
     const offers = await this.#offers(play, file, releases, stop);
     const fit = choose(await this.#read(toRead(offers, kinds), stop, limit), file?.length ?? null, kinds);
     if (stop.aborted) return null;
@@ -131,6 +131,21 @@ export class Subtitles {
     );
     return read.filter((candidate) => candidate !== null);
   }
+}
+
+/** Known release kinds of the file. Drops null kinds, and picks a clear majority (>= 75%) over stray outliers. */
+function dominantKinds(releases: Release[]): Set<Release['kind']> {
+  const counts = new Map<NonNullable<Release['kind']>, number>();
+  let total = 0;
+  for (const { kind } of releases) {
+    if (kind === null) continue;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    total++;
+  }
+  for (const [kind, count] of counts) {
+    if (count * 4 >= total * 3) return new Set([kind]);
+  }
+  return new Set(counts.keys());
 }
 
 /** The few that are worth reading: those with a claim, and others to hold them against, each from another group first. */

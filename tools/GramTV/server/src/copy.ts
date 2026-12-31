@@ -118,30 +118,33 @@ function hashOf(first: Buffer, last: Buffer, bytes: number): string {
 /** The length and the title in the head of a Matroska file (`.mkv`), which nearly all copies are. */
 function headOf(start: Buffer): { length: number | null; title: string } {
   const head = { length: null as number | null, title: '' };
-  const info = start.indexOf('1549a966', 0, 'hex');
-  if (info < 0) return head;
-  let unit = 1_000_000;
-  let ticks = 0;
-  const whole = sizeAt(start, info + 4);
-  if (!whole) return head;
-  const end = Math.min(start.length, whole.next + whole.value);
-  for (let at = whole.next; at < end; ) {
-    // An element's number is as long as its first byte says, and so is its size.
-    const idSpan = sizeAt(start, at);
-    if (!idSpan) break;
-    const id = start.toString('hex', at, idSpan.next);
-    const body = sizeAt(start, idSpan.next);
-    if (!body || body.next + body.value > start.length) break;
-    const { value, next } = body;
-    const data = start.subarray(next, next + value);
-    if (id === '2ad7b1' && value > 0 && value <= 6) unit = data.readUIntBE(0, value);
-    if (id === '4489' && value === 4) ticks = data.readFloatBE();
-    if (id === '4489' && value === 8) ticks = data.readDoubleBE();
-    if (id === '7ba9') head.title = textOf(data.toString('utf8'), 300);
-    at = next + value;
+  // Skip SeekID references (`53ab84 1549a966`) inside SeekHead so we parse the real SegmentInfo element.
+  for (let info = start.indexOf('1549a966', 0, 'hex'); info >= 0; info = start.indexOf('1549a966', info + 4, 'hex')) {
+    if (info >= 3 && start[info - 3] === 0x53 && start[info - 2] === 0xab && start[info - 1] === 0x84) continue;
+    let unit = 1_000_000;
+    let ticks = 0;
+    const whole = sizeAt(start, info + 4);
+    if (!whole) continue;
+    const end = Math.min(start.length, whole.next + whole.value);
+    for (let at = whole.next; at < end; ) {
+      // An element's number is as long as its first byte says, and so is its size.
+      const idSpan = sizeAt(start, at);
+      if (!idSpan) break;
+      const id = start.toString('hex', at, idSpan.next);
+      const body = sizeAt(start, idSpan.next);
+      if (!body || body.next + body.value > start.length) break;
+      const { value, next } = body;
+      const data = start.subarray(next, next + value);
+      if (id === '2ad7b1' && value > 0 && value <= 6) unit = data.readUIntBE(0, value);
+      if (id === '4489' && value === 4) ticks = data.readFloatBE();
+      if (id === '4489' && value === 8) ticks = data.readDoubleBE();
+      if (id === '7ba9') head.title = textOf(data.toString('utf8'), 300);
+      at = next + value;
+    }
+    const length = (ticks * unit) / 1_000_000;
+    if (length > 0 && Number.isFinite(length)) head.length = length;
+    if (head.length !== null || head.title) break;
   }
-  const length = (ticks * unit) / 1_000_000;
-  if (length > 0 && Number.isFinite(length)) head.length = length;
   return head;
 }
 

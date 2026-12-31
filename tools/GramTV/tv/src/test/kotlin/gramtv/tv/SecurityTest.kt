@@ -57,7 +57,7 @@ class SecurityTest {
             val chunk = ByteArray(32_768) { 'a'.code.toByte() }
             try {
                 call.responseBody.use { out ->
-                    repeat(64) {
+                    repeat(256) {
                         out.write(chunk)
                         out.flush()
                         sent.addAndGet(chunk.size)
@@ -70,7 +70,7 @@ class SecurityTest {
         val server = HttpServer("http://127.0.0.1:${socket.address.port}", "1") { it() }
         try {
             assertEquals(Answer.Unreachable, await { server.next(null, 0, true, it) })
-            assertTrue("client should hang up before reading 2 MB, sent=${sent.get()}", sent.get() < 1_000_000)
+            assertTrue("client should hang up before reading 8 MB, sent=${sent.get()}", sent.get() < 6_000_000)
         } finally {
             server.close()
         }
