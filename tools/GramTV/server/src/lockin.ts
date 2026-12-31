@@ -1,12 +1,12 @@
-// Lock In: checks in the background that Codename: Kaiju has something to play for a schedule. Slowly, as each check
-// costs searches at the indexers, and those refuse when they are asked too fast. The Hub then says that there is nothing,
-// so that answer is never believed for long.
+// Lock In: checks in the background that Codename: Kaiju has something to play for a schedule, like somebody who presses
+// play on one episode after the other. With a rest after each, as a check costs searches at the indexers, and those
+// refuse when they are asked too fast. The Hub then says that there is nothing, so that is never believed for long.
 import { isDeepStrictEqual } from 'node:util';
 
 import type { Clock } from './clock.ts';
 import type { Hub, HubEpisode, HubProblem } from './hub.ts';
 import { ahead, checkKey, endsAt, hasNothing, isFresh } from './schedule.ts';
-import type { Block, Check } from './schedule.ts';
+import type { Ahead, Block, Check } from './schedule.ts';
 import type { State, Store } from './store.ts';
 
 export interface LockInState {
@@ -14,14 +14,22 @@ export interface LockInState {
   asked: string[];
   /** What the checks found, by episode. */
   checks: Record<string, Check>;
-  /** When a show that had nothing at all is looked at again, for as long as a block of it is still to come. */
-  again: Record<string, number>;
+  /** The shows that had nothing to play, by show, for as long as a block of them is still to come. */
+  looks: Record<string, Look>;
+}
+
+/** Such a show is looked at again and again, a few episodes each time. */
+export interface Look {
+  /** When the next one is. */
+  at: number;
+  /** What the newest one asks for, as the keys of `checks`. */
+  asks: string[];
 }
 
 export interface Progress {
   running: boolean;
-  /** Why it stands still for now. It goes on by itself. */
-  standing: 'tv' | HubProblem | null;
+  /** Why it stands still for now: `slow` when all that is left took too long the last time. It goes on by itself. */
+  standing: 'tv' | HubProblem | 'slow' | null;
   /** Episodes, of all blocks that were asked for. */
   checked: number;
   total: number;
@@ -31,8 +39,10 @@ export interface Progress {
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
-/** After so many empty answers in a row the other shows go first. */
-const MOST_EMPTY = 10;
+/** The episodes of one look at a show that had nothing. */
+const LOOKS_AT = 10;
+/** When an episode that took too long is asked for again. After that it waits twice as long each time. */
+const LATER = 10 * 60_000;
 /** The newest checks that say how long one takes. */
 const TIMED = 9;
 
@@ -43,10 +53,10 @@ export class LockIn {
   #working = false;
   #closed = false;
   #pause: NodeJS.Timeout | undefined;
-  /** The empty answers in a row, by show. */
-  readonly #empty = new Map<string, number>();
-  /** How long the newest checks took. */
-  #took: number[] = [];
+  /** The episodes that took too long, by their key: until when they wait, and for how long. */
+  readonly #slow = new Map<string, { until: number; wait: number }>();
+  /** How long the newest checks took, and how often the rest was that came after each. */
+  #took: { ms: number; rests: number }[] = [];
 
   constructor(store: Store, clock: Clock, hub: Hub) {
     this.#store = store;
@@ -57,9 +67,8 @@ export class LockIn {
   /** Begins with these blocks, or takes them along when it is under way. */
   start(ids: string[]): void {
     const { running } = this.progress();
-    this.#store.change((state) => {
-      for (const showId of open(state, ids, running)) delete state.lockIn.again[showId];
-    });
+    this.#store.change((state) => open(state, ids, running, this.#clock.now(), HOUR));
+    this.#slow.clear();
     this.goOn();
   }
 
@@ -88,11 +97,16 @@ export class LockIn {
   }
 
   /** One check that somebody asked for. What it finds counts for Lock In too. */
-  async check(episode: HubEpisode): Promise<boolean | HubProblem> {
+  async check(episode: HubEpisode): Promise<boolean | 'unknown' | HubProblem> {
     const available = await this.#hub.available(episode);
-    if (typeof available === 'boolean') {
-      this.#empty.set(episode.showId, available ? 0 : (this.#empty.get(episode.showId) ?? 0) + 1);
-      this.#store.note((state) => record(state, episode, available, this.#clock.now()));
+    const key = checkKey(episode.showId, episode);
+    const now = this.#clock.now();
+    if (available === 'unknown') {
+      const wait = (this.#slow.get(key)?.wait ?? LATER / 2) * 2;
+      this.#slow.set(key, { until: now + wait, wait });
+    } else if (typeof available === 'boolean') {
+      this.#slow.delete(key);
+      this.#store.note((state) => record(state, episode, available, now));
     }
     return available;
   }
@@ -102,17 +116,22 @@ export class LockIn {
     const now = this.#clock.now();
     const plan = ahead(state, now);
     const progress: Progress = { running: false, standing: null, checked: 0, total: 0, leftMs: null };
+    let isSlow = true;
     for (const block of state.blocks.filter(({ id }) => state.lockIn.asked.includes(id))) {
       const episodes = plan.get(block.id) ?? [];
       progress.total += block.lock?.episodes.length ?? episodes.length;
       progress.checked += block.lock?.episodes.length ?? episodes.filter(({ checked }) => checked).length;
-      progress.running ||= isWaiting(state, block, now);
+      if (!isWaiting(state, block, now)) continue;
+      progress.running = true;
+      isSlow &&= episodes.every((episode) => episode.checked || this.#waits(block, episode, now));
     }
     if (progress.running) {
-      progress.standing = this.#hub.busyForTv ? 'tv' : this.#hub.problem;
+      progress.standing = this.#hub.busyForTv ? 'tv' : (this.#hub.problem ?? (isSlow ? 'slow' : null));
+      const count = this.#took.length;
       // The one in the middle, as a check that waited for the TV says nothing.
-      const usual = this.#took.toSorted((a, b) => a - b)[Math.floor(this.#took.length / 2)];
-      if (usual !== undefined) progress.leftMs = (progress.total - progress.checked) * (usual + state.settings.checkPauseMs);
+      const usual = this.#took.map(({ ms }) => ms).sort((a, b) => a - b)[Math.floor(count / 2)];
+      const rests = this.#took.reduce((sum, { rests }) => sum + rests, 0) / count;
+      if (usual !== undefined) progress.leftMs = (progress.total - progress.checked) * (usual + rests * state.settings.checkPauseMs);
     }
     return progress;
   }
@@ -122,33 +141,39 @@ export class LockIn {
     clearTimeout(this.#pause);
   }
 
-  /** One check. It gives the pause until the next one, `null` when all is done. */
+  /** One check. It gives the rest until the next one, `null` when all is done. */
   async #step(): Promise<number | null> {
     this.#lookAgain();
     const episode = this.#settle();
-    const { retryMs, checkPauseMs } = this.#store.state.settings;
     if (episode) {
       const began = this.#clock.now();
       const available = await this.check(episode);
+      const { retryMs, checkPauseMs } = this.#store.state.settings;
       // The Hub is away, which says nothing about the episode.
-      if (typeof available !== 'boolean') return Math.max(checkPauseMs, retryMs);
-      this.#took = [...this.#took, this.#clock.now() - began].slice(-TIMED);
-      if (this.#settle()) return checkPauseMs;
+      if (typeof available !== 'boolean' && available !== 'unknown') return Math.max(checkPauseMs, retryMs);
+      const rests = available === true ? 1 : 2;
+      this.#took = [...this.#took, { ms: this.#clock.now() - began, rests }].slice(-TIMED);
+      if (this.#settle()) return rests * checkPauseMs;
     }
-    // A show that had nothing has its next look by the clock.
-    return Object.keys(this.#store.state.lockIn.again).length ? retryMs : null;
+    // What took too long, and a show that had nothing, have their next turn by the clock.
+    const { state } = this.#store;
+    const isOpen = state.blocks.some((block) => isWaiting(state, block, this.#clock.now()));
+    return isOpen || Object.keys(state.lockIn.looks).length ? state.settings.retryMs : null;
+  }
+
+  /** Whether an episode took too long and has to wait for its next turn. */
+  #waits({ showId }: Block, episode: Ahead, now: number): boolean {
+    return (this.#slow.get(checkKey(showId, episode))?.until ?? 0) > now;
   }
 
   /** Opens the flagged blocks whose show has its next look now. The one after that is a day later. */
   #lookAgain(): void {
     const { state } = this.#store;
     const now = this.#clock.now();
-    const due = flagged(state, now).filter(({ showId }) => (state.lockIn.again[showId] ?? Infinity) <= now);
+    const due = flagged(state, now).filter(({ showId }) => (state.lockIn.looks[showId]?.at ?? Infinity) <= now);
     if (!due.length) return;
     const { running } = this.progress();
-    this.#store.note((state) => {
-      for (const showId of open(state, due.map(({ id }) => id), running)) state.lockIn.again[showId] = now + DAY;
-    });
+    this.#store.note((state) => open(state, due.map(({ id }) => id), running, now, DAY));
   }
 
   /** Locks every block whose episodes are all checked, and gives the episode that is to be checked next. */
@@ -156,14 +181,17 @@ export class LockIn {
     const { state } = this.#store;
     const now = this.#clock.now();
     const done: Block[] = [];
-    /** The first one of each show, the soonest show first. What comes after it in its show hangs on its answer. */
-    const missing = new Map<string, HubEpisode>();
+    let next: HubEpisode | null = null;
+    /** What comes after such an episode in its show hangs on its answer. */
+    const undecided = new Set<string>();
     for (const [id, episodes] of ahead(state, now)) {
       const block = state.blocks.find((block) => block.id === id)!;
-      if (!isWaiting(state, block, now) || missing.has(block.showId)) continue;
-      const unknown = episodes.find(({ checked }) => !checked);
-      if (unknown) {
-        missing.set(block.showId, { showId: block.showId, season: unknown.season, episode: unknown.episode });
+      if (!isWaiting(state, block, now) || undecided.has(block.showId)) continue;
+      const missing = episodes.filter(({ checked }) => !checked);
+      if (missing.length) {
+        const unknown = missing.find((episode) => !this.#waits(block, episode, now));
+        if (unknown) undecided.add(block.showId);
+        if (unknown) next ??= { showId: block.showId, season: unknown.season, episode: unknown.episode };
         continue;
       }
       const planned = episodes.map(({ season, episode, title }) => ({ season, episode, title, used: false }));
@@ -175,21 +203,20 @@ export class LockIn {
       });
     }
     this.#planLooks(now);
-    const turns = ({ showId }: HubEpisode) => Math.floor((this.#empty.get(showId) ?? 0) / MOST_EMPTY);
-    return [...missing.values()].sort((a, b) => turns(a) - turns(b))[0] ?? null;
+    return next;
   }
 
   /** A show that was just flagged has its first look in an hour, and one without a block to come has none any more. */
   #planLooks(now: number): void {
     const { state } = this.#store;
-    const old = state.lockIn.again;
-    const again: Record<string, number> = {};
-    for (const { showId } of flagged(state, now)) again[showId] = old[showId] ?? now + HOUR;
+    const old = state.lockIn.looks;
+    const looks: Record<string, Look> = {};
+    for (const { showId } of flagged(state, now)) looks[showId] = old[showId] ?? { at: now + HOUR, asks: [] };
     for (const block of state.blocks) {
-      const at = old[block.showId];
-      if (at !== undefined && isWaiting(state, block, now)) again[block.showId] = at;
+      const look = old[block.showId];
+      if (look && isWaiting(state, block, now)) looks[block.showId] = look;
     }
-    if (!isDeepStrictEqual(again, old)) this.#store.note((state) => (state.lockIn.again = again));
+    if (!isDeepStrictEqual(looks, old)) this.#store.note((state) => (state.lockIn.looks = looks));
   }
 }
 
@@ -198,18 +225,31 @@ function flagged(state: State, now: number): Block[] {
   return state.blocks.filter((block) => block.lock?.nothing && endsAt(block) > now);
 }
 
-/** Puts blocks on the list of what is to be done. Gives the shows that had nothing: they are asked for anew. */
-function open(state: State, ids: string[], isRunning: boolean): Set<string> {
+/** Puts blocks on the list of what is to be done. A show that had nothing has a look now, and its next one after `wait`. */
+function open(state: State, ids: string[], isRunning: boolean, now: number, wait: number): void {
   const { lockIn } = state;
-  const nothing = new Set<string>();
   lockIn.asked = [...new Set([...(isRunning ? lockIn.asked : []), ...ids])];
+  const shows = new Set<string>();
   for (const block of state.blocks.filter(({ id }) => ids.includes(id))) {
-    if (block.lock?.nothing) nothing.add(block.showId);
     delete block.lock;
+    shows.add(block.showId);
   }
-  const kept = Object.entries(lockIn.checks).filter(([key, { available }]) => available || !nothing.has(key.split(':')[0]!));
-  lockIn.checks = Object.fromEntries(kept);
-  return nothing;
+  for (const showId of shows) {
+    if (!lockIn.looks[showId]) continue;
+    delete lockIn.looks[showId];
+    const keys = longestNotAsked(state, showId);
+    // Something can have turned up since, for another block.
+    if (keys.some((key) => lockIn.checks[key]?.available && isFresh(lockIn.checks[key], now))) continue;
+    const asks = keys.slice(0, LOOKS_AT);
+    for (const key of asks) delete lockIn.checks[key];
+    lockIn.looks[showId] = { at: now + wait, asks };
+  }
+}
+
+/** The episodes of a show, first those that were passed over, then those whose answer is the oldest. */
+function longestNotAsked({ shows, lockIn }: State, showId: string): string[] {
+  const keys = shows[showId]!.episodes.map((episode) => checkKey(showId, episode));
+  return keys.sort((a, b) => (lockIn.checks[a]?.at ?? 0) - (lockIn.checks[b]?.at ?? 0));
 }
 
 /** Whether Lock In still has to do a block. */
@@ -218,6 +258,8 @@ export function isWaiting(state: State, block: Block, now: number): boolean {
 }
 
 function record({ lockIn }: State, episode: HubEpisode, available: boolean, now: number): void {
-  const kept = Object.entries(lockIn.checks).filter(([, check]) => isFresh(check, now));
+  if (available) delete lockIn.looks[episode.showId];
+  // A show that had nothing keeps its old answers: they say whose turn it is in its next look.
+  const kept = Object.entries(lockIn.checks).filter(([key, check]) => isFresh(check, now) || lockIn.looks[key.split(':')[0]!]);
   lockIn.checks = { ...Object.fromEntries(kept), [checkKey(episode.showId, episode)]: { available, at: now } };
 }

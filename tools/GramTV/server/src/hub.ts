@@ -167,14 +167,19 @@ export class Hub {
     }
   }
 
-  /** Whether there is anything to play for an episode. It waits for its turn, and for as long as the TV needs the Hub. */
-  async available(episode: HubEpisode): Promise<boolean | HubProblem> {
+  /**
+   * Whether the Hub comes up with a video for an episode, as for somebody who presses play. The video itself is not
+   * opened. It waits for its turn, and for as long as the TV needs the Hub. `unknown`: it took too long to tell.
+   */
+  async available(episode: HubEpisode): Promise<boolean | 'unknown' | HubProblem> {
     return this.#ask(false, async (stop) => {
+      const limit = AbortSignal.timeout(this.#store.state.settings.checkHuntMs);
       try {
-        return (await this.#list(episode, stop)).first !== null;
+        return (await this.#hunt(episode, AbortSignal.any([stop, limit]))).got === 'video';
       } catch (error) {
         if (!(error instanceof NoAnswer)) throw error;
-        return error.problem === 'stopped' ? 'away' : error.problem;
+        // One that made way for the TV is asked again, whatever it gives here.
+        return error.problem === 'stopped' ? 'unknown' : error.problem;
       }
     });
   }

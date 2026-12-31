@@ -11,6 +11,11 @@
 # one, for a try: port 1351, a state folder of its own in XDG_RUNTIME_DIR, and gone when the computer restarts.
 set -euo pipefail
 
+say_and_stop() {
+  echo "$1" >&2
+  exit 1
+}
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME=gramtv
 UNITS="$HOME/.config/systemd/user"
@@ -26,11 +31,6 @@ if [ -n "${GRAMTV_TRY:-}" ]; then
   SCOPE=(--runtime)
 fi
 UNIT="$UNITS/$NAME.service"
-
-say_and_stop() {
-  echo "$1" >&2
-  exit 1
-}
 
 installed() {
   [ -f "$UNIT" ] || say_and_stop "$NAME is not set up here yet: gramtv.sh install"

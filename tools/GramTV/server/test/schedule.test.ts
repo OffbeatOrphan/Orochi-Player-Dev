@@ -199,3 +199,47 @@ test('the break between two episodes counts as time in a block', async (t) => {
   await usual.block(LAMPS, TUESDAY, '09:00-09:54');
   assert.deepEqual(await episodes(usual), ['1x1 1x2 1x3']);
 });
+
+test('a block that is on has an episode for as long as one can still begin in it', async (t) => {
+  const h = await home(t);
+  await h.connect();
+  await h.block(LAMPS, MONDAY, '09:00-09:20');
+  await h.block(LAMPS, TUESDAY, '09:00-09:20');
+  h.at(`${MONDAY} 09:00`);
+  h.later(1 / 60);
+  assert.deepEqual(await episodes(h), ['1x1', '1x2']);
+  h.at(`${MONDAY} 09:19`);
+  assert.deepEqual(await episodes(h), ['1x1', '1x2']);
+  // It begins, and after it the block is over.
+  await h.event((await h.play()).playId, 'started');
+  assert.deepEqual(await episodes(h), ['', '1x2']);
+});
+
+test('the hour that is skipped when the clocks go forward takes no block, nor a copy of one', async (t) => {
+  const h = await home(t);
+  const add = (start: string, end: string) => h.post('/api/blocks', { showId: LAMPS.id, date: '2026-03-08', start, end });
+  for (const [start, end] of [['02:30', '02:50'], ['02:00', '03:00']] as const) {
+    const answer = await add(start, end);
+    assert.equal(answer.status, 400);
+    assert.match(answer.body.error, /clocks go forward/);
+  }
+  assert.equal((await add('01:30', '02:50')).status, 200);
+  await h.block(LAMPS, '2026-03-07', '02:00-03:00');
+  await h.block(FERRY, '2026-03-07', '20:00-21:00');
+  const { blocks } = (await h.get('/api/blocks?from=2026-03-08')).body;
+  const copied = await h.post('/api/copy-day', { from: '2026-03-07', to: ['2026-03-08'], replace: blocks.map(({ id }: Json) => id) });
+  assert.equal(copied.body.copied, 1);
+  assert.deepEqual(await schedule(h, '2026-03-08'), ['2026-03-08 20:00-21:00 Ferry Lane']);
+});
+
+test('what is over stays for a year, to be copied, and then goes with the next thing that is saved', async (t) => {
+  const h = await home(t);
+  await h.block(LAMPS, MONDAY, '09:00-10:00');
+  await h.block(FERRY, TUESDAY, '09:00-10:00');
+  h.at('2027-03-02 08:00');
+  await h.block(FERRY, '2027-03-02', '09:00-10:00');
+  assert.equal((await schedule(h)).length, 3);
+  h.at('2027-03-03 08:00');
+  await h.beat(null);
+  assert.deepEqual(await schedule(h), ['2026-03-03 09:00-10:00 Ferry Lane', '2027-03-02 09:00-10:00 Ferry Lane']);
+});

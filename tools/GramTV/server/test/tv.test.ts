@@ -230,7 +230,7 @@ test('the TV goes first: a check makes way, waits until the episode plays, and i
   const h = await home(t);
   await onAir(h);
   const check = (episode: number) => h.post('/api/check', { showId: FERRY.id, season: 1, episode });
-  h.hub.hold('tt0000002:1:1');
+  const open = h.hub.hold('tt0000002:1:1');
   const first = check(1);
   await until(() => h.hub.asked.length === 1);
   const second = check(2);
@@ -239,7 +239,7 @@ test('the TV goes first: a check makes way, waits until the episode plays, and i
   assert.deepEqual(h.hub.asked, ['tt0000002:1:1', 'tt0000001:1:1']);
   assert.equal((await check(3)).body.state, 'busy');
 
-  h.hub.hold('tt0000002:1:1')();
+  open();
   await h.event(play.playId, 'started');
   assert.equal((await first).body.state, 'available');
   assert.equal((await second).body.state, 'available');

@@ -50,7 +50,7 @@ export interface App {
 }
 
 export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock, site }: Options): Promise<App> {
-  const store = new Store(folder);
+  const store = new Store(folder, clock);
   const hub = new Hub(store);
   const titles = new Titles(store, clock, titlesUrl, site);
   const subtitles = new Subtitles(store, subtitlesUrl, site);

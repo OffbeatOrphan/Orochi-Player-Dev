@@ -497,7 +497,8 @@ test('copy-day scales cleanly without O(N^2) freeze and enforces a block cap', a
   const began = Date.now();
   const res = await h.post('/api/copy-day', { from: '2026-03-03', to });
   assert.equal(res.status, 200);
-  assert.equal(res.body.copied, 3600);
+  // All but the 6 in the hour that is skipped on March 8.
+  assert.equal(res.body.copied, 3594);
   assert.ok(Date.now() - began < 2000, `copy-day of 3600 blocks took ${Date.now() - began}ms`);
 
   // Copying another 60 days (would exceed 5,000 blocks) is cleanly refused with 400.
@@ -654,6 +655,12 @@ test('gramtv.sh rejects newline unit injection and bad ports, and keeps GRAMTV_T
   // Out-of-range ports must be refused.
   assert.throws(() => runSh({ GRAMTV_PORT: '0', GRAMTV_STATE: join(dir, 'state') }));
   assert.throws(() => runSh({ GRAMTV_PORT: '70000', GRAMTV_STATE: join(dir, 'state') }));
+
+  // Without a folder for the try it says so, and does nothing.
+  assert.throws(() => runSh({ GRAMTV_TRY: '1', XDG_RUNTIME_DIR: '' }), (error: { status: number; stderr: string }) => {
+    assert.deepEqual([error.status, error.stderr], [1, 'XDG_RUNTIME_DIR is not set.\n']);
+    return true;
+  });
 
   // GRAMTV_TRY=1 must place its state inside XDG_RUNTIME_DIR, never /tmp.
   runSh({ GRAMTV_TRY: '1' });

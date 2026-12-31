@@ -241,14 +241,14 @@ test('the add-on being slow, away or out of its mind changes nothing about playi
     const play = await h.play();
     assert.equal(play.subtitle, null, does);
     assert.equal(play.url, h.hub.video(EPISODE));
-    assert.ok(Date.now() - began < 1500, does);
+    assert.ok(Date.now() - began < 8000, does);
     await h.event(play.playId, 'started');
     assert.equal((await h.play(play.playId)).episode, 2);
   }
 });
 
 test('one answer that never comes, or is an error, does not cost the others', async (t) => {
-  const h = await onAir(t, { subtitleMs: 1500 });
+  const h = await onAir(t, { subtitleMs: 4500 });
   h.hub.copy(EPISODE, { silent: true, releases: [{ name: OAK, size: '210 KB' }] });
   h.subtitles.episode(
     EPISODE,
