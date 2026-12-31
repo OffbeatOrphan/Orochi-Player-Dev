@@ -84,7 +84,7 @@ Those inside the video always come first, as they are timed to that very copy. T
 3. Pictures inside the video, SDH first.
 4. The server's.
 
-A forced track never stands in for a full one. The server's is only for a video that has none. It comes from OpenSubtitles through the add-on that Stremio uses, chosen by how well it fits the copy being played: the exact file, then the same release group and kind (WEB, Blu-ray, DVD), then the rest. Among those that fit equally well SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
+A forced track never stands in for a full one. The server's is only for a video that has none. It comes from OpenSubtitles through the add-on that Stremio uses, chosen by how well it fits the copy being played: the exact file, then the same release group and kind (WEB, Blu-ray, DVD). One that nothing shows to fit is never used: no subtitles are better than wrong ones. Among those that fit equally well SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
 
 ## What plays
 
