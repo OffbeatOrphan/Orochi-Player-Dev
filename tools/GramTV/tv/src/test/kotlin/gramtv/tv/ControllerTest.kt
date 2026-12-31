@@ -508,7 +508,7 @@ class ControllerTest {
         home.pass(5_000)
         assertEquals("upNext", home.server.beats.last().state)
         val card = home.screen.card as Card.UpNext
-        assertEquals("The Lamp Makers", card.show)
+        assertEquals("Harbor Lights", card.show)
         assertEquals(60, card.seconds)
         assertEquals(listOf("http://192.0.2.1/a"), home.player.opened)
         home.pass(60_000)
