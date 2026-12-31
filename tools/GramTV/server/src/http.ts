@@ -10,9 +10,21 @@ export interface Call {
   query: URLSearchParams;
   /** The JSON object that was sent, empty for a GET. */
   body: Record<string, unknown>;
+  /** What stands in the place of the `*` of a route, as it was sent. */
+  last: string;
 }
 
-/** By method and path, as `POST /api/blocks`. What one gives is the JSON of the answer. */
+/** Given by a route whose answer is no JSON. */
+export class Text {
+  readonly type: string;
+  readonly data: Buffer;
+  constructor(type: string, data: Buffer) {
+    this.type = type;
+    this.data = data;
+  }
+}
+
+/** By method and path, as `POST /api/blocks`; its last part can be `*`, for any. What one gives is the JSON of the answer. */
 export type Routes = Record<string, (call: Call) => unknown>;
 
 /** Thrown for an answer that says no. The page shows `message` as it is. */
@@ -49,10 +61,13 @@ export function webServer(routes: Routes, webFolder: string): Server {
       const url = checkedUrl(request);
       const file = request.method === 'GET' || request.method === 'HEAD' ? files.get(url.pathname) : undefined;
       if (file) return send(response, 200, file.type, file.data);
-      const handler = handlers.get(`${request.method} ${url.pathname}`);
+      const [, folder, last = ''] = /^(.*\/)([^/]*)$/.exec(url.pathname) ?? [];
+      const handler = handlers.get(`${request.method} ${url.pathname}`) ?? handlers.get(`${request.method} ${folder}*`);
       if (!handler) throw new Refusal(404, 'There is nothing here.');
       const body = request.method === 'GET' ? {} : await readBody(request);
-      sendJson(response, 200, await handler({ query: url.searchParams, body }));
+      const answer = await handler({ query: url.searchParams, body, last });
+      if (answer instanceof Text) send(response, 200, answer.type, answer.data);
+      else sendJson(response, 200, answer);
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof Refusal) return sendJson(response, error.status, { error: error.message });

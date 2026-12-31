@@ -22,6 +22,8 @@ export interface Settings {
   /** One answer of the Hub: a list, and a step of the way to a video. */
   listMs: number;
   stepMs: number;
+  /** The longest a video that is ready is held up by the search for its subtitle. */
+  subtitleMs: number;
   /** How long an episode that is ready waits for the TV to start it. */
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
@@ -53,6 +55,7 @@ const FRESH: State = {
     huntMs: 3 * MINUTE,
     listMs: 2 * MINUTE,
     stepMs: 90 * SECOND,
+    subtitleMs: 3 * SECOND,
     unstartedMs: 10 * MINUTE,
     restMs: 10 * MINUTE,
   },

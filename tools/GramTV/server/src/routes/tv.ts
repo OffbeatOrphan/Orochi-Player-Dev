@@ -4,6 +4,7 @@ import { textOf } from '../ask.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
 import type { TvEvent } from '../playback.ts';
+import { subtitlePath } from './subtitles.ts';
 
 const EVENTS: readonly unknown[] = ['started', 'ended', 'failed'] satisfies TvEvent[];
 
@@ -21,8 +22,10 @@ export function tvRoutes({ store, playback }: Parts): Routes {
       const { retryMs, preparingMs } = store.state.settings;
       if (next.state === 'waiting') return { state: 'waiting', retryMs, settings: settings() };
       if (next.state === 'preparing') return { ...next, retryMs: preparingMs, settings: settings() };
-      const { playId, show, season, episode, title, url } = next.play;
-      return { state: 'ready', play: { playId, show, season, episode, title, url }, settings: settings() };
+      const { playId, show, season, episode, title, url, subtitle: kept } = next.play;
+      // One that was made ready by an older version has no word of it.
+      const subtitle = kept ? { url: subtitlePath(playId), hearingImpaired: kept.hearingImpaired } : null;
+      return { state: 'ready', play: { playId, show, season, episode, title, url, subtitle }, settings: settings() };
     },
 
     'POST /api/tv/event': ({ body: { playId, event, reason } }) => {

@@ -10,7 +10,12 @@ export interface HubEpisode extends EpisodeNumber {
 /** Why nothing can be asked right now. It never says anything about an episode. */
 export type HubProblem = 'no-link' | 'away' | 'refused';
 
-export type Hunt = { got: 'video'; url: string } | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
+/** A video that plays. */
+export interface HubVideo {
+  url: string;
+}
+
+export type Hunt = ({ got: 'video' } & HubVideo) | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
 
 const ADDON_ID = 'com.codenamekaiju.addon';
 const MANIFEST = '/manifest.json';

@@ -6,6 +6,7 @@ import type { Hub, Hunt } from './hub.ts';
 import { blockAt, nextEpisode, pass } from './schedule.ts';
 import type { Turn } from './schedule.ts';
 import type { Store } from './store.ts';
+import type { KeptSubtitle, Subtitles } from './subtitles.ts';
 import type { Episode, Titles } from './titles.ts';
 
 /** One showing of one episode on the TV. */
@@ -21,6 +22,8 @@ export interface Play extends Turn, Episode {
   status: 'preparing' | 'ready' | 'started' | 'ended' | 'failed' | 'dropped';
   /** Where the TV finds the video, once ready. It holds the install link's key. */
   url: string | null;
+  /** For a video that has none itself. */
+  subtitle: KeptSubtitle | null;
   /** Why it failed, in plain words. */
   reason: string | null;
   /** When its status last changed. */
@@ -46,14 +49,16 @@ export class Playback {
   readonly #clock: Clock;
   readonly #hub: Hub;
   readonly #titles: Titles;
+  readonly #subtitles: Subtitles;
   /** The hunt that is under way for the Play that is being prepared. */
   #hunting: { playId: string; stop: AbortController } | null = null;
 
-  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles) {
+  constructor(store: Store, clock: Clock, hub: Hub, titles: Titles, subtitles: Subtitles) {
     this.#store = store;
     this.#clock = clock;
     this.#hub = hub;
     this.#titles = titles;
+    this.#subtitles = subtitles;
   }
 
   /** What to play once the Play `after` is over, or now. It answers at once and prepares in the background. */
@@ -126,6 +131,7 @@ export class Playback {
       ...episode,
       status: 'preparing',
       url: null,
+      subtitle: null,
       reason: null,
       at: this.#clock.now(),
     };
@@ -152,16 +158,17 @@ export class Playback {
   #hunt(play: Play): void {
     const stop = new AbortController();
     this.#hunting = { playId: play.playId, stop };
-    void this.#hub.hunt(play, stop.signal).then((hunt) => {
+    void this.#hub.hunt(play, stop.signal).then(async (hunt) => {
+      const subtitle = hunt.got === 'video' ? await this.#subtitles.find(play, hunt, stop.signal) : null;
       if (this.#hunting?.playId !== play.playId) return;
       this.#hunting = null;
-      this.#found(play, hunt);
+      this.#found(play, hunt, subtitle);
     });
   }
 
-  #found(play: Play, hunt: Hunt): void {
+  #found(play: Play, hunt: Hunt, subtitle: KeptSubtitle | null): void {
     if (hunt.got === 'video') {
-      const ready = { status: 'ready', url: hunt.url, at: this.#clock.now() } as const;
+      const ready = { status: 'ready', url: hunt.url, subtitle, at: this.#clock.now() } as const;
       this.#store.note((state) => update(state.playback, play.playId, ready));
     } else if (hunt.got === 'fail') {
       this.#record(play, 'failed', hunt.reason);

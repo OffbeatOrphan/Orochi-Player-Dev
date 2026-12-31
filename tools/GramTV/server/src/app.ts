@@ -8,8 +8,10 @@ import { Hub } from './hub.ts';
 import { Playback } from './playback.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { subtitleRoutes } from './routes/subtitles.ts';
 import { tvRoutes } from './routes/tv.ts';
 import { Store } from './store.ts';
+import { Subtitles } from './subtitles.ts';
 import { Titles } from './titles.ts';
 
 export interface Options {
@@ -20,6 +22,7 @@ export interface Options {
   /** The address to listen at. Without one, the whole home network can ask. */
   host?: string;
   titlesUrl: string;
+  subtitlesUrl: string;
   clock: Clock;
 }
 
@@ -28,6 +31,7 @@ export interface Parts {
   clock: Clock;
   hub: Hub;
   titles: Titles;
+  subtitles: Subtitles;
   playback: Playback;
 }
 
@@ -36,14 +40,16 @@ export interface App {
   stop(): Promise<void>;
 }
 
-export async function start({ folder, port, host, titlesUrl, clock }: Options): Promise<App> {
+export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock }: Options): Promise<App> {
   const store = new Store(folder);
   const hub = new Hub(store);
   const titles = new Titles(store, clock, titlesUrl);
-  const playback = new Playback(store, clock, hub, titles);
-  const parts: Parts = { store, clock, hub, titles, playback };
+  const subtitles = new Subtitles(store, folder, subtitlesUrl);
+  const playback = new Playback(store, clock, hub, titles, subtitles);
+  const parts: Parts = { store, clock, hub, titles, subtitles, playback };
 
-  const server = webServer({ ...calendarRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts) }, join(import.meta.dirname, '../web'));
+  const routes = { ...calendarRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts), ...subtitleRoutes(parts) };
+  const server = webServer(routes, join(import.meta.dirname, '../web'));
   await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
 
   return {
