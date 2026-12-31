@@ -7,7 +7,7 @@ import { choices, get, icon, make, messageLine, onTheClock } from './page.js';
 import { starButton } from './plan.js';
 import { poster } from './poster.js';
 import { ringButton } from './safety-net.js';
-import { firstFree, inTheWay, usualStart } from './times.js';
+import { firstFree, inTheWay, usualLength, usualStart } from './times.js';
 
 const DAY = 24 * 60;
 const LENGTHS = [['episode', '1 episode'], [60, '1 hour'], [120, '2 hours'], [180, '3 hours'], ['until', 'Until…']];
@@ -25,7 +25,7 @@ export function makePanel(place, week, on) {
   /** `{ show, info, block, days, start, isStartChosen, length, end, mustSee, isForAll }`, null while it is closed. */
   let draft = null;
   /** What the last show got, for the next one. */
-  const habit = { days: null, length: 60 };
+  const habit = { days: null, length: 'episode' };
   let waiting;
   /** While a new show is on its way to the schedule, the panel stays as it was. */
   let isSending = false;
@@ -48,7 +48,7 @@ export function makePanel(place, week, on) {
   const trouble = make('p', { className: 'bad', role: 'status' });
   const instead = make('button', { type: 'button', className: 'second-button' });
   const add = make('button', { type: 'button', className: 'main-button', onclick: put });
-  const paint = make('p', { className: 'quiet' }, 'Or click in the week, as often as you like.');
+  const paint = make('p', { className: 'quiet' }, 'Or click or drag in the week, as often as you like.');
   const another = make('button', { type: 'button', className: 'second-button', onclick: () => on.another(draft.block) }, 'Another show');
   const remove = make('button', { type: 'button', className: 'danger', onclick: takeOff }, 'Take it off');
 
@@ -90,8 +90,8 @@ export function makePanel(place, week, on) {
   const chosen = () => (draft.block ? mine().map(({ date }) => date) : draft.days.map(dayAt));
   const others = () => week().blocks.filter(({ id }) => !draft.block || !mine().some((block) => block.id === id));
 
-  /** One episode with the break after it, in steps of 5 minutes, so that a second one does not begin. */
-  const episodeLength = () => (draft.info ? Math.max(5, Math.floor(((draft.info.minutes ?? 60) + draft.info.breakMinutes) / 5) * 5) : 30);
+  /** The usual block: one episode with the break after it, in whole half hours. */
+  const episodeLength = () => (draft.info ? usualLength(draft.info) : 30);
 
   function minutes() {
     if (draft.length === 'episode') return episodeLength();
@@ -156,7 +156,7 @@ export function makePanel(place, week, on) {
     lengths.press((length) => length === draft.length);
     for (const element of [start, until, ...lengths.buttons, mustSee]) element.disabled = isOver;
     // How many fit is only said when the length of one is known.
-    const each = info?.minutes ? Math.ceil(long / (info.minutes + info.breakMinutes)) : 0;
+    const each = info?.minutes ? Math.max(1, Math.round(long / (info.minutes + info.breakMinutes))) : 0;
     fits.textContent = `${each ? `${each === 1 ? '1 episode' : `About ${each} episodes`}, until` : 'Until'} ${onTheClock(timeAt(end))}.`;
 
     const free = taken.length ? firstFree(others(), dates, long, draft.start) : null;
@@ -251,10 +251,16 @@ export function makePanel(place, week, on) {
     art.replaceChildren(poster(show));
     marks.replaceChildren(starButton(show, 'Favorite'), mustSee, ringButton(show, 'Safety net'));
     // A show that was picked goes wherever somebody clicks in the week.
-    opened(place, shut, (target) => !draft?.block && target.closest('.line'));
+    opened(place, shut, (target) => !draft?.block && target.closest('#schedule .line'));
     draw();
     get(`/api/show?id=${encodeURIComponent(show.id)}`).then(
-      (info) => ((own.info = info), own === draft && draw()),
+      (info) => {
+        own.info = info;
+        if (own !== draft) return;
+        // A block of the usual length is one episode, whatever that is in minutes.
+        if (own.block && minutes() === usualLength(info)) draft.length = 'episode';
+        draw();
+      },
       (error) => ((own.problem = error.message), own === draft && draw()),
     );
   }

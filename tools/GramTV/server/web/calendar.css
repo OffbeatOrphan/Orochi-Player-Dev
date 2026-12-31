@@ -264,13 +264,14 @@ progress::-moz-progress-bar {
 }
 
 .day-grid {
-  --hour: 58px;
+  /* Half an hour has room for a name and its time. */
+  --hour: 88px;
   display: grid;
   grid-template-columns: 52px repeat(var(--days), minmax(0, 1fr));
 }
 
 .day-grid.detailed {
-  --hour: 120px;
+  --hour: 160px;
 }
 
 .hours {
@@ -435,7 +436,7 @@ progress::-moz-progress-bar {
 .block .poster {
   flex: none;
   align-self: flex-start;
-  height: min(100%, 78px);
+  height: min(100%, 96px);
   border-radius: 7px;
   font-size: 0;
 }
@@ -530,7 +531,7 @@ progress::-moz-progress-bar {
   }
 }
 
-@container (height < 48px) {
+@container (height < 36px) {
   .block .words {
     flex-direction: row;
     gap: 6px;
@@ -1002,4 +1003,55 @@ dialog small {
 .dragging * {
   cursor: grabbing !important;
   user-select: none;
+}
+
+@container (height < 60px) {
+  .block .words {
+    padding: 0;
+    line-height: 16px;
+  }
+
+  /* What Lock In does takes the place of the time, which stands at the left as well. */
+  .block .words:has(.state) .when {
+    display: none;
+  }
+}
+
+.each-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.build-foot {
+  gap: 10px 24px;
+}
+
+.build-foot .hours-row {
+  flex: 1;
+}
+
+.build-foot p {
+  flex-basis: 100%;
+}
+
+#found.aside {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#carried {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  width: 52px;
+  pointer-events: none;
+}
+
+#carried .poster {
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.6);
+  font-size: 10px;
+  line-height: 13px;
 }

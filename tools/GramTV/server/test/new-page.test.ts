@@ -114,6 +114,8 @@ test('a show is put on several days with a few clicks, the next one after it, an
   await type(page, 'ferry');
   await poster(page, FERRY);
   await page.click('Weekdays', '#panel');
+  // One episode in half an hour is what it begins with.
+  await page.shows('1 episode, until 9:30 AM.');
   await page.click('2 hours', '#panel');
   await page.shows('About 5 episodes, until 11:00 AM.');
   assert.equal(await count(page, '.ghost'), 5);
@@ -156,15 +158,15 @@ test('a click on a free time asks only for the show, and with a show picked ever
 
   await type(page, 'ferry');
   await poster(page, FERRY);
-  await page.shows('Or click in the week, as often as you like.');
+  await page.shows('Or click or drag in the week, as often as you like.');
   await mouse(page, `[data-date="2026-03-04"] [title="Put a show here, at 9:00 AM"]`);
   await until(async () => (await schedule(h)).length === 3);
   await mouse(page, `[data-date="2026-03-05"] [title="Put a show here, at 9:00 AM"]`);
   await becomes(h, [
     `${TUESDAY} 10:30-11:00 The Lamp Makers`,
     `${TUESDAY} 11:00-12:00 The Lamp Makers`,
-    '2026-03-04 09:00-10:00 Ferry Lane',
-    '2026-03-05 09:00-10:00 Ferry Lane',
+    '2026-03-04 09:00-09:30 Ferry Lane',
+    '2026-03-05 09:00-09:30 Ferry Lane',
   ]);
   assert.equal(await page.run(`document.querySelector('#panel').hidden`), false);
   await key(page, 'Escape', 'Escape', 27);
@@ -235,6 +237,8 @@ test('a block is dragged to another time and day, and its lower edge makes it lo
   const page = await browse(t, h.url);
   await until(async () => (await count(page, '.block')) === 2);
   const at = (date: string, time: string) => spot(page, date, time);
+  // The afternoon would be behind what is said at the bottom.
+  await page.run('scrollTo(0, 150)');
   const other = `${TUESDAY} 14:00-14:25 The Lamp Makers`;
 
   // It is held in its middle, so it begins half an hour before the mouse, and it goes by half hours.
@@ -274,6 +278,54 @@ test('a block is dragged to another time and day, and its lower edge makes it lo
   // So does one on another block, which closes this one first.
   await mouse(page, '.block button:not(.editing button)');
   await page.shows('5 episodes of about 22 minutes');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a picked show is painted over free time, and a poster is dropped on the week', { skip }, async (t) => {
+  const h = await home(t);
+  await h.block(FERRY, '2026-03-06', '10:00-10:30');
+  const page = await browse(t, h.url);
+  await until(async () => (await count(page, '.block')) === 1);
+  const at = (date: string, time: string) => spot(page, date, time);
+  await type(page, 'garden');
+  await poster(page, GARDEN);
+  await page.shows('1 episode, until');
+  // Block after block, around what is there, and on to the next day. One Undo takes all of it back.
+  const down = [];
+  for (const time of ['09:10', '09:20', '09:40', '10:10', '10:40']) down.push(await at('2026-03-06', time));
+  await pull(page, [...down, await at('2026-03-07', '10:40')]);
+  await page.shows('Added: Garden Hour, 4 times.');
+  const painted = [
+    '2026-03-06 09:00-09:30 Garden Hour',
+    '2026-03-06 09:30-10:00 Garden Hour',
+    '2026-03-06 10:00-10:30 Ferry Lane',
+    '2026-03-06 10:30-11:00 Garden Hour',
+    '2026-03-07 10:30-11:00 Garden Hour',
+  ];
+  await becomes(h, painted);
+  // The show stays picked, and its poster goes with the pointer.
+  assert.equal(await page.run(`document.querySelector('#carried').hidden`), false);
+  await page.click('Undo');
+  await becomes(h, ['2026-03-06 10:00-10:30 Ferry Lane']);
+  await page.shows('Undone.');
+  await key(page, 'Escape', 'Escape', 27);
+  assert.equal(await page.run(`document.querySelector('#panel').hidden`), true);
+
+  await type(page, 'harbor');
+  await until(async () => (await count(page, '#found .card')) === 1);
+  const card = await page.run(`(({ x, y, width }) => ({ x: x + width / 2, y: y + 150 }))(document.querySelector('#found .card').getBoundingClientRect())`);
+  await pull(page, [card, await at('2026-03-04', '08:20'), await at('2026-03-04', '09:10')]);
+  await page.shows('Added: Harbor Nights, Wednesday, 9:00 to 9:30 AM.');
+  assert.equal(await page.run(`document.querySelector('#found').hidden`), true);
+  assert.equal(await page.run(`document.querySelector('#carried').hidden`), true);
+
+  // One of the shelf too, and beside the week it is let go of without a trace.
+  await until(async () => (await count(page, '#shelf .card')) === 3);
+  const own = await page.run(`(({ x, y }) => ({ x: x + 20, y: y + 120 }))(document.querySelector('#shelf .card').getBoundingClientRect())`);
+  await pull(page, [own, await at('2026-03-04', '10:10'), { x: own.x, y: own.y + 200 }]);
+  await pull(page, [own, await at('2026-03-04', '10:10')]);
+  await until(async () => (await schedule(h)).includes('2026-03-04 10:00-10:30 Harbor Nights'));
+  assert.equal((await schedule(h)).length, 3);
   assert.deepEqual(page.errors, []);
 });
 
@@ -335,7 +387,7 @@ test('Build my week: from an empty page to a full week, and the same shows are t
   await page.shows('How about this week?');
   const proposed = (): Promise<string[]> =>
     page.run(`[...document.querySelectorAll('[data-date="${TUESDAY}"] .proposed button')].map(({ title }) => title.split('.')[0])`);
-  assert.ok((await proposed()).includes('Ferry Lane, 6:00 to 7:00 PM'), (await proposed()).join('\n'));
+  assert.ok((await proposed()).includes('Ferry Lane, 6:00 to 6:30 PM'), (await proposed()).join('\n'));
   assert.deepEqual(await schedule(h), []);
   const before = JSON.stringify(await proposed());
   await until(async () => {
@@ -507,9 +559,8 @@ test('while Lock In works, it is seen what it looks for, which block that is for
   await page.shows('Makes sure every episode can play.');
   await page.click('Lock In');
   await page.shows('Looking for The Lamp Makers, season 1, episode 2…');
-  await says(lamps, '1 of 3 ready, looking');
-  // The show begins anew in it, with the episode that is ready.
-  await says(later, '1 of 3 ready');
+  await says(lamps, '1 of 2 ready, looking');
+  await says(later, 'Waiting');
   await says(mill, 'Waiting');
   const count = () => page.run(`document.querySelector('#lock-in-count').textContent`);
   assert.match(await count(), /^\d+ of \d+ ready, 1 tried\./);
@@ -567,7 +618,7 @@ test('from the page alone: the link, a show, and then the TV plays it', { skip }
   await press(page, '[data-date="2026-03-02"] [title="Put a show here, at 9:00 AM"]');
   await type(page, 'lamp');
   await poster(page, LAMPS);
-  await becomes(h, ['2026-03-02 09:00-10:00 The Lamp Makers']);
+  await becomes(h, ['2026-03-02 09:00-09:30 The Lamp Makers']);
   await h.restartServer();
   await page.open(h.url);
   await until(async () => (await count(page, '.block')) === 1);

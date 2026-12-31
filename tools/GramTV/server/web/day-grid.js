@@ -15,7 +15,8 @@ let known = new Map();
 
 /**
  * `act` has what a click does: `place(date, start)` for a free time, `open(block)`, `copyDay(date)` and `showDay(date)`;
- * and what the mouse begins when it goes down on a block, `move(event, block)`, or on its lower edge, `stretch(event, block)`.
+ * and what the mouse begins when it goes down on a block, `move(event, block)`, on its lower edge, `stretch(event, block)`, or on a
+ * free time, `paint(event)`.
  * `proposed` are blocks that are not on the schedule yet, and `swap(block)` is a click on one. `preview` is what the
  * picked show would add, `{ show, dates, start, minutes, isTaken }`, or where the mouse drags something, with `spans` of
  * `{ date, from, to }`. `lifted` is the block that is dragged. `detailed` is for one day, with the name of every episode.
@@ -51,7 +52,7 @@ export function dayGrid({ dates, blocks, proposed = [], preview = null, editing 
     const busy = [{ from: 0, to: beforeEnds }, ...own.map(spanOf)];
     const name = `${weekday(date)}, ${Number(date.slice(8))}`;
     const isGone = (minutes) => date < today || (date === today && minutes <= minutesOf(time));
-    const line = make('div', { className: 'line' });
+    const line = make('div', { className: 'line', onpointerdown: (event) => event.target.matches('.slot') && act.paint(event) });
     Object.assign(line.dataset, { date, from, hours: (to - from) / HOUR });
 
     for (let start = from; start < to; start += SLOT) {

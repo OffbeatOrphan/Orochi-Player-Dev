@@ -4,6 +4,8 @@ import { test } from 'node:test';
 
 // @ts-expect-error The page's own code has no types.
 import { intoFreeTime, proposeWeek, swapShow } from '../web/build-week.js';
+// @ts-expect-error The same.
+import { usualLength } from '../web/times.js';
 import type { Json } from './harness/index.ts';
 
 const WEEK = [2, 3, 4, 5, 6, 7, 8].map((day) => `2026-03-0${day}`);
@@ -27,12 +29,27 @@ function isFull(blocks: Json[], from: string, to: string): void {
   });
 }
 
-test('every day is full from the first time to the last, in blocks of 1 to 2 hours, with the same shows at the same times', () => {
+test('the usual block is one episode with its break in whole half hours, and may run over by 5 minutes', () => {
+  const long = (minutes: number | null, inARow?: number) => usualLength({ minutes, breakMinutes: 3 }, inARow);
+  assert.deepEqual([22, 30, 31, 33, 45, 60, 92, null].map((minutes) => long(minutes)), [30, 30, 30, 60, 60, 60, 90, 60]);
+  assert.deepEqual([1, 2, 3].map((inARow) => long(22, inARow)), [30, 60, 90]);
+  assert.deepEqual([1, 2, 3].map((inARow) => long(45, inARow)), [60, 120, 150]);
+});
+
+test('every day is full from the first time to the last, one episode at a time or more, with the same shows at the same times', () => {
   for (const [from, to] of [['08:00', '22:00'], ['09:30', '12:00'], ['18:00', '01:30']] as const) {
     for (let round = 0; round < 50; round++) {
-      const blocks = propose({ from, to });
+      const inARow = 1 + (round % 3);
+      const blocks = propose({ from, to, inARow });
       isFull(day(blocks), from, to);
-      for (const block of blocks) assert.ok(long(block) >= 60 && long(block) <= 120, `${block.start} to ${block.end}`);
+      // Only the last one can be shorter, where the evening ends.
+      const usual = (id: string) => usualLength(SHOWS.find((one) => one.id === id), inARow);
+      for (const block of day(blocks).filter(({ start, end }) => end !== to && !isPeak({ start: end }) && start < '16:00')) {
+        assert.equal(long(block), usual(block.showId), `${block.showId} ${block.start} to ${block.end}`);
+      }
+      for (const block of blocks) assert.ok(long(block) >= 30 && long(block) <= usual(block.showId) + 29);
+      // Half an hour that is left goes to a show that fits in it.
+      if (inARow === 1) assert.ok(blocks.every((block) => long(block) === usual(block.showId)));
       const times = (date: string) => day(blocks, date).map(({ showId, start, end }) => [showId, start, end]);
       for (const date of WEEK) assert.deepEqual(times(date), times(WEEK[0]!));
     }
@@ -47,8 +64,8 @@ test('a favorite has the peak hours, and comes more often than any other', () =>
     const monday = day(propose());
     const count = (id: string, blocks = monday) => blocks.filter(({ showId }) => showId === id).length;
     // Never twice in a row, so another one is between.
-    assert.equal(monday.filter(isPeak)[0].showId, 'harbor');
-    assert.ok(count('harbor', monday.filter(isPeak)) >= monday.filter(isPeak).length / 2);
+    assert.ok(monday.filter(isPeak).slice(0, 2).some(({ showId }) => showId === 'harbor'));
+    assert.ok(count('harbor', monday.filter(isPeak)) >= Math.floor(monday.filter(isPeak).length / 2));
     for (const { id } of SHOWS) if (id !== 'harbor') assert.ok(count('harbor') > count(id), monday.map(({ showId }) => showId).join());
 
     const two = SHOWS.map((one) => ({ ...one, isFavorite: ['harbor', 'garden'].includes(one.id) }));
@@ -68,11 +85,11 @@ test('a must-watch show is on exactly at its time and on its days, whatever is s
       const fixed = blocks.filter(({ mustSee }) => mustSee).map(({ date, showId, start, end }) => `${date} ${showId} ${start}-${end}`);
       assert.deepEqual(
         fixed.sort(),
-        [...WEEK.map((date) => `${date} news 18:30-19:30`), '2026-03-02 quiz 10:00-12:00', '2026-03-04 quiz 10:00-12:00'].sort(),
+        [...WEEK.map((date) => `${date} news 18:30-19:00`), '2026-03-02 quiz 10:00-11:00', '2026-03-04 quiz 10:00-11:00'].sort(),
       );
       for (const date of WEEK) isFull(day(blocks, date), '08:00', '22:00');
       if (isMixed) continue;
-      const rest = (date: string) => day(blocks, date).filter(({ start }) => start < '10:00' || start >= '12:00').map(({ showId, start }) => [showId, start]);
+      const rest = (date: string) => day(blocks, date).filter(({ start }) => start < '10:00' || start >= '11:00').map(({ showId, start }) => [showId, start]);
       for (const date of WEEK) assert.deepEqual(rest(date), rest(WEEK[0]!));
     }
   }
@@ -81,7 +98,7 @@ test('a must-watch show is on exactly at its time and on its days, whatever is s
   const early = show('bread', 22, { mustWatch: { start: '06:00', days: [0] } });
   assert.deepEqual(
     day(propose({ shows: [...SHOWS, ...both, early] })).filter(({ mustSee }) => mustSee).map(({ showId, start }) => [showId, start]),
-    [['bread', '06:00'], ['news', '18:30'], ['quiz', '19:30']],
+    [['bread', '06:00'], ['news', '18:30'], ['quiz', '19:00']],
   );
 });
 

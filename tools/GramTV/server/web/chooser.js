@@ -67,5 +67,13 @@ export function makeChooser({ box, place, shows, pick }) {
     box.focus({ preventScroll: true });
   }
 
-  return { ask, shut, mark };
+  return {
+    ask,
+    shut,
+    mark,
+    /** Whether a show is wanted for something of its own, so that its posters are not for the week. */
+    get isAsked() {
+      return asked !== null;
+    },
+  };
 }

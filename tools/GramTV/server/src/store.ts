@@ -91,6 +91,8 @@ export interface Plan {
   to: string;
   peakFrom: string;
   peakTo: string;
+  /** How many episodes of a show follow each other, 1 to 3. */
+  inARow: number;
 }
 
 /** What the TV's cards say, as it was typed on the page. */
@@ -136,7 +138,7 @@ const FRESH: State = {
   lockIn: { asked: [], checks: {}, looks: {} },
   safetyNet: [],
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
-  plan: { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00' },
+  plan: { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00', inARow: 1 },
   playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], late: null, silent: null, problems: [] },
   remote: { onSince: null, seenAt: null, presses: {} },
 };
@@ -255,6 +257,7 @@ function read(file: string): State {
     playback: { ...FRESH.playback, ...saved.playback },
     remote: { ...FRESH.remote, ...saved.remote },
     words: { ...FRESH.words, ...saved.words },
+    plan: { ...FRESH.plan, ...saved.plan },
     safetyNet: saved.safetyNet ?? [...new Set([comfort?.overnight, comfort?.backup])].filter((id) => typeof id === 'string'),
   });
 }

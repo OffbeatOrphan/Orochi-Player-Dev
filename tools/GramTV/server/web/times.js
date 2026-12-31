@@ -5,6 +5,18 @@ const DAY = 24 * 60;
 /** When the first show of a week begins, until somebody chose. */
 const USUAL_START = 9 * 60;
 
+const HALF_HOUR = 30;
+/** For an episode nobody knows the length of. */
+const UNKNOWN = 60;
+/** So much a block may run over before it gets another half hour. */
+const OVER = 5;
+
+/** How long the usual block of a show is: so many episodes with the breaks after them, in whole half hours. */
+export function usualLength({ minutes, breakMinutes = 0 }, inARow = 1) {
+  const long = minutes ? minutes + breakMinutes : UNKNOWN;
+  return Math.max(1, Math.ceil((long * inARow - OVER) / HALF_HOUR)) * HALF_HOUR;
+}
+
 /** The blocks that are on at a time on any of the dates, the earliest first. */
 export function inTheWay(blocks, dates, start, minutes) {
   return blocks

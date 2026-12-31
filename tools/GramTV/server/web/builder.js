@@ -28,9 +28,10 @@ export function weekBuilder(chooser, build) {
   const [to, toLabel] = hour('to', 'to');
   const [peakFrom, peakFromLabel] = hour('peakFrom', 'Peak hours from');
   const [peakTo, peakToLabel] = hour('peakTo', 'to');
+  const inARow = choices('Each time', [[1, '1 episode'], [2, '2 in a row'], [3, '3 in a row']], (count) => changePlan({ inARow: count }));
   const go = make('button', { type: 'button', className: 'main-button', onclick: () => build() }, 'Show me the week');
   const noNet = make('p', { className: 'quiet' }, 'No safety net yet: click the life ring on a show, and there is always something on.');
-  const foot = make('div', { className: 'build-foot' }, make('div', { className: 'hours-row' }, fromLabel, toLabel, peakFromLabel, peakToLabel), noNet, go);
+  const foot = make('div', { className: 'build-foot' }, make('div', { className: 'hours-row' }, fromLabel, toLabel, peakFromLabel, peakToLabel, make('span', { className: 'each-time' }, make('b', {}, 'Each time'), inARow)), go, noNet);
 
   onPlan(draw);
   onNet((net) => (noNet.hidden = net.length > 0));
@@ -48,6 +49,7 @@ export function weekBuilder(chooser, build) {
     for (const [name, input] of Object.entries({ from, to, peakFrom, peakTo })) {
       if (document.activeElement !== input) input.value = plan[name];
     }
+    inARow.press((count) => count === plan.inARow);
     go.disabled = !plan.shows.length;
     chooser.mark();
   }

@@ -1,14 +1,8 @@
 // The proposal of "Build my week": which show is on when. It only thinks; the page draws it and puts it on.
 import { addDays, minutesOf, timeAt } from './dates.js';
-import { spanOn } from './times.js';
+import { spanOn, usualLength } from './times.js';
 
 const DAY = 24 * 60;
-const SHORT = 60;
-const LONG = 120;
-/** Longer than this, and an hour holds only one episode. */
-const LONG_EPISODE = 35;
-/** For an episode nobody knows the length of. */
-const UNKNOWN = 60;
 /** What is left of a block between two others is worth it from here on. */
 const LEAST = 30;
 /** How much more often a favorite comes. */
@@ -16,12 +10,13 @@ const FAVORITE = 2;
 
 /**
  * Fills each date of a week, which begins on a Monday, from `from` to `to`. A show is
- * `{ id, name, minutes, isFavorite, mustWatch }`. One with `mustWatch`, `{ start, days }` with Monday as day 0, is on
+ * `{ id, name, minutes, isFavorite, mustWatch }`, and each time so many of its episodes follow each other as `inARow` says. One with `mustWatch`, `{ start, days }` with Monday as day 0, is on
  * exactly then, and everything else is filled in around it: favorites in the peak hours and more often. None comes twice
  * in a row. All days have the same times and shows unless they are to be mixed. `notFirst` is a show that began the last
  * proposal, so that another one begins this one.
  */
-export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed, notFirst }) {
+export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed, notFirst, inARow = 1, breakMinutes = 0 }) {
+  const longOf = ({ minutes }) => usualLength({ minutes, breakMinutes }, inARow);
   const start = minutesOf(from);
   const end = after(minutesOf(to), start);
   const peak = { from: minutesOf(peakFrom), to: after(minutesOf(peakTo), minutesOf(peakFrom)) };
@@ -31,12 +26,12 @@ export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed,
       const at = minutesOf(show.mustWatch.start);
       // Past midnight it belongs to the evening before.
       const own = at + DAY < end ? at + DAY : at;
-      return { show, from: own, to: own + usualLength(show), days: show.mustWatch.days };
+      return { show, from: own, to: own + longOf(show), days: show.mustWatch.days };
     })
     .sort((a, b) => a.from - b.from);
   const regions = merged(fixed);
   const parts = partsOf(start, end, peak, regions);
-  const same = fill(parts, shows, end - start, notFirst);
+  const same = fill(parts, shows, longOf, notFirst);
 
   return dates.flatMap((date, day) => {
     const own = [];
@@ -45,7 +40,7 @@ export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed,
       const begin = Math.max(from, own.at(-1)?.to ?? 0);
       own.push({ show, from: begin, to: begin + to - from, mustSee: true });
     }
-    const rest = isMixed ? fill(parts, shows, end - start, notFirst) : same;
+    const rest = isMixed ? fill(parts, shows, longOf, notFirst) : same;
     return [...own, ...rest.flatMap((block) => without(block, own))]
       .sort((a, b) => a.from - b.from)
       .map(({ show, from, to, mustSee = false }) => ({ showId: show.id, show: show.name, day: date, ...timesOn(date, from, to), mustSee }));
@@ -53,8 +48,6 @@ export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed,
 }
 
 const after = (minutes, start) => (minutes > start ? minutes : minutes + DAY);
-
-const usualLength = ({ minutes }) => ((minutes ?? UNKNOWN) > LONG_EPISODE ? LONG : SHORT);
 
 const timesOn = (date, from, to) => ({ date: addDays(date, Math.floor(from / DAY)), start: timeAt(from), end: timeAt(to) });
 
@@ -87,19 +80,18 @@ function partsOf(start, end, peak, regions) {
 }
 
 /** Fills the parts one after the other with the show that had the least of its share so far. */
-function fill(parts, shows, long, notFirst) {
-  // Long steady blocks, unless some of the shows would find no room then.
-  const isRoomy = long >= shows.length * LONG;
+function fill(parts, shows, longOf, notFirst) {
   const count = new Map(shows.map(({ id }) => [id, 0]));
   const share = ({ id, isFavorite }) => (count.get(id) + 1) / (isFavorite ? FAVORITE : 1);
   const blocks = [];
 
-  function next(isPeak, avoid) {
+  function next(isPeak, isFree, fits) {
     const last = blocks.at(-1)?.show.id;
     const others = shows.filter(({ id }) => id !== last);
-    const free = others.filter(({ id }) => !avoid.includes(id));
+    const free = others.filter(isFree);
     const favorites = isPeak ? free.filter(({ isFavorite }) => isFavorite) : [];
-    const all = [favorites, free, others, shows].find((some) => some.length);
+    // One that fits goes before one that would be cut short.
+    const all = [favorites.filter(fits), free.filter(fits), free, others, shows].find((some) => some.length);
     const least = Math.min(...all.map(share));
     const lowest = all.filter((show) => share(show) === least);
     const equal = lowest.some(({ isFavorite }) => isFavorite) ? lowest.filter(({ isFavorite }) => isFavorite) : lowest;
@@ -109,16 +101,16 @@ function fill(parts, shows, long, notFirst) {
   for (const { from, to, isPeak, before, behind } of parts) {
     if (to - from < LEAST) continue;
     for (let at = from; at < to; ) {
-      const isLast = to - at <= LONG;
-      const avoid = [...(at === from ? before : []), ...(isLast ? behind : []), ...(blocks.length ? [] : [notFirst])];
-      const show = next(isPeak, avoid);
-      let own = Math.min(isRoomy ? LONG : usualLength(show), to - at);
-      const left = to - at - own;
-      // Nothing shorter than an hour is left at the end.
-      if (left > 0 && left < SHORT) own += left + own <= LONG ? left : left - SHORT;
-      blocks.push({ show, from: at, to: at + own });
+      // What is left at the end goes to the last one, when it is too short for another.
+      const endOf = (show) => (to - at - longOf(show) < LEAST ? to : at + longOf(show));
+      const show = next(isPeak, (one) => {
+        if (!blocks.length && one.id === notFirst) return false;
+        return !(at === from && before.includes(one.id)) && !(endOf(one) === to && behind.includes(one.id));
+      }, (one) => longOf(one) <= to - at);
+      const end = endOf(show);
+      blocks.push({ show, from: at, to: end });
       count.set(show.id, count.get(show.id) + 1);
-      at += own;
+      at = end;
     }
   }
   return blocks;

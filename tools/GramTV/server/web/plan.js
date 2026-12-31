@@ -5,7 +5,7 @@ import { say } from './said.js';
 const FAVORITE = 'Favorite: in the peak hours, and more often than the others';
 export const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
-let plan = { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00' };
+let plan = { shows: [], from: '08:00', to: '22:00', peakFrom: '17:00', peakTo: '21:00', inARow: 1, breakMinutes: 3 };
 const listeners = [];
 let saving = Promise.resolve();
 

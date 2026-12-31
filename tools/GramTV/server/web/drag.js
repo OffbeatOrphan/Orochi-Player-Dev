@@ -76,7 +76,7 @@ export function snapped(minutes, edges = []) {
   return near ?? Math.round(minutes / STEP) * STEP;
 }
 
-/** The poster that goes with the pointer. `carried` says for each place which show that is, or null. */
+/** The poster that goes with the pointer. `carried` says for each place which show that is, or null. It gives what puts it away. */
 export function carry(carried) {
   const hand = make('div', { id: 'carried', hidden: true });
   let id = null;
@@ -89,4 +89,5 @@ export function carry(carried) {
     id = show.id;
     hand.style.setProperty('transform', `translate(${event.clientX + 14}px, ${event.clientY + 14}px)`);
   });
+  return () => (hand.hidden = true);
 }

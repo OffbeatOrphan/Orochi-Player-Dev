@@ -6,7 +6,7 @@ import { makeChooser } from './chooser.js';
 import { copyDay, copyWeek } from './copy.js';
 import { addDays, addMonths, datesFrom, daysBetween, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
 import { dayGrid } from './day-grid.js';
-import { drag, placeAt, snapped } from './drag.js';
+import { carry, drag, placeAt, snapped } from './drag.js';
 import { closed, hasJustClosed, opened } from './layers.js';
 import { lockInBar } from './lockin.js';
 import { monthTable, weeksOf } from './month.js';
@@ -16,7 +16,7 @@ import { loadPlan, planNow, starButton } from './plan.js';
 import { posterCards } from './poster.js';
 import { loadNet, netRow, onNet, ringButton, turn } from './safety-net.js';
 import { say } from './said.js';
-import { inTheWay, spanOn } from './times.js';
+import { inTheWay, spanOn, usualLength } from './times.js';
 
 /** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view needs. */
 const VIEWS = {
@@ -92,6 +92,7 @@ const panel = makePanel(panelPlace, () => ({ ...last, monday: mondayOf(date), da
       },
     }),
   shut() {
+    putAway();
     shelf.hidden = false;
     draw();
   },
@@ -106,7 +107,7 @@ const act = {
       title: `What is on ${weekday(date)} at ${onTheClock(timeAt(start))}?`,
       pick(show) {
         chooser.shut();
-        put(show, date, start, 60);
+        putUsual(show, date, start);
       },
     });
   },
@@ -118,6 +119,28 @@ const act = {
     if (block.mustSee) return say(`${block.show} is must-watch, so it stays at its time.`);
     proposal.blocks = swapShow(proposal.blocks, block, planNow().shows, proposal.isMixed);
     draw();
+  },
+  /** With a show picked, a drag puts it wherever the mouse comes by, block after block. */
+  paint(down) {
+    const { picked } = panel;
+    if (!picked) return;
+    const blocks = [];
+    const reach = ({ clientX, clientY }) => {
+      const block = freeAt(placeAt(clientX, clientY), picked, blocks);
+      if (block) blocks.push(block);
+    };
+    drag(down, {
+      move(event) {
+        if (!blocks.length) reach(down);
+        reach(event);
+        lift({ show: picked.show, spans: blocks.map((own) => ({ date: own.date, ...spanOf(own) })), isTaken: false });
+      },
+      drop() {
+        lift(null);
+        if (blocks.length) change(blocks, [], `Added: ${picked.show.name}, ${blocks.length === 1 ? 'once' : `${blocks.length} times`}.`);
+      },
+      leave: () => lift(null),
+    });
   },
   /** A block goes to another time or day. */
   move(down, block) {
@@ -266,12 +289,73 @@ async function copied(text, undo) {
   await refresh();
 }
 
+/** Puts one episode of a show at a free time. */
+async function putUsual(show, date, start) {
+  try {
+    await put(show, date, start, usualLength(await get(`/api/show?id=${encodeURIComponent(show.id)}`)));
+  } catch (error) {
+    say(error.message, null, 'bad');
+  }
+}
+
 /** Puts a show at a free time, for as long as there is room. */
 function put(show, date, start, minutes, mustSee = false) {
   const next = last.blocks.filter((block) => block.date === date).map((block) => spanOf(block).from).filter((from) => from > start);
   const block = { showId: show.id, date, start: timeAt(start), end: timeAt(Math.min(start + minutes, ...next)), mustSee };
   return change([block], [], `Added: ${show.name}, ${weekday(date)}, ${timesOf(block)}.`);
 }
+
+/** The block that a drag puts at a place, null where nothing is free. `more` are those it has put already. */
+function freeAt(place, { show, minutes, mustSee }, more = []) {
+  if (!place) return null;
+  const { date } = place;
+  const busy = [...last.blocks, ...more];
+  if (inTheWay(busy, [date], Math.floor(place.minutes), 1).length) return null;
+  // Within the half hour it begins where the one before it ends.
+  const slot = Math.floor(place.minutes / 30) * 30;
+  const start = Math.max(slot, ...inTheWay(busy, [date], slot, Math.floor(place.minutes) - slot + 1).map((block) => spanOn(block, date).to));
+  const next = Math.min(start + minutes, ...inTheWay(busy, [date], start, minutes).map((block) => spanOn(block, date).from));
+  const isGone = date < last.today || (date === last.today && next <= minutesOf(last.time));
+  return start >= DAY || isGone ? null : { showId: show.id, date, start: timeAt(start), end: timeAt(next), mustSee };
+}
+
+// A poster goes with the pointer: the one that is dragged, and over the week that of the show that is picked.
+let held = null;
+const putAway = carry(({ target }) => held ?? (target.closest?.('#schedule .line') ? (panel.picked?.show ?? null) : null));
+
+/** A poster is dragged from the search or from the shelf to a time of the week. */
+addEventListener('pointerdown', (down) => {
+  const card = down.target.closest?.('.card');
+  if (!card || chooser.isAsked || proposal || view === 'month') return;
+  const show = { id: card.dataset.id, name: card.title, year: card.dataset.year };
+  let minutes = 30;
+  let block = null;
+  const done = () => {
+    held = null;
+    putAway();
+    $('found').classList.toggle('aside', false);
+    lift(null);
+  };
+  drag(down, {
+    move(event) {
+      if (!held) {
+        held = show;
+        // The sheet makes way for the week.
+        $('found').classList.add('aside');
+        get(`/api/show?id=${encodeURIComponent(show.id)}`).then((info) => (minutes = usualLength(info)), () => {});
+      }
+      block = freeAt(placeAt(event.clientX, event.clientY), { show, minutes, mustSee: false });
+      lift({ show, spans: block ? [{ date: block.date, ...spanOf(block) }] : [], isTaken: false });
+    },
+    drop() {
+      done();
+      if (!block) return;
+      chooser.shut();
+      change([block], [], `Added: ${show.name}, ${weekday(block.date)}, ${timesOf(block)}.`);
+    },
+    leave: done,
+  });
+});
 
 const showOf = ({ showId, show, year }) => ({ id: showId, name: show, year });
 

@@ -11,9 +11,10 @@ const MOST_SHOWS = 60;
 
 export function planRoutes({ store, titles }: Parts): Routes {
   const plan = () => {
-    const { plan, shows } = store.state;
+    const { plan, shows, settings } = store.state;
     return {
       ...plan,
+      breakMinutes: settings.upNextMs / 60_000,
       shows: plan.shows.map((own) => {
         const show = shows[own.id]!;
         return { ...own, name: show.name, year: show.year, minutes: minutesOf(show) };
@@ -25,15 +26,16 @@ export function planRoutes({ store, titles }: Parts): Routes {
     'GET /api/plan': plan,
 
     'POST /api/plan': async ({ body }) => {
-      const { from, to, peakFrom, peakTo } = body;
+      const { from, to, peakFrom, peakTo, inARow = 1 } = body;
       if (!isTime(from) || !isTime(to) || !isTime(peakFrom) || !isTime(peakTo)) throw new Refusal(400, 'Choose the hours.');
       if (!Array.isArray(body.shows) || body.shows.length > MOST_SHOWS) throw new Refusal(400, `Pick at most ${MOST_SHOWS} shows.`);
+      if (inARow !== 1 && inARow !== 2 && inARow !== 3) throw new Refusal(400, 'Choose 1 to 3 episodes in a row.');
       const shows = body.shows.map(marksOf);
       const found: Awaited<ReturnType<typeof showOf>>[] = [];
       for (const { id } of shows) found.push(await showOf(titles, id));
       store.change((state) => {
         for (const { id, show } of found) state.shows[id] ??= show;
-        state.plan = { shows, from, to, peakFrom, peakTo };
+        state.plan = { shows, from, to, peakFrom, peakTo, inARow };
       });
       return plan();
     },
