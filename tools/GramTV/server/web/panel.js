@@ -27,6 +27,8 @@ export function makePanel(place, week, on) {
   /** What the last show got, for the next one. */
   const habit = { days: null, length: 60 };
   let waiting;
+  /** While a new show is on its way to the schedule, the panel stays as it was. */
+  let isSending = false;
 
   const art = make('div', { className: 'panel-poster' });
   const name = make('h2', { id: 'panel-name' });
@@ -199,12 +201,16 @@ export function makePanel(place, week, on) {
 
   /** The large button for a show that was just picked. */
   async function put() {
+    if (isSending) return;
     if (trouble.textContent) return (instead.hidden ? start : instead).focus();
     const { show, days, length } = draft;
     const dates = open(chosen());
     const [from, to] = [timeAt(draft.start), timeAt(draft.start + minutes())];
     const blocks = dates.map((date) => ({ showId: show.id, date, start: from, end: to, mustSee: draft.mustSee }));
-    if (!(await on.change(blocks, [], `Added: ${show.name}, ${daysName(dates)}, ${timesOf({ start: from, end: to })}.`))) return;
+    isSending = true;
+    const isAdded = await on.change(blocks, [], `Added: ${show.name}, ${daysName(dates)}, ${timesOf({ start: from, end: to })}.`);
+    isSending = false;
+    if (!isAdded) return draw();
     Object.assign(habit, { days, length });
     shut();
   }
@@ -279,7 +285,7 @@ export function makePanel(place, week, on) {
     },
     /** The week is another one, or something in it is. */
     update() {
-      if (!draft) return;
+      if (!draft || isSending) return;
       const { block } = draft;
       if (block) {
         const now = week().blocks.find(({ id }) => id === block.id);

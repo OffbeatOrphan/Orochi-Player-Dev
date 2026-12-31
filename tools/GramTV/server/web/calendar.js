@@ -4,7 +4,7 @@ import { intoFreeTime, proposeWeek, swapShow } from './build-week.js';
 import { weekBuilder } from './builder.js';
 import { makeChooser } from './chooser.js';
 import { copyDay, copyWeek } from './copy.js';
-import { addDays, addMonths, datesFrom, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
+import { addDays, addMonths, datesFrom, daysBetween, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
 import { dayGrid } from './day-grid.js';
 import { closed, hasJustClosed, opened } from './layers.js';
 import { lockInBar } from './lockin.js';
@@ -55,8 +55,12 @@ const move = (by, name) => make('button', { type: 'button', className: 'round-bu
 const [before, after] = [move(-1, 'before'), move(1, 'after')];
 const now = make('button', { type: 'button', className: 'second-button', onclick: () => go(view, last.today) }, 'Today');
 const copy = make('button', { type: 'button', className: 'second-button', title: 'Puts the same shows on other weeks', onclick: () => act.copyWeek(mondayOf(date)) }, 'Copy week…');
+const REPEATS = 'The weeks to come get the same shows, four weeks ahead, and are locked in by themselves';
+const repeats = make('input', { type: 'checkbox', role: 'switch', name: 'repeat', onchange: () => setRepeat(repeats.checked) });
+const repeatsLabel = make('label', { className: 'tick', title: REPEATS }, repeats, 'Repeat every week');
 const lockIn = lockInBar(refresh, () => lockDates());
-const toolbar = make('div', { className: 'toolbar' }, make('div', { className: 'move' }, before, after), title, now, views, make('span', { className: 'spacer' }), copy, lockIn);
+// It comes with the first answer of the server, as before that its buttons know no week.
+const toolbar = make('div', { className: 'toolbar', hidden: true }, make('div', { className: 'move' }, before, after), title, now, views, make('span', { className: 'spacer' }), repeatsLabel, copy, lockIn);
 
 const build = make('button', { type: 'button', id: 'build', className: 'main-button', onclick: () => builder.open() }, 'Build my week');
 $('search').after(build);
@@ -175,7 +179,8 @@ const sent = ({ id, showId, date, start, end, mustSee }) => ({ id, showId, date,
 async function change(put, remove, text) {
   try {
     const { undo } = await post('/api/schedule', { put, remove });
-    say(text, () => takeBack(undo));
+    if (last.repeat && mondayOf(date) <= last.repeat.until) say(`${text} Only this week.`, () => takeBack(undo), '', fromNowOn(undo));
+    else say(text, () => takeBack(undo));
     return true;
   } catch (error) {
     say(error.message, null, 'bad');
@@ -183,6 +188,31 @@ async function change(put, remove, text) {
   } finally {
     await refresh();
   }
+}
+
+/** While the week repeats, a change can also count for the weeks after it. */
+const fromNowOn = (undo) => ({
+  text: 'From now on',
+  title: 'The weeks after this one change too',
+  async run() {
+    try {
+      const all = await post('/api/repeat/onward', { undo });
+      say('It is so from now on, every week.', () => takeBack(all.undo));
+    } catch (error) {
+      say(error.message, null, 'bad');
+    }
+    await refresh();
+  },
+});
+
+async function setRepeat(on) {
+  try {
+    const { undo } = await post('/api/repeat', on ? { on, from: date } : { on });
+    say(on ? 'This week repeats now, every week.' : 'The weeks do not repeat any more. What is on stays.', () => takeBack(undo));
+  } catch (error) {
+    say(error.message, null, 'bad');
+  }
+  await refresh();
 }
 
 async function takeBack(undo) {
@@ -231,6 +261,8 @@ const proposed = () => intoFreeTime(proposal.blocks, kept(), last);
 
 const instead = make('input', { type: 'checkbox', onchange: () => ((proposal.isInstead = instead.checked), draw()) });
 const insteadLabel = make('label', { className: 'tick' }, instead, 'Replace what is on this week');
+const repeatNew = make('input', { type: 'checkbox', role: 'switch', name: 'repeatNew', checked: true });
+const repeatNewText = make('span', {});
 const mix = make('button', { type: 'button', className: 'link', title: 'Every day gets shows of its own', onclick: () => propose({ isMixed: !proposal.isMixed }) });
 const confirm = make('button', { type: 'button', className: 'main-button', onclick: accept }, 'Put it on the schedule');
 const proposalBar = make(
@@ -240,6 +272,7 @@ const proposalBar = make(
   mix,
   make('span', { className: 'spacer' }),
   insteadLabel,
+  make('label', { className: 'tick', title: REPEATS }, repeatNew, repeatNewText),
   make('button', { type: 'button', className: 'second-button', onclick: () => (leaveProposal(), builder.open()) }, 'Change the shows'),
   make('button', { type: 'button', className: 'second-button', onclick: () => propose({ isMixed: proposal.isMixed }) }, 'Shuffle'),
   confirm,
@@ -256,8 +289,26 @@ function leaveProposal() {
 async function accept() {
   const blocks = proposed().map(sent);
   const remove = proposal.isInstead ? replaceable().map(({ id }) => id) : [];
-  if (!blocks.length) return say('Nothing of it is still to come this week. Go to the next one with the arrow.', null, 'bad');
-  if (await change(blocks, remove, `Your week is on the schedule: ${blocks.length} blocks.`)) leaveProposal();
+  const monday = mondayOf(date);
+  const isRepeated = repeatNew.checked;
+  if (!blocks.length && !isRepeated) return say('Nothing of it is still to come this week. Go to the next one with the arrow.', null, 'bad');
+  // What repeats is the whole week, also the days of it that are over already.
+  const always = { today: '2000-01-01', time: '00:00' };
+  const own = kept().filter(({ date }) => date >= monday && date <= addDays(monday, 6));
+  const week = [...own, ...intoFreeTime(proposal.blocks, kept(), always)].map((block) => ({ ...sent(block), id: undefined, day: daysBetween(monday, block.date) }));
+  const undoes = [];
+  try {
+    if (blocks.length || remove.length) undoes.unshift((await post('/api/schedule', { put: blocks, remove })).undo);
+    if (isRepeated && !last.repeat) undoes.unshift((await post('/api/repeat', { on: true, from: monday, blocks: week })).undo);
+    else if (isRepeated && undoes.length) undoes[0] = (await post('/api/repeat/onward', { undo: undoes[0] })).undo;
+    leaveProposal();
+    say(`Your week is on the schedule${isRepeated ? ', and repeats every week' : ''}.`, async () => {
+      for (const undo of undoes) await takeBack(undo);
+    });
+  } catch (error) {
+    say(error.message, null, 'bad');
+  }
+  await refresh();
 }
 
 /** Asks the server and draws what is new. */
@@ -301,6 +352,7 @@ function draw() {
     mix.textContent = proposal.isMixed ? 'Same every day' : 'Mix it up';
     insteadLabel.hidden = !replaceable().length;
     instead.checked = proposal.isInstead;
+    repeatNewText.textContent = last.repeat ? 'From now on, every week' : 'Repeat every week';
   }
   lockIn.update(last, view);
   title.textContent = VIEWS[view].title(date);
@@ -309,7 +361,11 @@ function draw() {
   before.ariaLabel = before.title = `${name} before`;
   after.ariaLabel = after.title = `Next ${name.toLowerCase()}`;
   now.hidden = view === 'week' ? mondayOf(date) === mondayOf(last.today) : view === 'day' ? date === last.today : firstOfMonth(date) === firstOfMonth(last.today);
-  copy.hidden = view !== 'week' || !last.blocks.some((block) => block.date >= mondayOf(date));
+  repeats.checked = last.repeat !== null;
+  const hasBlocks = last.blocks.some((block) => block.date >= mondayOf(date) && block.date <= addDays(mondayOf(date), 6));
+  repeatsLabel.hidden = view !== 'week' || (!last.repeat && !hasBlocks);
+  // The weeks copy themselves then.
+  copy.hidden = last.repeat !== null || view !== 'week' || !last.blocks.some((block) => block.date >= mondayOf(date));
 
   const grid = {
     blocks: proposal ? kept() : last.blocks,

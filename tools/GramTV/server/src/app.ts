@@ -8,6 +8,7 @@ import { Hub } from './hub.ts';
 import { LockIn } from './lockin.ts';
 import { Playback } from './playback.ts';
 import { Remote } from './remote.ts';
+import { Repeat } from './repeat.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { lockInRoutes } from './routes/lockin.ts';
 import { nowRoutes } from './routes/now.ts';
@@ -43,6 +44,7 @@ export interface Parts {
   playback: Playback;
   lockIn: LockIn;
   remote: Remote;
+  repeat: Repeat;
 }
 
 export interface App {
@@ -58,7 +60,8 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   const playback = new Playback(store, clock, hub, titles, subtitles);
   const lockIn = new LockIn(store, clock, hub);
   const remote = new Remote(store, clock, hub, playback);
-  const parts: Parts = { store, clock, hub, titles, subtitles, playback, lockIn, remote };
+  const repeat = new Repeat(store, clock, lockIn);
+  const parts: Parts = { store, clock, hub, titles, subtitles, playback, lockIn, remote, repeat };
 
   const routes = {
     ...calendarRoutes(parts),
@@ -75,10 +78,12 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   // What was under way when the server went off. The TV goes first.
   playback.resume();
   lockIn.goOn();
+  repeat.begin();
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async stop() {
+      repeat.close();
       lockIn.close();
       playback.close();
       remote.close();

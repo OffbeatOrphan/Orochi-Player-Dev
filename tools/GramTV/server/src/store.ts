@@ -19,6 +19,7 @@ import type { Clock } from './clock.ts';
 import type { LockInState } from './lockin.ts';
 import type { PlaybackState } from './playback.ts';
 import type { RemoteState } from './remote.ts';
+import type { Repeated } from './repeat.ts';
 import { dropOld } from './schedule.ts';
 import type { Block, EpisodeNumber } from './schedule.ts';
 import type { Show } from './titles.ts';
@@ -69,6 +70,8 @@ export interface State {
   /** The episode each show goes on with. A show without one starts with its first. */
   pointers: Record<string, EpisodeNumber>;
   blocks: Block[];
+  /** "Repeat every week", `null` while it is off. */
+  repeat: Repeated | null;
   /** Shows by IMDb number, the one that was last put on the schedule first. */
   recentShows: string[];
   lockIn: LockInState;
@@ -128,6 +131,7 @@ const FRESH: State = {
   shows: {},
   pointers: {},
   blocks: [],
+  repeat: null,
   recentShows: [],
   lockIn: { asked: [], checks: {}, looks: {} },
   safetyNet: [],

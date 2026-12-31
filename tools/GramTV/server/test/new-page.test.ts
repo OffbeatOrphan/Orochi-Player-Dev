@@ -280,6 +280,8 @@ test('Build my week: from an empty page to a full week, and the same shows are t
   await until(async () => (await proposed())[0] !== first);
 
   const wanted = await proposed();
+  // It is offered to repeat every week, and here it is not wanted.
+  await press(page, '[name=repeatNew]');
   await page.click('Put it on the schedule');
   await page.shows('Your week is on the schedule');
   const { blocks } = (await h.get('/api/blocks')).body;
@@ -301,6 +303,57 @@ test('Build my week: from an empty page to a full week, and the same shows are t
   await page.click('Put it on the schedule');
   await until(async () => (await schedule(h)).filter((block) => block.startsWith('2026-03-10')).length > 5);
   assert.ok((await schedule(h)).includes('2026-03-10 12:00-13:00 Garden Hour'));
+  assert.deepEqual(page.errors, []);
+});
+
+test('a week repeats every week, and a change counts for one week or from now on', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  await page.click('Build my week', '#schedule');
+  await type(page, 'ferry');
+  await poster(page, FERRY);
+  await type(page, 'lamp');
+  await poster(page, LAMPS);
+  await until(async () => (await count(page, '.tray li')) === 2);
+  await page.click('Show me the week');
+  await page.shows('Repeat every week');
+  await page.click('Put it on the schedule');
+  await page.shows('Your week is on the schedule, and repeats every week.');
+  const day = async (date: string) => (await schedule(h)).filter((block) => block.startsWith(date)).map((block) => block.slice(11));
+  const usual = await day(TUESDAY);
+  assert.ok(usual.length > 5);
+  assert.deepEqual(await day('2026-03-31'), usual);
+  assert.deepEqual(await day('2026-04-07'), []);
+  assert.equal(await page.run(`document.querySelector('[name=repeat]').checked`), true);
+
+  await press(page, `[data-date="${TUESDAY}"] .block button`);
+  await page.click('Take it off', '#panel');
+  await page.shows('Only this week.');
+  await until(async () => (await day(TUESDAY)).length === usual.length - 1);
+  assert.deepEqual(await day('2026-03-10'), usual);
+  await page.click('From now on');
+  await page.shows('It is so from now on, every week.');
+  assert.deepEqual(await day('2026-03-10'), usual.slice(1));
+  // One Undo for all of it, and one more for the whole week.
+  await page.click('Undo');
+  await until(async () => (await day('2026-03-10')).length === usual.length);
+  assert.deepEqual(await day(TUESDAY), usual);
+  await page.shows('Undone.');
+  await key(page, 'z', 'KeyZ', 90, 2);
+  await becomes(h, []);
+  assert.equal((await h.get('/api/blocks')).body.repeat, null);
+
+  // The switch at the week does the same for a week that was made by hand.
+  await h.block(GARDEN, TUESDAY, '09:00-10:00');
+  await page.open(h.url);
+  // A script can click what is not in sight yet, a person cannot.
+  await until(async () => (await count(page, '.block')) === 1);
+  await press(page, '[name=repeat]');
+  await page.shows('This week repeats now, every week.');
+  assert.deepEqual(await day('2026-03-31'), ['09:00-10:00 Garden Hour']);
+  await press(page, '[name=repeat]');
+  await page.shows('The weeks do not repeat any more. What is on stays.');
+  assert.deepEqual(await day('2026-03-31'), ['09:00-10:00 Garden Hour']);
   assert.deepEqual(page.errors, []);
 });
 

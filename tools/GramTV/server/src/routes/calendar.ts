@@ -8,6 +8,8 @@ import { addDays, dateOf, isDate, isTime, mondayOf, timeOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
+import { weekOf } from '../repeat.ts';
+import type { Changed, WeekBlock } from '../repeat.ts';
 import { ahead, blocksBetween, copy, endsAt, minutesOf, nextEpisode, overlap, startsAt } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
@@ -23,14 +25,14 @@ const MOST_BLOCKS = 5_000;
 const MOST_AT_ONCE = 340;
 const MOST_CHANGES = 50;
 
-export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Routes {
-  /** The newest changes, which can be taken back one by one: the blocks each took off, and those it put on. */
-  const changes: { undo: string; took: Block[]; put: string[] }[] = [];
+export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Parts): Routes {
+  /** The newest changes, which can be taken back one by one, each with what repeated every week before it. */
+  const changes: (Changed & { undo: string; repeated: State['repeat'] })[] = [];
 
   /** Remembers a change, and gives what `POST /api/undo` takes it back with. */
-  function canUndo(took: Block[], put: Block[]): string {
+  function canUndo(took: Block[], put: Block[], repeated = store.state.repeat): string {
     const undo = randomUUID();
-    changes.push({ undo, took, put: put.map(({ id }) => id) });
+    changes.push({ undo, took, put, repeated });
     if (changes.length > MOST_CHANGES) changes.shift();
     return undo;
   }
@@ -113,6 +115,21 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
     return { copied: copied.blocks.length, instead: [], undo: canUndo(copied.instead, copied.blocks) };
   }
 
+  /** What the page says a week is. */
+  async function weekFrom(from: unknown, monday: string): Promise<WeekBlock[]> {
+    if (!Array.isArray(from) || from.length > MOST_AT_ONCE) throw new Refusal(400, `A week has at most ${MOST_AT_ONCE} blocks.`);
+    const week = from.map((block) => {
+      const { day } = (block ?? {}) as Record<string, unknown>;
+      if (typeof day !== 'number' || !Number.isInteger(day) || day < 0 || day > 7) throw new Refusal(400, 'Choose a day.');
+      const { showId, start, end, mustSee } = timesOf({ ...block, date: addDays(monday, day) });
+      return { day, showId, start, end, mustSee };
+    });
+    const shows = new Map<string, Show>();
+    for (const { showId } of week) if (!shows.has(showId)) shows.set(showId, (await showOf(titles, showId)).show);
+    store.change((state) => shows.forEach((show, id) => (state.shows[id] ??= show)));
+    return week;
+  }
+
   function datesOf(from: unknown, to: unknown): { from: string; to: string[] } {
     if (!isDate(from)) throw new Refusal(400, 'Choose what to copy.');
     if (!Array.isArray(to) || !to.length || to.length > MOST_COPIES || !to.every(isDate)) {
@@ -147,6 +164,8 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
         time: timeOf(clock.now()),
         blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()),
         shows: showsOf(store.state),
+        /** The last day that is filled so far. */
+        repeat: store.state.repeat && { until: addDays(store.state.repeat.until, 6) },
         lockIn: { ...lockIn.progress(), pauseSeconds: store.state.settings.checkPauseMs / 1000, mostPauseSeconds: MOST_PAUSE },
       };
     },
@@ -166,9 +185,42 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
     'POST /api/undo': ({ body: { undo } }) => {
       const last = changes.at(-1);
       if (!last || undo !== last.undo) throw new Refusal(409, 'That cannot be undone any more: the schedule was changed again.');
-      store.change((state) => (state.blocks = state.blocks.filter(({ id }) => !last.put.includes(id)).concat(last.took)));
+      store.change((state) => {
+        const put = new Set(last.put.map(({ id }) => id));
+        state.blocks = state.blocks.filter(({ id }) => !put.has(id)).concat(last.took);
+        state.repeat = last.repeated;
+      });
       changes.pop();
       return {};
+    },
+
+    /**
+     * Fills the weeks to come with the blocks of the week from `from`, or stops that. `blocks` can say what the week is
+     * instead, each with its `day`: a proposal also has the days that are over already.
+     */
+    'POST /api/repeat': async ({ body: { on, from, blocks } }) => {
+      const before = store.state.repeat;
+      if (on === false) {
+        repeat.stop();
+        return { undo: canUndo([], [], before) };
+      }
+      if (on !== true || !isDate(from)) throw new Refusal(400, 'Choose the week that repeats.');
+      const monday = mondayOf(from);
+      const week = blocks === undefined ? weekOf(store.state, monday) : await weekFrom(blocks, monday);
+      if (!week.length) throw new Refusal(400, 'Nothing is on this week yet, so there is nothing to repeat.');
+      const { took, put } = repeat.start(monday, week);
+      return { undo: canUndo(took, put, before) };
+    },
+
+    /** Makes the last change count in the weeks after it as well. Its Undo takes back all of it. */
+    'POST /api/repeat/onward': ({ body: { undo } }) => {
+      const last = changes.at(-1);
+      if (!last || undo !== last.undo || last.took.length + last.put.length === 0) throw new Refusal(409, 'The schedule was changed again meanwhile.');
+      if (!store.state.repeat) throw new Refusal(409, 'No week repeats now.');
+      const { took, put, repeated } = last;
+      const more = repeat.onward(last);
+      changes.pop();
+      return { undo: canUndo([...took, ...more.took], [...put, ...more.put], repeated) };
     },
 
     'POST /api/copy-day': ({ body }) => {
