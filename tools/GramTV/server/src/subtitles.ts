@@ -1,4 +1,8 @@
 // Finds a subtitle for a video that has none. It never makes a Fail.
+import { lookup } from 'node:dns';
+import type { LookupAddress, LookupOptions } from 'node:dns';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 import { field, readBytes, readJson, textOf } from './ask.ts';
@@ -36,6 +40,7 @@ const LIST_LIMIT = 4 * 1024 * 1024;
 const TEXT_LIMIT = 1024 * 1024;
 const MOST_READ = 6;
 const MOST_CLAIMING = 4;
+const LOCAL_TLDS = new Set(['local', 'localhost', 'arpa', 'internal', 'lan', 'home']);
 
 export class Subtitles {
   readonly #store: Store;
@@ -106,8 +111,12 @@ export class Subtitles {
     const url = URL.parse(named);
     const addon = new URL(this.#url);
     if (!url || url.protocol !== addon.protocol || url.username || url.password) return null;
-    const site = isIP(addon.hostname) ? null : addon.hostname.split('.').slice(-2).join('.');
-    return url.host === addon.host || (site !== null && !url.port && url.hostname.endsWith(`.${site}`)) ? url.href : null;
+    if (url.host === addon.host) return url.href;
+    if (isIP(addon.hostname) || url.port) return null;
+    const parts = addon.hostname.split('.');
+    if (parts.length < 2 || LOCAL_TLDS.has(parts.at(-1)!)) return null;
+    const site = parts.slice(-2).join('.');
+    return url.hostname.endsWith(`.${site}`) ? url.href : null;
   }
 
   /** For one step of the search, so that a step that gets no answer leaves time for the next. */
@@ -117,11 +126,17 @@ export class Subtitles {
 
   async #read(offers: Offer[], stop: AbortSignal): Promise<Candidate[]> {
     const signal = this.#shortly(stop);
+    const addonHost = new URL(this.#url).host;
     const read = await Promise.all(
       offers.map(async ({ url, claim, release }) => {
         try {
-          const answer = await fetch(url, { redirect: 'error', signal });
-          const text = answer.ok ? (await readBytes(answer, TEXT_LIMIT))?.toString('utf8') : undefined;
+          let text: string | undefined;
+          if (new URL(url).host === addonHost) {
+            const answer = await fetch(url, { redirect: 'error', signal });
+            text = answer.ok ? (await readBytes(answer, TEXT_LIMIT))?.toString('utf8') : undefined;
+          } else {
+            text = await readPublicText(url, TEXT_LIMIT, signal);
+          }
           const subtitle = text === undefined ? null : readSrt(text);
           return subtitle && { subtitle, claim, release };
         } catch {
@@ -131,6 +146,110 @@ export class Subtitles {
     );
     return read.filter((candidate) => candidate !== null);
   }
+}
+
+/** Whether an IP literal is globally routable (never loopback, home-network private, link-local, CGNAT, or multicast). */
+export function isPublicIp(ip: string): boolean {
+  const bare = ip.split('%')[0]!.toLowerCase();
+  const kind = isIP(bare);
+  if (kind === 4) {
+    const [a, b, c] = bare.split('.').map(Number) as [number, number, number, number];
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && (b === 168 || (b === 0 && c === 0))) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    return true;
+  }
+  if (kind === 6) {
+    const groups = parseIpv6(bare);
+    if (!groups) return false;
+    const allZeroPrefix = groups.slice(0, 7).every((g) => g === 0);
+    if (allZeroPrefix && (groups[7] === 0 || groups[7] === 1)) return false;
+    if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+      const v4 = `${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`;
+      return isPublicIp(v4);
+    }
+    if (groups[0] === 0x0064 && groups[1] === 0xff9b) return false;
+    if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return false;
+    if ((groups[0]! & 0xfe00) === 0xfc00 || (groups[0]! & 0xffc0) === 0xfe80 || (groups[0]! & 0xff00) === 0xff00) return false;
+    return true;
+  }
+  return false;
+}
+
+function parseIpv6(text: string): number[] | null {
+  let normalized = text;
+  const v4Tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
+  if (v4Tail) {
+    if (isIP(v4Tail[1]!) !== 4) return null;
+    const [a, b, c, d] = v4Tail[1]!.split('.').map(Number) as [number, number, number, number];
+    normalized = `${normalized.slice(0, v4Tail.index)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = normalized.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  const full = [...left, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...right];
+  if (full.length !== 8) return null;
+  return full.map((part) => parseInt(part, 16));
+}
+
+type Resolver = (
+  hostname: string,
+  options: LookupOptions & { all: true },
+  callback: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
+) => void;
+
+/** Fetches UTF-8 text from a sibling add-on host only if every resolved IP is public, refusing redirects and oversized bodies. */
+export function readPublicText(
+  href: string,
+  limit: number,
+  signal: AbortSignal,
+  resolve: Resolver = lookup as Resolver,
+): Promise<string | undefined> {
+  const url = new URL(href);
+  const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const checkedLookup = (
+    host: string,
+    options: LookupOptions,
+    done: (error: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+  ) => {
+    resolve(host, { ...options, all: true }, (error, addresses) => {
+      if (error) return done(error, '');
+      const list = Array.isArray(addresses) ? addresses : [];
+      if (!list.length || list.some(({ address }) => !isPublicIp(address))) {
+        return done(new Error('Subtitle address resolved to a non-public IP.'), '');
+      }
+      if (options.all) done(null, list);
+      else done(null, list[0]!.address, list[0]!.family);
+    });
+  };
+  return new Promise((finish) => {
+    const req = send(url, { method: 'GET', lookup: checkedLookup as typeof lookup, signal }, (res) => {
+      if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        return finish(undefined);
+      }
+      const parts: Buffer[] = [];
+      let size = 0;
+      res.on('data', (part: Buffer) => {
+        size += part.length;
+        if (size > limit) {
+          req.destroy();
+          return finish(undefined);
+        }
+        parts.push(part);
+      });
+      res.on('end', () => finish(Buffer.concat(parts).toString('utf8')));
+      res.on('error', () => finish(undefined));
+    });
+    req.on('error', () => finish(undefined));
+    req.end();
+  });
 }
 
 /** The few that are worth reading: those with a claim, and others to hold them against, each from another group first. */

@@ -71,6 +71,20 @@ export class Hub {
     return link === null ? null : new URL(link).host;
   }
 
+  /** Strips the install link's secret path or key from a text before it is shown or logged. */
+  redact(text: string): string {
+    const link = this.#store.state.hub.link;
+    if (!link || !text) return text;
+    const prefix = base(link);
+    const key = prefix.split('/').at(-1) ?? '';
+    const secrets = [prefix, ...(key.length >= 4 ? [key, encodeURIComponent(key)] : [])];
+    let clean = text;
+    for (const secret of new Set(secrets)) {
+      if (secret) clean = clean.replaceAll(secret, '[redacted]');
+    }
+    return clean;
+  }
+
   /** Whether an episode for the TV is being prepared, so that nothing else is asked. */
   get busyForTv(): boolean {
     return this.#held;
@@ -87,8 +101,11 @@ export class Hub {
       return 'away';
     }
     const problem = problemOf(answer);
+    if (problem) {
+      await answer.body?.cancel().catch(() => {});
+      return problem;
+    }
     const manifest = await readJson(answer, 64 * 1024);
-    if (problem) return problem;
     if (field(manifest, 'id') !== ADDON_ID) return 'not-kaiju';
     this.#store.change((state) => (state.hub.link = link));
     this.#problem = null;
@@ -217,7 +234,11 @@ export class Hub {
     const link = this.#link();
     const path = `/stream/series/${episode.showId}:${episode.season}:${episode.episode}.json`;
     const answer = await this.#get(new URL(base(link) + path, link), this.#store.state.settings.listMs, stop);
-    const list = answer.status === 200 ? field(await readJson(answer, LIST_LIMIT), 'streams') : undefined;
+    if (answer.status !== 200) {
+      await answer.body?.cancel().catch(() => {});
+      throw this.#silent();
+    }
+    const list = field(await readJson(answer, LIST_LIMIT), 'streams');
     if (stop.aborted) throw new NoAnswer('stopped');
     if (!Array.isArray(list)) throw this.#silent();
     const first = field(list[0], 'url');
@@ -234,8 +255,9 @@ export class Hub {
     const { first, listed } = await this.#list(episode, stop);
     let url = first;
     if (!url) return { got: 'fail', reason: 'Codename: Kaiju has nothing to play for it.' };
+    const videoPath = `${base(link)}/play/v`;
     for (let step = 0; url && step < MOST_STEPS; step++) {
-      if (url.pathname.endsWith('/play/v')) return { got: 'video', url: url.href, listed };
+      if (url.pathname === videoPath) return { got: 'video', url: url.href, listed };
       const answer = await this.#get(url, this.#store.state.settings.stepMs, stop);
       const to = answer.headers.get('location');
       await answer.body?.cancel().catch(() => {});
@@ -296,11 +318,12 @@ function listedOf(entry: unknown): Listed[] {
 /** An install link as it is kept, `null` when the text is none. */
 function readLink(text: string): string | null {
   const url = URL.parse(text.trim());
-  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || hasEncodedPath(url.pathname)) return null;
   url.search = '';
   url.hash = '';
   const path = url.pathname.replace(/\/+$/, '');
   url.pathname = path.endsWith(MANIFEST) ? path : path + MANIFEST;
+  if (!url.pathname.slice(0, -MANIFEST.length)) return null;
   return url.href;
 }
 
@@ -314,9 +337,22 @@ function base(link: string): string {
  * does not stay under the link: only what does is asked or handed to the TV.
  */
 function own(link: string, named: URL | null): URL | null {
-  if (!named || named.username || named.password || !named.pathname.startsWith(`${base(link)}/`)) return null;
+  if (
+    !named ||
+    !/^https?:$/.test(named.protocol) ||
+    named.username ||
+    named.password ||
+    hasEncodedPath(named.pathname) ||
+    !named.pathname.startsWith(`${base(link)}/`)
+  ) {
+    return null;
+  }
   const url = new URL(link);
   url.pathname = named.pathname;
   url.search = named.search;
   return url;
+}
+
+function hasEncodedPath(pathname: string): boolean {
+  return /%(2e|2f|5c)/i.test(pathname) || pathname.includes('\\');
 }

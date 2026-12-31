@@ -1,5 +1,5 @@
 // What can be known of the copy that is played: from the two ends of its file, and from the names on the Hub's list.
-import { readBytes } from './ask.ts';
+import { readBytes, textOf } from './ask.ts';
 import type { EpisodeNumber } from './schedule.ts';
 
 /** An entry of the Hub's list. */
@@ -97,12 +97,13 @@ async function part(url: string, from: number, stop: AbortSignal): Promise<{ dat
   const headers = { range: `bytes=${from}-${from + END_BYTES - 1}` };
   const answer = await fetch(url, { headers, redirect: 'manual', signal: stop });
   const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(answer.headers.get('content-range') ?? '');
-  if (answer.status !== 206 || Number(range?.[1]) !== from) {
+  const total = Number(range?.[2]);
+  if (answer.status !== 206 || Number(range?.[1]) !== from || !Number.isSafeInteger(total) || total < END_BYTES * 2) {
     await answer.body?.cancel();
     return null;
   }
   const data = await readBytes(answer, END_BYTES);
-  return data?.length === END_BYTES ? { data, of: Number(range![2]) } : null;
+  return data?.length === END_BYTES ? { data, of: total } : null;
 }
 
 /** The file's size and every 8 bytes of both ends as one number, added up, of which 64 bits are kept. */
@@ -122,17 +123,21 @@ function headOf(start: Buffer): { length: number | null; title: string } {
   let unit = 1_000_000;
   let ticks = 0;
   const whole = sizeAt(start, info + 4);
+  if (!whole) return head;
   const end = Math.min(start.length, whole.next + whole.value);
   for (let at = whole.next; at < end; ) {
     // An element's number is as long as its first byte says, and so is its size.
-    const { next: afterId } = sizeAt(start, at);
-    const id = start.toString('hex', at, afterId);
-    const { value, next } = sizeAt(start, afterId);
+    const idSpan = sizeAt(start, at);
+    if (!idSpan) break;
+    const id = start.toString('hex', at, idSpan.next);
+    const body = sizeAt(start, idSpan.next);
+    if (!body || body.next + body.value > start.length) break;
+    const { value, next } = body;
     const data = start.subarray(next, next + value);
     if (id === '2ad7b1' && value > 0 && value <= 6) unit = data.readUIntBE(0, value);
     if (id === '4489' && value === 4) ticks = data.readFloatBE();
     if (id === '4489' && value === 8) ticks = data.readDoubleBE();
-    if (id === '7ba9') head.title = data.toString('utf8').slice(0, 300);
+    if (id === '7ba9') head.title = textOf(data.toString('utf8'), 300);
     at = next + value;
   }
   const length = (ticks * unit) / 1_000_000;
@@ -140,9 +145,11 @@ function headOf(start: Buffer): { length: number | null; title: string } {
   return head;
 }
 
-function sizeAt(from: Buffer, at: number): { value: number; next: number } {
+function sizeAt(from: Buffer, at: number): { value: number; next: number } | null {
+  if (at < 0 || at >= from.length) return null;
   const first = from.readUInt8(at);
   const bytes = Math.clz32(first) - 23;
+  if (bytes < 1 || bytes > 8 || at + bytes > from.length) return null;
   let value = first & (0xff >> bytes);
   for (let more = 1; more < bytes; more++) value = value * 256 + from.readUInt8(at + more);
   return { value, next: at + bytes };
