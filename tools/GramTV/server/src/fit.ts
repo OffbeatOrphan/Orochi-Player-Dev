@@ -85,7 +85,7 @@ function agreed(alike: Candidate[], kinds: Set<Release['kind']>): Subtitle | nul
       if (group && !makers.has(group) && isNew) makers.set(group, each);
     }
     const covered = new Set(together.map(({ release }) => release.kind));
-    if (makers.size >= FEWEST_AGREEING && together.length > alike.length / 2 && covered.isSupersetOf(kinds)) return preferred(together);
+    if (makers.size >= FEWEST_AGREEING && together.length > alike.length / 2 && [...kinds].every((kind) => covered.has(kind))) return preferred(together);
   }
   return null;
 }
