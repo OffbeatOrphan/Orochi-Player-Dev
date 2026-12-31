@@ -1,226 +1,317 @@
-// The panel beside the week: when a show is on. For a new one and for a block that is there.
-import { episodeMark, lockWords, looksAgain, timesOf } from './block-words.js';
-import { addDays, datesFrom, daysBetween, daysName, minutesOf, spanOf, timeAt, weekday, weekName } from './dates.js';
-import { choices, get, icon, make, messageLine, onTheClock, post, run } from './page.js';
+// The panel beside the week. For a show that was just picked: when it is on, and then one large button. For a block
+// that is there: everything counts at once.
+import { episodeMark, lockWords, timesOf } from './block-words.js';
+import { addDays, daysBetween, daysName, minutesOf, spanOf, timeAt, weekday, weekName } from './dates.js';
+import { closed, opened } from './layers.js';
+import { choices, get, icon, make, messageLine, onTheClock } from './page.js';
+import { starButton } from './plan.js';
 import { poster } from './poster.js';
+import { ringButton } from './safety-net.js';
 import { firstFree, inTheWay, usualStart } from './times.js';
 
 const DAY = 24 * 60;
-const LENGTHS = [
-  ['episode', '1 episode'],
-  [60, '1 hour'],
-  [120, '2 hours'],
-  [180, '3 hours'],
-  ['until', 'Until…'],
-];
+const LENGTHS = [['episode', '1 episode'], [60, '1 hour'], [120, '2 hours'], [180, '3 hours'], ['until', 'Until…']];
+const SETS = { all: [0, 1, 2, 3, 4, 5, 6], week: [0, 1, 2, 3, 4] };
+const MUST_WATCH = 'Must-watch: when the TV was off all through it, one episode plays first when the TV is turned on that day';
+/** How long the keys of a time field must rest before a block moves. */
+const REST_MS = 700;
 
 /**
- * `week` gives what is on: `{ monday, day, blocks, today, time }`, where `day` is the one day that is shown, or null.
- * `on` has what the panel tells: `change()` when the preview is another one, `done(text, undo)` when the schedule was
- * changed, `choose()` when another show is wanted, and `close()`.
+ * `week()` gives what is on: `{ monday, day, blocks, today, time }`; `day` is the one day that is shown, or null. `on`
+ * has what the panel needs: `change(put, remove, text)`, `preview()` when that changed, `another()` for a click on
+ * "Another show", and `shut()`.
  */
-export function showPanel(place, week, on) {
-  /** What is filled in. `block` is the one that is changed, null for a new one. */
+export function makePanel(place, week, on) {
+  /** `{ show, info, block, days, start, isStartChosen, length, end, mustSee, isForAll }`, null while it is closed. */
   let draft = null;
-  /** What the last show got, which the next one begins with. */
+  /** What the last show got, for the next one. */
   const habit = { days: null, length: 60 };
+  let waiting;
 
   const art = make('div', { className: 'panel-poster' });
   const name = make('h2', { id: 'panel-name' });
   const about = messageLine();
+  const marks = make('div', { className: 'panel-marks' });
   const standing = make('div', { className: 'standing' });
-  const change = make('button', { type: 'button', className: 'link', onclick: () => on.choose() }, 'Choose another show');
-  const close = make('button', { type: 'button', className: 'round-button', ariaLabel: 'Close', title: 'Close', onclick: () => shut() }, icon('close'));
-
+  const mustSee = make('button', { type: 'button', className: 'mark clock', title: MUST_WATCH, onclick: () => touch({ mustSee: !draft.mustSee }) }, icon('clock'), 'Must-watch');
+  const scope = choices('Which of them change', [[false, ''], [true, '']], (isForAll) => ((draft.isForAll = isForAll), draw()));
   const weekLine = make('span', { className: 'quiet' });
-  const days = choices('Days', Array.from({ length: 7 }, (_, at) => [at, '']), (at) => toggle(dayAt(at)));
-  const sets = choices('Several days', [['all', 'All days'], ['week', 'Weekdays']], (which) => pickDays(which));
+  const days = choices('Days', SETS.all.map((at) => [at, '']), pressDay);
+  const sets = choices('Several days', [['all', 'All days'], ['week', 'Weekdays']], (which) => pressSet(SETS[which]));
   const start = make('input', { type: 'time', name: 'start', required: true, step: 300 });
-  const lengths = choices('How long', LENGTHS, (length) => pickLength(length));
+  const lengths = choices('How long', LENGTHS, (length) => touch({ length, end: timeAt(draft.start + minutes()) }));
   const until = make('input', { type: 'time', name: 'end', step: 300 });
-  const untilLabel = make('label', { className: 'until' }, 'Ends at', until);
+  const untilLabel = make('label', {}, 'to', until);
   const fits = make('p', { className: 'quiet' });
-  const mustSee = make('input', { type: 'checkbox', name: 'mustSee' });
-
-  const trouble = make('p', { className: 'bad', id: 'panel-trouble', role: 'status' });
+  const trouble = make('p', { className: 'bad', role: 'status' });
   const instead = make('button', { type: 'button', className: 'second-button' });
-  const left = make('p', { className: 'quiet' });
-  const send = make('button', { className: 'main-button' });
+  const add = make('button', { type: 'button', className: 'main-button', onclick: put });
+  const paint = make('p', { className: 'quiet' }, 'Or click in the week, as often as you like.');
+  const another = make('button', { type: 'button', className: 'second-button', onclick: () => on.another(draft.block) }, 'Another show');
   const remove = make('button', { type: 'button', className: 'danger', onclick: takeOff }, 'Take it off');
-  const line = messageLine();
 
-  const form = make(
-    'form',
-    { onsubmit: (event) => (event.preventDefault(), save()) },
+  place.append(
+    make('button', { type: 'button', className: 'round-button close', ariaLabel: 'Close', title: 'Close', onclick: () => shut() }, icon('close')),
+    make('div', { className: 'panel-head' }, art, make('div', {}, name, about)),
+    marks,
+    standing,
+    scope,
     make('div', { className: 'part' }, make('h3', {}, 'Which days ', weekLine), days, sets),
-    make('div', { className: 'part' }, make('label', { className: 'starts' }, 'Starts at', start)),
-    make('div', { className: 'part' }, make('h3', {}, 'How long'), lengths, untilLabel, fits),
-    make(
-      'label',
-      { className: 'part tick' },
-      mustSee,
-      make('span', {}, make('b', {}, 'Must-See'), make('span', { className: 'quiet' }, 'If the TV was off all through it, one episode plays first when the TV is turned on later that day.')),
-    ),
-    make('div', { className: 'part' }, trouble, instead, left, send, remove, line),
+    make('div', { className: 'part' }, make('div', { className: 'hours-row' }, make('label', {}, 'Starts at', start), untilLabel), lengths, fits),
+    trouble,
+    instead,
+    add,
+    paint,
+    make('div', { className: 'panel-foot' }, another, remove),
   );
-  place.append(close, make('div', { className: 'panel-head' }, art, make('div', {}, name, about, change)), standing, form);
-  place.setAttribute('aria-labelledby', name.id);
-  place.addEventListener('keydown', (event) => event.key === 'Escape' && (event.stopPropagation(), shut()));
 
-  start.oninput = () => {
-    if (!start.value) return;
-    draft.start = minutesOf(start.value);
-    draft.isStartChosen = true;
-    draw();
-  };
-  until.oninput = () => {
-    if (!until.value) return;
-    draft.end = until.value;
-    draw();
-  };
-  mustSee.onchange = () => draw();
+  start.oninput = () => start.value && touch({ start: minutesOf(start.value), isStartChosen: true }, REST_MS);
+  until.oninput = () => until.value && touch({ end: until.value }, REST_MS);
+  for (const input of [start, until]) {
+    input.onkeydown = (event) => {
+      if (event.key !== 'Enter') return;
+      if (!draft.block) put();
+      else save();
+    };
+  }
 
   const dayAt = (at) => addDays(week().monday, at);
-  const isPast = (date) => date < week().today;
-  const others = () => week().blocks.filter(({ id }) => id !== draft.block?.id);
+  /** The same show at the same time on the days of this week: they are changed together or one by one. */
+  function alike() {
+    const { block } = draft;
+    const last = dayAt(6);
+    return week().blocks.filter(
+      ({ showId, start, end, date }) => date >= week().monday && date <= last && showId === block.showId && start === block.start && end === block.end,
+    );
+  }
+  const mine = () => (draft.isForAll ? alike().filter(({ over }) => !over) : [draft.block]);
+  const chosen = () => (draft.block ? mine().map(({ date }) => date) : draft.days.map(dayAt));
+  const others = () => week().blocks.filter(({ id }) => !draft.block || !mine().some((block) => block.id === id));
 
-  /** In minutes. The length of one episode is only known once the site with the shows said it. */
+  /** One episode with the break after it, in steps of 5 minutes, so that a second one does not begin. */
+  const episodeLength = () => (draft.info ? Math.max(5, Math.floor((draft.info.minutes + draft.info.breakMinutes) / 5) * 5) : 30);
+
   function minutes() {
-    if (draft.length === 'episode') return oneEpisode(draft.info) ?? 30;
+    if (draft.length === 'episode') return episodeLength();
     if (draft.length !== 'until') return draft.length;
-    const long = minutesOf(draft.end) - draft.start;
+    const long = minutesOf(draft.end) - (draft.start % DAY);
     return long > 0 ? long : long + DAY;
   }
 
-  /** The dates that are chosen, and which of them would be over already. */
-  function dates() {
+  function open(dates) {
     const { today, time } = week();
-    const all = [...draft.dates].sort();
-    const isOver = (date) => date < today || (date === today && draft.start + minutes() <= minutesOf(time));
-    return { all, open: all.filter((date) => !isOver(date)), over: all.filter(isOver) };
+    return dates.filter((date) => date > today || (date === today && draft.start + minutes() > minutesOf(time))).sort();
   }
 
-  /** The first time that is free. Today counts only on its own: with other days, those decide. */
+  /** The first time that is free on the chosen days. Today counts only on its own: with other days, those decide. */
   function settle() {
-    if (draft.isStartChosen) return;
+    if (draft.block || draft.isStartChosen) return;
     const { blocks, today, time } = week();
-    const later = [...draft.dates].filter((date) => date > today);
-    const on = later.length ? later : [...draft.dates];
+    const later = chosen().filter((date) => date > today);
+    const dates = later.length ? later : chosen();
     const now = later.length ? 0 : Math.ceil(minutesOf(time) / 5) * 5;
-    const from = Math.max(usualStart(blocks, on), now);
-    draft.start = firstFree(others(), on, minutes(), from) ?? firstFree(others(), on, minutes(), now) ?? Math.min(from, DAY - 5);
+    const from = Math.max(usualStart(blocks, dates), now);
+    draft.start = firstFree(blocks, dates, minutes(), from) ?? firstFree(blocks, dates, minutes(), now) ?? Math.min(from, DAY - 5);
   }
 
   function draw() {
     if (!draft) return;
     settle();
-    const { monday, blocks } = week();
     const { show, block, info } = draft;
     const long = minutes();
-    const { all, open, over } = dates();
     const end = draft.start + long;
-    const taken = inTheWay(others(), open, draft.start, long);
+    const dates = open(chosen());
+    const taken = inTheWay(others(), dates, draft.start, long);
+    const isOver = block?.over ?? false;
 
     name.textContent = show.name;
     if (draft.problem) about.say(draft.problem, 'bad');
-    else about.say([show.year, info && `${count(info.episodes.length, 'episode')} of about ${info.minutes} minutes`].filter(Boolean).join(', '));
-    weekLine.textContent = weekName(monday);
+    else about.say(info ? `${info.episodes.length} ${info.episodes.length === 1 ? 'episode' : 'episodes'} of about ${info.minutes} minutes` : show.year);
+    mustSee.ariaPressed = String(draft.mustSee);
+
+    weekLine.textContent = weekName(week().monday);
+    const there = block ? alike().map(({ date }) => date) : chosen();
     days.buttons.forEach((button, at) => {
-      const date = dayAt(at);
-      button.textContent = weekday(date).slice(0, 3);
-      button.ariaLabel = weekday(date);
-      button.disabled = isPast(date);
+      button.textContent = weekday(dayAt(at)).slice(0, 3);
+      button.ariaLabel = weekday(dayAt(at));
+      button.disabled = dayAt(at) < week().today;
     });
-    days.press((at) => draft.dates.has(dayAt(at)));
-    sets.press((which) => {
-      const wanted = setOf(which);
-      return wanted.length === all.length && wanted.every((date) => draft.dates.has(date));
-    });
-    if (document.activeElement !== start || !draft.isStartChosen) start.value = timeAt(draft.start);
+    days.press((at) => there.includes(dayAt(at)));
+    const can = (which) => SETS[which].map(dayAt).filter((date) => date >= week().today);
+    sets.press((which) => can(which).length === there.length && can(which).every((date) => there.includes(date)));
+
+    scope.hidden = !block || there.length < 2;
+    if (block) {
+      scope.buttons[0].textContent = `Only ${weekday(block.date)}`;
+      scope.buttons[1].textContent = there.length === 7 ? 'Every day' : `All ${there.length} days`;
+      scope.press((isForAll) => isForAll === draft.isForAll);
+      standing.replaceChildren(...tell(block));
+    } else standing.replaceChildren();
+
+    if (document.activeElement !== start) start.value = timeAt(draft.start);
     if (document.activeElement !== until) until.value = timeAt(end);
     untilLabel.hidden = draft.length !== 'until';
     lengths.press((length) => length === draft.length);
+    for (const element of [start, until, ...lengths.buttons, mustSee]) element.disabled = isOver;
     const each = info && Math.ceil(long / (info.minutes + info.breakMinutes));
-    fits.textContent = info ? `Room for ${each === 1 ? '1 episode' : `about ${each} episodes`}, ${onTheClock(timeAt(draft.start))} to ${onTheClock(timeAt(end))}.` : '';
+    fits.textContent = info ? `${each === 1 ? '1 episode' : `About ${each} episodes`}, until ${onTheClock(timeAt(end))}.` : '';
 
-    const problem = problemOf(all, open, taken);
-    trouble.textContent = problem;
-    const free = taken.length ? firstFree(others(), open, long, draft.start) : null;
-    instead.hidden = free === null;
+    const free = taken.length ? firstFree(others(), dates, long, draft.start) : null;
+    if (isOver) trouble.textContent = '';
+    else if (!chosen().length) trouble.textContent = 'Choose at least one day.';
+    else if (!dates.length) trouble.textContent = 'That time is over already.';
+    else if (taken.length) trouble.textContent = `${taken[0].show} is on then: ${weekday(taken[0].date)}, ${timesOf(taken[0])}.`;
+    else trouble.textContent = '';
+    instead.hidden = free === null || isOver;
     if (free !== null) {
       instead.textContent = `Start at ${onTheClock(timeAt(free))} instead`;
-      instead.onclick = () => {
-        Object.assign(draft, { start: free, end: timeAt(free + long), isStartChosen: true });
-        draw();
-        send.focus();
-      };
+      instead.onclick = () => touch({ start: free, end: timeAt(free + long), isStartChosen: true });
     }
-    left.textContent = open.length && over.length ? `${capital(daysName(over))} at that time is over already, so it is left out.` : '';
-    send.textContent = words(open.length ? open : all, end);
-    send.setAttribute('aria-disabled', String(problem !== ''));
-    remove.hidden = !block;
-    if (block) standing.replaceChildren(...tellBlock(blocks.find(({ id }) => id === block.id) ?? block));
-    on.change();
+    for (const element of [add, paint]) element.hidden = block !== null;
+    for (const element of [another, remove]) element.hidden = block === null;
+    add.textContent = dates.length ? `Add to ${daysName(dates)}, ${onTheClock(timeAt(draft.start))} to ${onTheClock(timeAt(end))}` : 'Add';
+    add.ariaDisabled = String(trouble.textContent !== '');
+    remove.textContent = block && draft.isForAll && there.length > 1 ? `Take all ${there.length} off` : 'Take it off';
+    on.preview();
   }
 
-  function problemOf(all, open, taken) {
-    if (!all.length) return 'Choose at least one day.';
-    if (!open.length) return 'That time is over already.';
-    if (!taken.length) return '';
-    const [first] = taken;
-    const more = new Set(taken.map(({ showId }) => showId)).size - 1;
-    const when = `${weekday(first.date)}, ${timesOf(first)}`;
-    return more ? `Taken: ${first.show} is on ${when}, and ${count(more, 'other show')} too.` : `Taken: ${first.show} is on ${when}.`;
-  }
-
-  /** What the large button does, in words. */
-  function words(open, end) {
-    const { block, show } = draft;
-    const times = `${onTheClock(timeAt(draft.start))} to ${onTheClock(timeAt(end))}`;
-    if (!open.length) return 'Choose a day';
-    if (!block) return `Add to ${daysName(open)}, ${times}`;
-    if (!open.includes(block.date)) return `Move to ${daysName(open)}, ${times}`;
-    const more = open.filter((date) => date !== block.date);
-    const isNewTime = times !== `${onTheClock(block.start)} to ${onTheClock(block.end)}`;
-    const own = show.id !== block.showId ? `Change to ${show.name}` : isNewTime ? `Change to ${times}` : mustSee.checked !== block.mustSee ? 'Save' : '';
-    if (!more.length) return own || 'Keep it as it is';
-    return own ? `${own}, and copy to ${daysName(more)}` : `Copy to ${daysName(more)}`;
+  /** Something was chosen: it is shown at once, and a block that is there also changes at once. */
+  function touch(more, rest = 0) {
+    Object.assign(draft, more);
+    clearTimeout(waiting);
+    draw();
+    if (draft.block) waiting = setTimeout(save, rest);
   }
 
   function save() {
+    clearTimeout(waiting);
     const { block, show } = draft;
-    const { all, open } = dates();
-    const end = draft.start + minutes();
+    if (trouble.textContent) return;
+    const [from, to] = [timeAt(draft.start), timeAt(draft.start + minutes())];
+    if (from === block.start && to === block.end && draft.mustSee === block.mustSee) return;
+    const blocks = mine();
+    const put = blocks.map(({ id, date, showId }) => ({ id, showId, date, start: from, end: to, mustSee: draft.mustSee }));
+    // The block that is held goes along, so that the next answer of the server finds the same.
+    draft.block = { ...block, start: from, end: to, mustSee: draft.mustSee };
+    return on.change(put, [], `${show.name}, ${daysName(blocks.map(({ date }) => date).sort())}: ${timesOf({ start: from, end: to })}.`);
+  }
+
+  /** The large button for a show that was just picked. */
+  async function put() {
     if (trouble.textContent) return (instead.hidden ? start : instead).focus();
-    if (send.textContent === 'Keep it as it is') return shut();
-    return run(send, line, async () => {
-      line.say('');
-      const { undo } = await post('/api/blocks', {
-        id: block?.id,
-        showId: show.id,
-        dates: open,
-        start: timeAt(draft.start),
-        end: timeAt(end),
-        mustSee: mustSee.checked,
-      });
-      if (!block) {
-        habit.days = all.map((date) => daysBetween(week().monday, date));
-        habit.length = draft.length;
-      }
-      shut();
-      on.done(`${block ? 'Saved' : 'Added'}: ${show.name}, ${daysName(open)}, ${onTheClock(timeAt(draftStart(open)))}.`, undo);
-      function draftStart() {
-        return end - (end - start0);
-      }
-    });
+    const { show, days, length } = draft;
+    const dates = open(chosen());
+    const [from, to] = [timeAt(draft.start), timeAt(draft.start + minutes())];
+    const blocks = dates.map((date) => ({ showId: show.id, date, start: from, end: to, mustSee: draft.mustSee }));
+    if (!(await on.change(blocks, [], `Added: ${show.name}, ${daysName(dates)}, ${timesOf({ start: from, end: to })}.`))) return;
+    Object.assign(habit, { days, length });
+    shut();
+  }
+
+  /** On a new show it only marks the day. For a block the day gets it, or loses it, at once. */
+  function pressDay(at) {
+    if (!draft.block) return touch({ days: draft.days.includes(at) ? draft.days.filter((day) => day !== at) : [...draft.days, at] });
+    const date = dayAt(at);
+    const { showId, start, end, mustSee, show } = draft.block;
+    const own = alike().find((block) => block.date === date);
+    if (!own) return on.change([{ showId, date, start, end, mustSee }], [], `Added: ${show}, ${weekday(date)}, ${timesOf(draft.block)}.`);
+    const left = alike().find((block) => block !== own);
+    if (left && own.id === draft.block.id) draft.block = left;
+    return on.change([], [own.id], `Taken off: ${show}, ${weekday(date)}.`);
+  }
+
+  function pressSet(set) {
+    const free = set.filter((at) => dayAt(at) >= week().today);
+    if (!draft.block) return touch({ days: free });
+    const { showId, start, end, mustSee, show } = draft.block;
+    const there = alike().map(({ date }) => date);
+    const dates = open(free.map(dayAt)).filter((date) => !there.includes(date));
+    if (dates.length) return on.change(dates.map((date) => ({ showId, date, start, end, mustSee })), [], `Added: ${show}, ${daysName(dates)}, ${timesOf(draft.block)}.`);
   }
 
   function takeOff() {
-    const { block } = draft;
-    return run(remove, line, async () => {
-      const { undo } = await post('/api/blocks/remove', { id: block.id });
-      shut();
-      on.done(`Taken off: ${block.show}, ${weekday(block.date)}, ${onTheClock(block.start)}.`, undo);
-    });
+    const blocks = draft.isForAll ? alike() : [draft.block];
+    const { show } = draft.block;
+    shut();
+    return on.change([], blocks.map(({ id }) => id), `Taken off: ${show}, ${daysName(blocks.map(({ date }) => date).sort())}.`);
   }
+
+  function begin(show, more) {
+    clearTimeout(waiting);
+    draft = { show, info: null, block: null, days: [], start: 0, isStartChosen: false, length: habit.length, end: '', mustSee: false, isForAll: false, problem: '', ...more };
+    const own = draft;
+    place.hidden = false;
+    art.replaceChildren(poster(show));
+    marks.replaceChildren(starButton(show, 'Favorite'), mustSee, ringButton(show, 'Safety net'));
+    // A show that was picked goes wherever somebody clicks in the week.
+    opened(place, shut, (target) => !draft?.block && target.closest('.line'));
+    draw();
+    get(`/api/show?id=${encodeURIComponent(show.id)}`).then(
+      (info) => ((own.info = info), own === draft && draw()),
+      (error) => ((own.problem = error.message), own === draft && draw()),
+    );
+  }
+
+  function shut() {
+    clearTimeout(waiting);
+    draft = null;
+    place.hidden = true;
+    closed(place);
+    on.shut();
+  }
+
+  return {
+    shut,
+    /** A show that was just picked. */
+    pick(show) {
+      const { day, monday, today } = week();
+      const free = SETS.all.filter((at) => dayAt(at) >= today);
+      const kept = habit.days?.filter((at) => free.includes(at)) ?? [];
+      begin(show, { days: day ? [daysBetween(monday, day)] : kept.length ? kept : free.slice(0, 1) });
+      add.focus();
+    },
+    /** A block that is there. */
+    edit(block) {
+      const { from, to } = spanOf(block);
+      const isUsual = [60, 120, 180].includes(to - from);
+      begin({ id: block.showId, name: block.show, year: block.year }, { block, start: from, length: isUsual ? to - from : 'until', end: block.end, mustSee: block.mustSee });
+    },
+    /** The week is another one, or something in it is. */
+    update() {
+      if (!draft) return;
+      const { block } = draft;
+      if (block) {
+        const now = week().blocks.find(({ id }) => id === block.id);
+        if (!now) return shut();
+        draft.block = now;
+      }
+      draw();
+    },
+    /** What the picked show would do: for the week to show it before it is so. */
+    get preview() {
+      if (!draft || draft.block) return null;
+      return { show: draft.show, dates: open(chosen()), start: draft.start, minutes: minutes(), isTaken: trouble.textContent !== '' };
+    },
+    /** What is held for the week: the picked show with its length, or null. */
+    get picked() {
+      return draft && !draft.block ? { show: draft.show, minutes: minutes(), mustSee: draft.mustSee } : null;
+    },
+    get editing() {
+      return draft?.block?.id ?? null;
+    },
+  };
+}
+
+function tell(block) {
+  const [words, kind] = lockWords(block);
+  if (!block.episodes.length) return [];
+  return [
+    make(
+      'details',
+      {},
+      make('summary', { className: kind }, words),
+      block.lock === 'nothing' ? make('p', {}, 'Codename: Kaiju found nothing that plays for any episode. It looks again by itself. You can also choose another show.') : '',
+      make('ul', {}, ...block.episodes.map((episode) => make('li', {}, episodeMark(episode, true)))),
+    ),
+  ];
 }

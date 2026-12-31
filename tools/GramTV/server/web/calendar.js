@@ -1,21 +1,31 @@
 // The calendar: the week, a day or a month, and what is done with them.
-import { openBlockForm } from './block-form.js';
+import { timesOf } from './block-words.js';
+import { intoFreeTime, proposeWeek, swapShow } from './build-week.js';
+import { weekBuilder } from './builder.js';
+import { makeChooser } from './chooser.js';
 import { openCopyDay, openCopyWeek } from './copy-form.js';
-import { addDays, addMonths, datesFrom, daysBetween, firstOfMonth, mondayOf, monthName, weekName } from './dates.js';
+import { addDays, addMonths, datesFrom, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
 import { dayGrid } from './day-grid.js';
+import { closed, hasJustClosed, opened } from './layers.js';
 import { lockInBar } from './lockin.js';
 import { monthTable, weeksOf } from './month.js';
-import { dayName, get, make, messageLine, post, run } from './page.js';
+import { choices, dayName, get, icon, make, messageLine, onTheClock, post } from './page.js';
+import { makePanel } from './panel.js';
+import { loadPlan, planNow, starButton } from './plan.js';
+import { posterCards } from './poster.js';
+import { loadNet, netRow, ringButton, turn } from './safety-net.js';
+import { say } from './said.js';
 
-/** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view shows. */
+/** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view needs. */
 const VIEWS = {
   week: {
     name: 'Week',
-    title: (date) => `Week of ${weekName(mondayOf(date))}`,
-    dates: (date) => [mondayOf(date), addDays(mondayOf(date), 6)],
+    title: (date) => weekName(mondayOf(date)),
+    dates: (date) => [mondayOf(date), addDays(mondayOf(date), 7)],
     move: (date, by) => addDays(date, by * 7),
   },
-  day: { name: 'Day', title: dayName, dates: (date) => [date, date], move: addDays },
+  // One day comes with its week, so that the panel knows what is on.
+  day: { name: 'Day', title: dayName, dates: (date) => [mondayOf(date), addDays(mondayOf(date), 7)], move: addDays },
   month: {
     name: 'Month',
     title: monthName,
@@ -26,64 +36,92 @@ const VIEWS = {
 const LOOK_AGAIN_MS = 20_000;
 const LOCKING_IN_MS = 3_000;
 
+const $ = (id) => document.getElementById(id);
+
 let view = 'week';
 /** A date within what is shown. Empty until the server said what today is. */
 let date = '';
-/** The last answer of the server, and its text, so that nothing is drawn again without need. */
+/** The last answer of the server. */
 let last = null;
-let drawn = '';
 let timer;
+/** The proposal of "Build my week": `{ blocks, isMixed, isInstead }`, null while there is none. */
+let proposal = null;
 
 const line = messageLine();
 const title = make('h2', {});
 const shown = make('div', { id: 'schedule' });
-const switches = Object.entries(VIEWS).map(([key, { name }]) => make('button', { type: 'button', onclick: () => go(key, dayToKeep()) }, name));
-const [before, now, after] = [
-  make('button', { type: 'button', onclick: () => go(view, VIEWS[view].move(date, -1)) }, '‹'),
-  make('button', { type: 'button', onclick: () => go(view, last.today) }, 'Today'),
-  make('button', { type: 'button', onclick: () => go(view, VIEWS[view].move(date, 1)) }, '›'),
-];
-const copy = make('button', { type: 'button', onclick: () => (view === 'day' ? act.copyDay(date) : act.copyWeek(mondayOf(date))) });
-const lock = make('button', { type: 'button', className: 'main', onclick: () => act.lockIn(...lockDates(), lock) });
-const bar = lockInBar(refresh);
-bar.append(...bar.parts);
+const views = choices('View', Object.entries(VIEWS).map(([key, { name }]) => [key, name]), (key) => go(key, dayToKeep()));
+const move = (by, name) => make('button', { type: 'button', className: 'round-button', id: name, onclick: () => go(view, VIEWS[view].move(date, by)) }, icon(name));
+const [before, after] = [move(-1, 'before'), move(1, 'after')];
+const now = make('button', { type: 'button', className: 'second-button', onclick: () => go(view, last.today) }, 'Today');
+const copy = make('button', { type: 'button', className: 'second-button', title: 'Puts the same shows on other weeks', onclick: () => act.copyWeek(mondayOf(date)) }, 'Copy week…');
+const lockIn = lockInBar(refresh, () => lockDates());
+const toolbar = make('div', { className: 'toolbar' }, make('div', { className: 'move' }, before, after), title, now, views, make('span', { className: 'spacer' }), copy, lockIn);
+
+const build = make('button', { type: 'button', id: 'build', className: 'main-button', onclick: () => builder.open() }, 'Build my week');
+$('search').after(build);
+
+const shelf = make('div', { id: 'shelf' });
+const panelPlace = make('section', { id: 'panel', hidden: true });
+const known = make('div', {});
+shelf.append(known, netRow(() => chooser.ask({ title: 'Pick a show for the safety net', pick: (show) => (chooser.shut(), turn(show, true)) })));
+$('side').append(shelf, panelPlace);
+$('calendar').append(toolbar, line, shown);
+
+const chooser = makeChooser({ box: $('search'), place: $('found'), shows: () => last?.shows ?? [], pick });
+const builder = weekBuilder(chooser, propose);
+const panel = makePanel(panelPlace, () => ({ ...last, monday: mondayOf(date), day: view === 'day' ? date : null }), {
+  change,
+  preview: draw,
+  another: (block) =>
+    chooser.ask({
+      title: `What is on instead of ${block.show}?`,
+      pick(show) {
+        chooser.shut();
+        change([{ ...sent(block), showId: show.id }], [], `${show.name} is on instead of ${block.show}.`);
+      },
+    }),
+  shut() {
+    shelf.hidden = false;
+    draw();
+  },
+});
 
 const act = {
-  add: (date, start, end) => openBlockForm({ date, start, end }, last.shows, changed),
-  open: (block) => openBlockForm(block, last.shows, changed),
-  copyDay: (date) => openCopyDay(date, last.today, changed),
-  copyWeek: (monday) => openCopyWeek(monday, last.today, changed),
+  place(date, start) {
+    if (hasJustClosed()) return;
+    const { picked } = panel;
+    if (picked) return put(picked.show, date, start, picked.minutes, picked.mustSee);
+    chooser.ask({
+      title: `What is on ${weekday(date)} at ${onTheClock(timeAt(start))}?`,
+      pick(show) {
+        chooser.shut();
+        put(show, date, start, 60);
+      },
+    });
+  },
+  open(block) {
+    shelf.hidden = true;
+    panel.edit(block);
+  },
+  swap(block) {
+    if (block.mustSee) return say(`${block.show} is must-watch, so it stays at its time.`);
+    proposal.blocks = swapShow(proposal.blocks, block, planNow().shows, proposal.isMixed);
+    draw();
+  },
+  copyDay: (date) => openCopyDay(date, last.today, copied),
+  copyWeek: (monday) => openCopyWeek(monday, last.today, copied),
   showDay: (date) => go('day', date),
   showWeek: (monday) => go('week', monday),
-  lockIn: (from, to, button = lock) =>
-    run(button, line, async () => {
-      await post('/api/lock-in', { from, to });
-      line.say('');
-      await refresh();
-    }),
+  lockIn: (from, to) => lockIn.start(from, to),
 };
-
-document.querySelector('#calendar').append(
-  make(
-    'div',
-    { className: 'toolbar' },
-    make('div', { role: 'group', ariaLabel: 'View', className: 'joined' }, ...switches),
-    make('div', { role: 'group', ariaLabel: 'Move', className: 'joined' }, before, now, after),
-    title,
-    copy,
-    lock,
-  ),
-  line,
-  bar,
-  shown,
-);
 
 addEventListener('hashchange', () => readAddress() && refresh());
 addEventListener('visibilitychange', () => document.hidden || refresh());
-// The hours of a week fill the window below whatever stands above them.
-new ResizeObserver(() => shown.style.setProperty('--above', `${shown.offsetTop}px`)).observe(document.body);
 readAddress();
 refresh();
+loadPlan().catch(({ message }) => say(message, null, 'bad'));
+loadNet().catch(({ message }) => say(message, null, 'bad'));
 
 function readAddress() {
   const [, key, day] = /^#(week|day|month)\/(2\d{3}-\d\d-\d\d)$/.exec(location.hash) ?? [];
@@ -95,25 +133,113 @@ function readAddress() {
 /** The address changes, and with it what is shown, so that the browser's own Back works. */
 function go(to, day) {
   const address = `#${to}/${to === 'month' ? firstOfMonth(day) : to === 'week' ? mondayOf(day) : day}`;
-  line.say('');
   if (address === location.hash) refresh();
   else location.hash = address;
 }
 
 /** Where another view begins: today when it is shown now, else the first day. */
 function dayToKeep() {
+  if (view === 'day') return date;
   const [from, to] = VIEWS[view].dates(date);
   return from <= last.today && last.today <= to ? last.today : date;
 }
 
 function lockDates() {
-  if (view !== 'month') return VIEWS[view].dates(date);
+  if (view === 'day') return [date, date];
+  if (view === 'week') return [mondayOf(date), addDays(mondayOf(date), 6)];
   return [firstOfMonth(date), addDays(addMonths(date, 1), -1)];
 }
 
-async function changed(text) {
-  line.say(text, 'good');
+/** What the server takes of a block. */
+const sent = ({ id, showId, date, start, end, mustSee }) => ({ id, showId, date, start, end, mustSee });
+
+/** Changes the schedule and says so, with the way back. Gives whether it went well. */
+async function change(put, remove, text) {
+  try {
+    const { undo } = await post('/api/schedule', { put, remove });
+    say(text, () => takeBack(undo));
+    return true;
+  } catch (error) {
+    say(error.message, null, 'bad');
+    return false;
+  } finally {
+    await refresh();
+  }
+}
+
+async function takeBack(undo) {
+  await post('/api/undo', { undo });
   await refresh();
+}
+
+async function copied(text, undo) {
+  say(text, () => takeBack(undo));
+  await refresh();
+}
+
+/** Puts a show at a free time, for as long as there is room. */
+function put(show, date, start, minutes, mustSee = false) {
+  const next = last.blocks.filter((block) => block.date === date).map((block) => spanOf(block).from).filter((from) => from > start);
+  const block = { showId: show.id, date, start: timeAt(start), end: timeAt(Math.min(start + minutes, ...next)), mustSee };
+  return change([block], [], `Added: ${show.name}, ${weekday(date)}, ${timesOf(block)}.`);
+}
+
+/** A show that was just found, or one of the shelf. */
+function pick(show) {
+  chooser.shut();
+  if (view === 'month') go('week', dayToKeep());
+  shelf.hidden = true;
+  panel.pick(show);
+}
+
+/** The second step of "Build my week": the whole week stands there as a proposal. */
+async function propose({ isMixed = false, isInstead = proposal?.isInstead ?? false } = {}) {
+  chooser.shut();
+  if (view !== 'week') go('week', dayToKeep());
+  const plan = planNow();
+  const notFirst = proposal?.blocks.find(({ mustSee }) => !mustSee)?.showId;
+  proposal = { blocks: proposeWeek({ ...plan, dates: datesFrom(mondayOf(date), 7), isMixed, notFirst }), isMixed, isInstead };
+  opened(proposalBar, leaveProposal, () => true);
+  draw();
+}
+
+/** Those that "Replace this week" would take off: what has not begun yet. */
+const replaceable = () => {
+  const sunday = addDays(mondayOf(date), 6);
+  return last.blocks.filter(({ date: day, start }) => day <= sunday && (day > last.today || (day === last.today && start > last.time)) && day >= mondayOf(date));
+};
+const kept = () => (proposal.isInstead ? last.blocks.filter((block) => !replaceable().includes(block)) : last.blocks);
+const proposed = () => intoFreeTime(proposal.blocks, kept(), last);
+
+const instead = make('input', { type: 'checkbox', onchange: () => ((proposal.isInstead = instead.checked), draw()) });
+const insteadLabel = make('label', { className: 'tick' }, instead, 'Replace what is on this week');
+const mix = make('button', { type: 'button', className: 'link', title: 'Every day gets shows of its own', onclick: () => propose({ isMixed: !proposal.isMixed }) });
+const confirm = make('button', { type: 'button', className: 'main-button', onclick: accept }, 'Put it on the schedule');
+const proposalBar = make(
+  'div',
+  { className: 'toolbar proposal', hidden: true },
+  make('div', {}, make('h2', {}, 'How about this week?'), make('p', { className: 'quiet' }, 'Click a show to swap it.')),
+  mix,
+  make('span', { className: 'spacer' }),
+  insteadLabel,
+  make('button', { type: 'button', className: 'second-button', onclick: () => (leaveProposal(), builder.open()) }, 'Change the shows'),
+  make('button', { type: 'button', className: 'second-button', onclick: () => propose({ isMixed: proposal.isMixed }) }, 'Shuffle'),
+  confirm,
+  make('button', { type: 'button', className: 'round-button', ariaLabel: 'Close', title: 'Close', onclick: leaveProposal }, icon('close')),
+);
+toolbar.after(proposalBar);
+
+function leaveProposal() {
+  proposal = null;
+  closed(proposalBar);
+  draw();
+}
+
+async function accept() {
+  const blocks = proposed().map(sent);
+  const remove = proposal.isInstead ? replaceable().map(({ id }) => id) : [];
+  if (!blocks.length) return say('Nothing of it is still to come this week. Go to the next one with the arrow.', null, 'bad');
+  if (await change(blocks, remove, `Your week is on the schedule: ${blocks.length} blocks.`)) leaveProposal();
 }
 
 /** Asks the server and draws what is new. */
@@ -127,7 +253,11 @@ async function refresh() {
     const answer = await get(`/api/blocks?from=${from}&to=${to}`);
     // Something else was chosen meanwhile, which asks for itself.
     if (asked !== `${view} ${date}`) return;
+    const isNewShelf = JSON.stringify(last?.shows) !== JSON.stringify(answer.shows);
     last = answer;
+    if (isNewShelf) drawShelf();
+    line.say('');
+    panel.update();
     draw();
   } catch (error) {
     line.say(error.message, 'bad');
@@ -136,27 +266,58 @@ async function refresh() {
   timer = setTimeout(() => (document.hidden ? null : refresh()), last?.lockIn.running ? LOCKING_IN_MS : LOOK_AGAIN_MS);
 }
 
-function draw() {
-  bar.update(last);
-  title.textContent = VIEWS[view].title(date);
-  Object.keys(VIEWS).forEach((key, at) => (switches[at].ariaPressed = String(key === view)));
-  const { name } = VIEWS[view];
-  before.ariaLabel = `${name} before`;
-  after.ariaLabel = `Next ${name.toLowerCase()}`;
-  copy.hidden = view === 'month';
-  copy.textContent = `Copy ${name}…`;
-  lock.textContent = `Lock In this ${name.toLowerCase()}`;
-  copy.disabled = !last.blocks.some((block) => (view === 'day' ? block.date === date : block.date >= mondayOf(date)));
+function drawShelf() {
+  known.replaceChildren(
+    ...(last.shows.length
+      ? [make('h2', {}, 'Your shows'), posterCards(last.shows, pick, (show) => [starButton(show), ringButton(show)])]
+      : [make('h2', {}, 'Your shows'), make('p', { className: 'quiet' }, 'Search for a show above. The ones you use stay here.')]),
+  );
+}
 
-  const text = JSON.stringify([view, date, last.today, last.time, last.blocks]);
+let drawn = '';
+function draw() {
+  if (!last) return;
+  toolbar.hidden = proposal !== null;
+  proposalBar.hidden = proposal === null;
+  if (proposal) {
+    mix.textContent = proposal.isMixed ? 'Same every day' : 'Mix it up';
+    insteadLabel.hidden = !replaceable().length;
+    instead.checked = proposal.isInstead;
+  }
+  lockIn.update(last, view);
+  title.textContent = VIEWS[view].title(date);
+  views.press((key) => key === view);
+  const { name } = VIEWS[view];
+  before.ariaLabel = before.title = `${name} before`;
+  after.ariaLabel = after.title = `Next ${name.toLowerCase()}`;
+  now.hidden = view === 'week' ? mondayOf(date) === mondayOf(last.today) : view === 'day' ? date === last.today : firstOfMonth(date) === firstOfMonth(last.today);
+  copy.hidden = view !== 'week' || !last.blocks.some((block) => block.date >= mondayOf(date));
+
+  const grid = {
+    blocks: proposal ? kept() : last.blocks,
+    proposed: proposal ? proposed() : [],
+    preview: panel.preview,
+    editing: panel.editing,
+    today: last.today,
+    time: last.time,
+  };
+  const text = JSON.stringify([view, date, grid]);
   if (text === drawn) return;
   drawn = text;
   const focused = document.activeElement?.id;
   if (view === 'month') shown.replaceChildren(monthTable({ ...last, date }, act));
-  else {
-    const [from, to] = VIEWS[view].dates(date);
-    shown.replaceChildren(dayGrid({ ...last, dates: datesFrom(from, daysBetween(from, to) + 1) }, act, view === 'day'));
-  }
+  else shown.replaceChildren(dayGrid({ ...grid, dates: view === 'day' ? [date] : datesFrom(mondayOf(date), 7) }, act, view === 'day'));
+  if (view === 'week' && !grid.proposed.length && !grid.preview && !last.blocks.some((block) => block.date >= mondayOf(date))) shown.append(nothingYet());
   // What had the focus was drawn anew.
-  if (focused && document.activeElement === document.body) document.getElementById(focused)?.focus();
+  if (focused && document.activeElement === document.body) $(focused)?.focus();
+}
+
+function nothingYet() {
+  return make(
+    'div',
+    { className: 'nothing-yet' },
+    make('h2', {}, 'Nothing is on this week yet'),
+    make('button', { type: 'button', className: 'main-button', onclick: () => builder.open() }, 'Build my week'),
+    make('p', { className: 'quiet' }, 'Pick the shows, and the whole week is filled in for you. Or click any time to put a show there.'),
+  );
 }

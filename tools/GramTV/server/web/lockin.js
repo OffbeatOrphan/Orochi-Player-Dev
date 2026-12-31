@@ -1,77 +1,66 @@
-// How far Lock In is, what it looks at again, and its pace.
+// Lock In: one button with a line under it that says what goes on.
 import { looksAgain } from './block-words.js';
 import { make, messageLine, post, run } from './page.js';
 
 const STANDING = {
-  tv: 'It waits while an episode for the TV is prepared.',
-  away: 'Codename: Kaiju does not answer. It goes on by itself once it does.',
-  refused: 'Codename: Kaiju does not know the install link any more. It goes on once there is a new one below.',
-  'no-link': 'There is no install link any more. It goes on once there is a new one below.',
-  slow: 'What is left took Codename: Kaiju more than a minute each. It is asked again later.',
+  tv: 'Waits while an episode for the TV is prepared.',
+  away: 'Codename: Kaiju does not answer. It goes on by itself.',
+  refused: 'Codename: Kaiju does not know the install link any more. Put in a new one in the settings.',
+  'no-link': 'There is no install link any more. Put in a new one in the settings.',
+  slow: 'What is left took more than a minute each. It is tried again later.',
 };
 
-/** `changed` runs after something was changed here. `update` gets each new answer of the server. */
-export function lockInBar(changed) {
-  const text = make('p', {});
-  const bar = make('progress', { ariaLabel: 'Checked episodes' });
-  // Said aloud only when it changes, unlike the count.
-  const standing = messageLine();
+/** `changed` runs after something was changed here, and `dates` gives the first and the last date to lock in. */
+export function lockInBar(changed, dates) {
   const line = messageLine();
+  const start = make('button', { type: 'button', className: 'second-button', onclick: () => begin(...dates()) }, 'Lock In');
   const stop = make(
     'button',
-    { type: 'button', onclick: () => run(stop, line, async () => (await post('/api/lock-in/stop', {}), changed())) },
+    { type: 'button', className: 'second-button', onclick: () => run(stop, line, async () => (await post('/api/lock-in/stop', {}), changed())) },
     'Stop',
   );
-  const progress = make('div', { className: 'progress', hidden: true }, text, bar, standing, stop);
+  const bar = make('progress', { ariaLabel: 'Checked episodes' });
+  /** A problem of the last click stays until the next one. */
+  let problem = '';
 
-  const pause = make('input', { type: 'number', name: 'pauseSeconds', min: 0, max: 3600, required: true });
-  const now = make('summary', {}, 'Pace of Lock In');
-  const form = make(
-    'form',
-    {
-      onsubmit(event) {
-        event.preventDefault();
-        run(form, line, async () => {
-          await post('/api/lock-in/pace', { pauseSeconds: pause.valueAsNumber });
-          line.say('Saved.', 'good');
-          changed();
-        });
-      },
-    },
-    make('label', {}, 'Seconds of rest after a check', pause),
-    make('button', {}, 'Save the pace'),
-  );
-  const pace = make('details', {}, now, form, make('p', { className: 'quiet' }, 'A green check means that Codename: Kaiju came up with a video, as if somebody had pressed play. Each check costs searches at the indexers, and those refuse when they are asked too fast. So after one that found nothing, the rest is twice as long.'));
-
-  const flagged = make('p', { className: 'bad', hidden: true });
-
-  let said = null;
-  return Object.assign(make('section', { className: 'lock-in', ariaLabel: 'Lock In' }), {
-    update({ lockIn, blocks }) {
-      progress.hidden = !lockIn.running;
-      // While it stands still nobody knows.
-      const left = lockIn.leftMs === null || lockIn.standing ? '' : ` ${timeLeft(lockIn.leftMs)}`;
-      text.textContent = `Locking in: ${lockIn.checked} of ${lockIn.total} checked.${left}`;
-      bar.max = Math.max(1, lockIn.total);
-      bar.value = lockIn.checked;
-      const words = STANDING[lockIn.standing] ?? '';
-      if (words !== said) standing.say((said = words), ['refused', 'no-link'].includes(lockIn.standing) ? 'bad' : 'quiet');
-      now.textContent = `Pace of Lock In: ${lockIn.pauseSeconds} seconds of rest after a check`;
-      tellFlagged(blocks.filter((block) => block.looksAgain));
-      // Not while they are being changed.
-      if (pace.open) return;
-      pause.value = lockIn.pauseSeconds;
-    },
-    parts: [progress, flagged, pace, line],
-  });
-
-  function tellFlagged(blocks) {
-    flagged.hidden = !blocks.length;
-    if (!blocks.length) return;
-    const [next] = blocks.map((block) => block.looksAgain).sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
-    const words = blocks.length === 1 ? ['1 block here has', 'It is', 'itself'] : [`${blocks.length} blocks here have`, 'They are', 'themselves'];
-    flagged.textContent = `${words[0]} nothing to play for now. ${words[1]} looked at again by ${words[2]}, next ${looksAgain(next)}.`;
+  function begin(from, to) {
+    problem = '';
+    return run(start, line, async () => {
+      try {
+        await post('/api/lock-in', { from, to });
+      } catch (error) {
+        problem = error.message;
+      }
+      await changed();
+    });
   }
+
+  return Object.assign(make('div', { className: 'lock-in' }, start, stop, make('div', {}, line, bar)), {
+    start: begin,
+    update({ lockIn, blocks }) {
+      const { running, standing, checked, total, leftMs } = lockIn;
+      start.hidden = running;
+      stop.hidden = bar.hidden = !running;
+      Object.assign(bar, { max: Math.max(1, total), value: checked });
+      const [text, kind] = words();
+      if (text !== line.textContent) line.say(text, kind);
+
+      function words() {
+        if (problem) return [problem, 'bad'];
+        if (running && standing) return [STANDING[standing], ['refused', 'no-link'].includes(standing) ? 'bad' : 'quiet'];
+        // While nothing shows it yet, nobody knows how long.
+        if (running) return [`${checked} of ${total} episodes are ready.${leftMs === null ? '' : ` ${timeLeft(leftMs)}`}`, 'quiet'];
+        const open = blocks.filter(({ over }) => !over);
+        const nothing = open.filter(({ lock }) => lock === 'nothing');
+        if (nothing.length) {
+          const again = nothing.find((block) => block.looksAgain)?.looksAgain;
+          return [`${nothing.length === 1 ? '1 block has' : `${nothing.length} blocks have`} nothing that plays.${again ? ` It looks again ${looksAgain(again)}.` : ''}`, 'bad'];
+        }
+        if (open.length && open.every(({ lock }) => lock === 'locked')) return ['Everything here is ready to play.', 'good'];
+        return ['Makes sure every episode can play.', 'quiet'];
+      }
+    },
+  });
 }
 
 /** `About 2 hours left.` */

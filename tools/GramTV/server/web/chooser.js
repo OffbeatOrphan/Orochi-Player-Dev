@@ -2,6 +2,7 @@
 import { icon, make } from './page.js';
 import { closed, opened } from './layers.js';
 import { posterCards } from './poster.js';
+import { starButton } from './plan.js';
 import { ringButton } from './safety-net.js';
 import { posterSearch } from './search.js';
 
@@ -16,7 +17,7 @@ export function makeChooser({ box, place, shows, pick }) {
   const parts = make('div', {});
   const results = make('div', {});
   const own = make('div', {});
-  const foot = make('div', {});
+  const foot = make('div', { className: 'sheet-foot' });
   const sheet = make('div', { className: 'sheet' }, close, title, parts, hint, results, own, foot);
   place.append(sheet);
 
@@ -52,7 +53,7 @@ export function makeChooser({ box, place, shows, pick }) {
     asked = question;
     parts.replaceChildren(...(question.parts ?? []));
     foot.replaceChildren(...(question.foot ?? []));
-    own.replaceChildren(posterCards(shows(), question.pick, (show) => [ringButton(show)]));
+    own.replaceChildren(posterCards(shows(), question.pick, (show) => [starButton(show), ringButton(show)]));
     search.clear();
     draw();
     box.focus();

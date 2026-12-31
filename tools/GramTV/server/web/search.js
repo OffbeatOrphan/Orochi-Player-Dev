@@ -1,6 +1,7 @@
 // The search by name: what was found comes while somebody types, as posters.
 import { get, make, messageLine } from './page.js';
 import { posterCards } from './poster.js';
+import { starButton } from './plan.js';
 import { ringButton } from './safety-net.js';
 
 /** How long typing must rest before a search goes out. */
@@ -59,7 +60,7 @@ export function posterSearch({ box, place, around, pick, changed }) {
   function show(shows, text, kind) {
     line.say(text, kind);
     line.hidden = !text;
-    cards.replaceChildren(posterCards(shows, pick, (show) => [ringButton(show)]));
+    cards.replaceChildren(posterCards(shows, pick, (show) => [starButton(show), ringButton(show)]));
     changed();
   }
 

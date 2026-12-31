@@ -86,7 +86,8 @@ function partsOf(start, end, peak, regions) {
 
 /** Fills the parts one after the other with the show that had the least of its share so far. */
 function fill(parts, shows, long, notFirst) {
-  const isRoomy = long >= 2 * shows.reduce((sum, show) => sum + usualLength(show), 0);
+  // Long steady blocks, unless some of the shows would find no room then.
+  const isRoomy = long >= shows.length * LONG;
   const count = new Map(shows.map(({ id }) => [id, 0]));
   const share = ({ id, isFavorite }) => (count.get(id) + 1) / (isFavorite ? FAVORITE : 1);
   const blocks = [];
