@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for the schedule server and the Hub, to try the TV app with.
 
-    python3 standin.py <folder of videos.sh> [--port 1350] [--host <address the TV sees>] [--break 180] [--stall 20] <play>...
+    python3 standin.py <folder of videos.sh> [--port 1350] [--host <address the TV sees>] [--break 180] [--welcome 0] <play>...
 
 A play is a video of that folder and, after a colon, what goes wrong with it:
     harbor.mkv           nothing
@@ -29,11 +29,16 @@ args.add_argument('plays', nargs='+')
 args.add_argument('--port', type=int, default=1350)
 args.add_argument('--host', default='127.0.0.1')
 args.add_argument('--break', dest='pause', type=int, default=180, help='seconds of the Up Next card')
+args.add_argument('--welcome', type=int, default=0, help='seconds of the card when the TV is turned on')
+args.add_argument('--greeting', default='Good morning, Josephine!')
+args.add_argument('--signature', default='Love, the family')
+args.add_argument('--show', help='the name of every show, in place of its file')
 args.add_argument('--stall', type=int, default=20, help='seconds a picture may stand still')
 args = args.parse_args()
 
 settings = {'subtitles': {'on': True, 'language': 'en', 'preferHearingImpaired': True},
-            'prepareMs': 240000, 'prewarmMs': 20000, 'upNextMs': args.pause * 1000, 'stallMs': args.stall * 1000, 'retryMs': 15000, 'heartbeatMs': 5000}
+            'prepareMs': 240000, 'prewarmMs': 20000, 'upNextMs': args.pause * 1000, 'welcomeMs': args.welcome * 1000,
+            'card': {'greeting': args.greeting, 'signature': args.signature}, 'stallMs': args.stall * 1000, 'retryMs': 15000, 'heartbeatMs': 5000}
 state = {'turn': 0, 'open': None, 'commands': [], 'away': False, 'preparing': 0, 'broke': set(), 'began': time.monotonic()}
 
 
@@ -44,7 +49,7 @@ def note(*what):
 def play(turn):
     file, fault, subtitle = (args.plays[turn % len(args.plays)] + '::').split(':')[:3]
     port = 9 if fault == 'dead' else args.port
-    return {'playId': f'p{turn}', 'show': file.split('.')[0].title(), 'season': 1, 'episode': turn + 1, 'title': f'Part {turn + 1}',
+    return {'playId': f'p{turn}', 'show': args.show or file.split('.')[0].title(), 'season': 1, 'episode': turn + 1, 'title': f'Part {turn + 1}',
             'url': f'http://{args.host}:{port}/v/{turn}/{fault or "fine"}/{file}',
             'subtitle': {'url': f'/s/{subtitle}', 'hearingImpaired': True} if subtitle else None}
 

@@ -121,7 +121,8 @@ class FakeServer : Server {
     /** The answers still to come, in order. With none left the same question gets the same Play again, and any other one `waiting`. */
     val plays = ArrayDeque<Next>()
     private var given: Pair<String?, Next.Ready>? = null
-    var settings = Settings()
+    /** No welcome, unless a test asks for one: everything else begins at once. */
+    var settings = Settings(welcomeMs = 0)
     val commands = mutableListOf<Command>()
 
     /** False: answers wait in [held] until the test hands them over. */

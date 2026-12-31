@@ -14,7 +14,7 @@ class ControllerTest {
     fun `the app comes to the front and plays what the server says, from its beginning`() {
         server.plays += Next.Ready(episode("a", "Harbor Lights"))
         tv.start()
-        assertEquals(listOf(FakeServer.Asked(after = null, wake = true)), server.asked)
+        assertEquals(listOf(FakeServer.Asked(after = null, wake = true, inMs = 60_000)), server.asked)
         assertEquals("http://192.0.2.1/a", player.current)
         assertEquals(Card.UpNext("Harbor Lights", null), screen.card)
 
@@ -55,7 +55,7 @@ class ControllerTest {
 
     @Test
     fun `after the last second the card stays only while the next one is not ready, and without a countdown`() {
-        server.settings = Settings(stallMs = 60_000)
+        server.settings = Settings(stallMs = 60_000, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.end()
@@ -69,7 +69,7 @@ class ControllerTest {
 
     @Test
     fun `with a short break the next one loads while this one still plays`() {
-        server.settings = Settings(prepareMs = 60_000, prewarmMs = 20_000, upNextMs = 5_000)
+        server.settings = Settings(prepareMs = 60_000, prewarmMs = 20_000, upNextMs = 5_000, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("x", "Harbor Lights"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
@@ -93,7 +93,7 @@ class ControllerTest {
 
     @Test
     fun `without a break the next one follows at once`() {
-        server.settings = Settings(upNextMs = 0)
+        server.settings = Settings(upNextMs = 0, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.end()
@@ -189,7 +189,7 @@ class ControllerTest {
 
     @Test
     fun `an episode that ends before the next one is ready names that show and asks again at once`() {
-        server.settings = Settings(upNextMs = 0)
+        server.settings = Settings(upNextMs = 0, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Preparing("Corner Bakery", retryMs = 250_000)
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
@@ -205,21 +205,21 @@ class ControllerTest {
     fun `no server, no answer - One moment, every 15 seconds again, and it goes on by itself`() {
         server.reachable = false
         tv.start()
-        assertEquals(Card.OneMoment, screen.card)
+        assertEquals(Card.OneMoment(), screen.card)
         home.pass(14_900)
         assertEquals(1, server.asked.size)
         home.pass(100)
         assertEquals(2, server.asked.size)
         home.pass(150_000)
         assertEquals(12, server.asked.size)
-        assertEquals(Card.OneMoment, screen.card)
+        assertEquals(Card.OneMoment(), screen.card)
 
         server.reachable = true
         server.plays += Next.Waiting(retryMs = 15_000)
         server.plays += Next.Ready(episode("a"))
         home.pass(15_000)
         assertEquals("still the first call the server hears after the wake", true, server.asked.last().wake)
-        assertEquals(Card.OneMoment, screen.card)
+        assertEquals(Card.OneMoment(), screen.card)
         home.pass(15_000)
         assertEquals("http://192.0.2.1/a", player.current)
         assertEquals(false, server.asked.last().wake)
@@ -233,7 +233,7 @@ class ControllerTest {
         assertEquals(null, screen.card)
         assertEquals("http://192.0.2.1/a", player.current)
         home.end()
-        assertEquals(Card.OneMoment, screen.card)
+        assertEquals(Card.OneMoment(), screen.card)
 
         server.reachable = true
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
@@ -274,7 +274,7 @@ class ControllerTest {
 
     @Test
     fun `the server's setting decides how long a picture may stand still`() {
-        server.settings = Settings(stallMs = 5_000)
+        server.settings = Settings(stallMs = 5_000, welcomeMs = 0)
         home.playing(episode("a"))
         player.moving = false
         home.pass(6_000)
@@ -320,7 +320,7 @@ class ControllerTest {
 
     @Test
     fun `an error in the last seconds takes the loaded episode, whichever of the two was at fault`() {
-        server.settings = Settings(upNextMs = 0)
+        server.settings = Settings(upNextMs = 0, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
@@ -349,7 +349,7 @@ class ControllerTest {
         tv.start()
         repeat(3) { tv.onError("no") }
         assertEquals(3, server.asked.size)
-        assertEquals(Card.OneMoment, screen.card)
+        assertEquals(Card.OneMoment(), screen.card)
         home.pass(15_000)
         assertEquals("http://192.0.2.1/p3", player.current)
         home.picture()
@@ -382,7 +382,7 @@ class ControllerTest {
 
         server.plays += Next.Ready(episode("b"))
         tv.start()
-        assertEquals(FakeServer.Asked(after = null, wake = true), server.asked.last())
+        assertEquals(FakeServer.Asked(after = null, wake = true, inMs = 0), server.asked.last())
         assertEquals(listOf("http://192.0.2.1/a", "http://192.0.2.1/b"), player.opened)
     }
 
@@ -420,7 +420,7 @@ class ControllerTest {
 
     @Test
     fun `in the break the server hears that it is one`() {
-        server.settings = Settings(stallMs = 60_000)
+        server.settings = Settings(stallMs = 60_000, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b"))
         home.end()
@@ -449,7 +449,7 @@ class ControllerTest {
         for (what in listOf("skip", "switch", "reload")) {
             val home = Home()
             home.playing(episode("a"))
-            home.server.settings = Settings(upNextMs = 0)
+            home.server.settings = Settings(upNextMs = 0, welcomeMs = 0)
             home.server.plays += Next.Ready(episode("b"))
             home.until(18_000)
             assertEquals("http://192.0.2.1/b", home.player.queued)
@@ -490,7 +490,7 @@ class ControllerTest {
 
     @Test
     fun `a command between two episodes stops the one that was about to start`() {
-        server.settings = Settings(heartbeatMs = 1_000)
+        server.settings = Settings(heartbeatMs = 1_000, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b"))
         home.end()
@@ -565,15 +565,15 @@ class ControllerTest {
         assertEquals(sdh, player.subtitle)
         assertEquals(true, player.subtitleShown)
 
-        server.settings = Settings(subtitles = false)
+        server.settings = Settings(subtitles = false, welcomeMs = 0)
         home.pass(5_000)
         assertEquals(false, player.subtitleShown)
-        server.settings = Settings(preferHearingImpaired = false)
+        server.settings = Settings(preferHearingImpaired = false, welcomeMs = 0)
         home.pass(5_000)
         assertEquals(english, player.subtitle)
         assertEquals(true, player.subtitleShown)
 
-        server.settings = Settings()
+        server.settings = Settings(welcomeMs = 0)
         server.plays += Next.Ready(episode("b"))
         home.end()
         home.pass(160_000)
@@ -590,7 +590,7 @@ class ControllerTest {
             home.tv.start()
             home.tv.onTracks(Tracks(tracks.toList()))
             val chosen = home.player.subtitle
-            home.server.settings = Settings(subtitles = false)
+            home.server.settings = Settings(subtitles = false, welcomeMs = 0)
             home.picture()
             home.pass(5_000)
             assertEquals(false, home.player.subtitleShown)
@@ -601,5 +601,81 @@ class ControllerTest {
         assertEquals("a forced one does not stand in for a full one", server, shown(TextTrack(1, "en", null, forced = true)))
         assertEquals("plain English inside is timed to this very copy", "inside, 1", shown(english))
         assertEquals("inside, 1", shown(TextTrack(1, "en", null, picture = true)))
+    }
+
+    private val signed = Settings(greeting = "Good morning, Josephine!", signature = "Love, the family")
+
+    @Test
+    fun `turned on, the TV greets and counts down while the episode gets ready`() {
+        server.settings = signed
+        server.quick = false
+        server.plays += Next.Preparing("Harbor Lights", retryMs = 2_000)
+        server.plays += Next.Ready(episode("a", "Harbor Lights"))
+        tv.start()
+        assertEquals("no words before there is something to say", Card.Calm, screen.card)
+        server.quick = true
+        server.held.removeFirst()()
+        assertEquals(Card.UpNext("Harbor Lights", 60, "Good morning, Josephine!", "Love, the family"), screen.card)
+        home.pass(39_000)
+        assertEquals(null, player.current)
+        home.pass(1_000)
+        assertEquals("http://192.0.2.1/a", player.current)
+        home.picture()
+        home.pass(19_900)
+        assertEquals(Card.UpNext("Harbor Lights", 1, "Good morning, Josephine!", "Love, the family"), screen.card)
+        home.pass(100)
+        assertEquals(true, player.moving)
+        assertEquals(null, screen.card)
+        assertEquals(1, server.asked.count { it.wake })
+    }
+
+    @Test
+    fun `between episodes the card is signed, and greets no more`() {
+        server.settings = signed.copy(welcomeMs = 0)
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        home.end()
+        assertEquals(Card.UpNext("Corner Bakery", 180, null, "Love, the family"), screen.card)
+    }
+
+    @Test
+    fun `the greeting waits for the server and for an episode, and its countdown begins with them`() {
+        server.settings = signed
+        server.reachable = false
+        tv.start()
+        assertEquals(Card.OneMoment(), screen.card)
+        server.reachable = true
+        server.plays += Next.Waiting(retryMs = 15_000)
+        server.plays += Next.Ready(episode("a", "Harbor Lights"))
+        home.pass(15_000)
+        assertEquals(Card.OneMoment("Love, the family"), screen.card)
+        home.pass(15_000)
+        assertEquals(Card.UpNext("Harbor Lights", 60, "Good morning, Josephine!", "Love, the family"), screen.card)
+    }
+
+    @Test
+    fun `a server that says nothing at all gets One moment after a moment`() {
+        server.quick = false
+        tv.start()
+        assertEquals(Card.Calm, screen.card)
+        home.pass(2_000)
+        assertEquals(Card.OneMoment(), screen.card)
+    }
+
+    @Test
+    fun `an episode broken behind the greeting is replaced there, and a skip ends the greeting`() {
+        server.settings = signed
+        server.plays += Next.Ready(episode("a"))
+        tv.start()
+        home.pass(41_000)
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        tv.onError("no")
+        assertEquals(Card.UpNext("Corner Bakery", 19, "Good morning, Josephine!", "Love, the family"), screen.card)
+
+        server.commands += Command("c1", "skip")
+        server.plays += Next.Ready(episode("c", "Harbor Lights"))
+        home.pass(5_000)
+        assertEquals("http://192.0.2.1/c", player.current)
+        assertEquals(Card.UpNext("Harbor Lights", null, null, "Love, the family"), screen.card)
     }
 }

@@ -8,6 +8,9 @@ private const val COMPLETE = 0.95
 /** So many episodes in a row without any picture, and the TV waits before it asks for the next one. */
 private const val MISSES = 3
 
+/** An answer usually comes sooner than this. Until then the card says nothing, rather than words that go in a blink. */
+private const val CALM_MS = 1_500L
+
 /** The server's subtitle is no track of the video. */
 private const val SERVER = -1
 
@@ -53,6 +56,12 @@ class Controller(
     /** The show the server is still preparing. */
     private var preparing: String? = null
 
+    /** Turned on, and no episode has played yet. */
+    private var welcome = false
+
+    /** The greeting is on the card, and its countdown runs. */
+    private var greeting = false
+
     /** When the break is over and the next episode plays. In the past when there is no break. */
     private var zero = 0L
 
@@ -84,6 +93,7 @@ class Controller(
     private var beating = {}
     private var running = {}
 
+    private var calmUntil = 0L
     private var beatOpen = false
     private var card: Card? = null
 
@@ -92,7 +102,9 @@ class Controller(
         if (front) return
         front = true
         wake = true
+        welcome = true
         last = null
+        calmUntil = clock.now() + CALM_MS
         ask()
         tick()
         beating = clock.after(settings.heartbeatMs, ::beat)
@@ -120,7 +132,10 @@ class Controller(
         queued = false
         preparing = null
         zero = 0
+        welcome = false
+        greeting = false
         misses = 0
+        calmUntil = clock.now() + CALM_MS
     }
 
     private fun tick() {
@@ -157,7 +172,18 @@ class Controller(
     private fun untilZero() = maxOf(zero - clock.now(), 0)
 
     /** How long until the next episode plays, the break included. Null while nobody knows. */
-    private fun untilStart() = if (showing) left()?.plus(settings.upNextMs) else untilZero()
+    private fun untilStart() = when {
+        showing -> left()?.plus(settings.upNextMs)
+        welcome && !greeting -> settings.welcomeMs
+        else -> untilZero()
+    }
+
+    /** The server named an episode for the first time since the TV was turned on. */
+    private fun greet() {
+        if (!welcome || greeting) return
+        greeting = true
+        zero = clock.now() + settings.welcomeMs
+    }
 
     /** Loads the next episode when it is time: behind the current one, or behind the card. */
     private fun load() {
@@ -174,10 +200,16 @@ class Controller(
 
     private fun cover() {
         val show = (current ?: next)?.show ?: preparing
+        val signature = settings.signature.ifEmpty { null }
         val now = when {
             showing -> null
-            show == null -> Card.OneMoment
-            else -> Card.UpNext(show, ((untilZero() + 999) / 1_000).toInt().takeIf { it > 0 })
+            show == null -> if (clock.now() < calmUntil) Card.Calm else Card.OneMoment(signature)
+            else -> Card.UpNext(
+                show,
+                seconds = ((untilZero() + 999) / 1_000).toInt().takeIf { it > 0 },
+                greeting = settings.greeting.takeIf { greeting && it.isNotEmpty() },
+                signature,
+            )
         }
         if (now == card && now != null) return
         card = now
@@ -199,6 +231,7 @@ class Controller(
                 return load()
             }
             preparing = null
+            calmUntil = 0
             again(ms)
         }
         cover()
@@ -215,17 +248,20 @@ class Controller(
                         asking = false
                         preparing = null
                         next = said.play
+                        greet()
                         load()
                         cover()
                     }
                     is Next.Preparing -> {
                         next = null
                         preparing = said.show
+                        greet()
                         again(said.retryMs)
                     }
                     is Next.Waiting -> {
                         next = null
                         preparing = null
+                        calmUntil = 0
                         again(said.retryMs)
                     }
                 }
@@ -261,6 +297,8 @@ class Controller(
         ready = false
         showing = true
         zero = 0
+        welcome = false
+        greeting = false
         misses = 0
         error = null
         movedAt = clock.now()
@@ -303,6 +341,7 @@ class Controller(
         ready = false
         showing = false
         running()
+        calmUntil = clock.now() + CALM_MS
 
         val loaded = next
         if (loaded != null && queued && ranOut) {
@@ -314,6 +353,7 @@ class Controller(
         if (misses >= MISSES) {
             question++
             asking = true
+            calmUntil = 0
             retry()
             retry = clock.after(settings.retryMs, ::ask)
         } else if (loaded == null || untilZero() <= settings.prewarmMs) {

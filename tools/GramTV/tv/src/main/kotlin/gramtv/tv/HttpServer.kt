@@ -94,13 +94,17 @@ class HttpServer(private val address: String, private val version: String, priva
     private fun settings(said: JSONObject): Settings {
         val usual = Settings()
         val subtitles = said.optJSONObject("subtitles") ?: JSONObject()
+        val card = said.optJSONObject("card") ?: JSONObject()
         return Settings(
             subtitles = subtitles.optBoolean("on", usual.subtitles),
             language = subtitles.optString("language", usual.language),
             preferHearingImpaired = subtitles.optBoolean("preferHearingImpaired", usual.preferHearingImpaired),
             prepareMs = said.pause("prepareMs", usual.prepareMs),
-            // The only one that may be zero: no break at all.
+            // These two may be zero: no break, no welcome.
             upNextMs = said.optLong("upNextMs", usual.upNextMs).coerceIn(0, 300_000),
+            welcomeMs = said.optLong("welcomeMs", usual.welcomeMs).coerceIn(0, 300_000),
+            greeting = card.optString("greeting"),
+            signature = card.optString("signature"),
             prewarmMs = said.pause("prewarmMs", usual.prewarmMs),
             stallMs = said.pause("stallMs", usual.stallMs),
             retryMs = said.pause("retryMs", usual.retryMs),

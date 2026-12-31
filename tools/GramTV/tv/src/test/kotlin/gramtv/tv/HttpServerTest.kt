@@ -49,10 +49,13 @@ class HttpServerTest {
         body = """{"state": "ready", "new": 1, "play": {"playId": "p7", "show": "Harbor Lights", "season": 1, "episode": 2,
             "title": "Fog", "url": "http://192.0.2.1:1337/k/play/v?path=x", "subtitle": null},
             "settings": {"subtitles": {"on": false, "language": "en", "preferHearingImpaired": false},
-            "prepareMs": 9000, "prewarmMs": 1000, "upNextMs": 500, "stallMs": 2000, "retryMs": 3000, "heartbeatMs": 4000}}"""
+            "prepareMs": 9000, "prewarmMs": 1000, "upNextMs": 0, "welcomeMs": 0, "card": {"greeting": "Good morning!", "signature": "Love, me"}, "stallMs": 2000, "retryMs": 3000, "heartbeatMs": 4000}}"""
         val play = Play("p7", "Harbor Lights", "http://192.0.2.1:1337/k/play/v?path=x")
         assertEquals(
-            Answer.Given(Next.Ready(play), Settings(false, "en", false, 9000, 1000, 500, 2000, 3000, 4000)),
+            Answer.Given(Next.Ready(play), Settings(
+                    subtitles = false, preferHearingImpaired = false, prepareMs = 9000, prewarmMs = 1000, upNextMs = 0, welcomeMs = 0,
+                    greeting = "Good morning!", signature = "Love, me", stallMs = 2000, retryMs = 3000, heartbeatMs = 4000,
+                )),
             said { server.next("p6", 60_000, true, it) },
         )
         assertEquals("POST /api/tv/next" to mapOf("after" to "p6", "inMs" to 60_000, "wake" to true), sent())

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="card">#101820</color>
-    <color name="card_text">#F4F1EA</color>
+    <color name="card">#1B1210</color>
+    <color name="lamplight">#4A2F24</color>
+    <color name="cream">#FFF3DF</color>
+    <color name="gold">#F0BE72</color>
 
     <!-- The window has the card's colour, so the first thing on the screen is already the calm one. -->
     <style name="GramTv" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
