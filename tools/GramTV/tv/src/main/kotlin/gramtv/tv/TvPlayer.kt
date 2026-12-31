@@ -70,6 +70,10 @@ class TvPlayer(
         exo?.play()
     }
 
+    override fun pause() {
+        exo?.pause()
+    }
+
     override fun stop() {
         closeSide()
         exo?.stop()

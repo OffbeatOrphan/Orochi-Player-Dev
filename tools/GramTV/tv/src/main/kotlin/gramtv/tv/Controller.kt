@@ -97,6 +97,11 @@ class Controller(
     private var beatOpen = false
     private var card: Card? = null
 
+    private val menu = Menu(clock, screen, opened = ::hold, chosen = ::chosen)
+
+    /** The menu is open, or Android's settings are: the episode waits, and none begins. */
+    private var held = false
+
     /** The app came to the front. */
     fun start() {
         if (front) return
@@ -115,8 +120,56 @@ class Controller(
         front = false
         ticking()
         beating()
+        menu.close()
+        held = false
         drop()
         player.release()
+    }
+
+    /** A button of the remote. [again]: it is still held. True: it is dealt with, and nobody else may hear of it. */
+    fun key(key: Key, down: Boolean, again: Boolean = false): Boolean {
+        menu.key(key, down, again)
+        return key != Key.Tv
+    }
+
+    /** Whatever is held on the remote, the app does not hear of it any more. */
+    fun letGo() = menu.letGo()
+
+    /** In front again after another screen, or Home was pressed. While an episode plays this does nothing. */
+    fun back() {
+        menu.close()
+        goOn()
+    }
+
+    private fun hold() {
+        held = true
+        if (showing) player.pause()
+    }
+
+    private fun goOn() {
+        if (!held) return
+        held = false
+        if (showing) {
+            movedAt = clock.now()
+            player.run()
+        } else if (ready) {
+            onReady()
+        }
+    }
+
+    private fun chosen(choice: Choice) {
+        when (choice) {
+            Choice.Reload -> {
+                held = false
+                // Not "what comes after it": an episode that still waits behind the card did not have its turn.
+                last = null
+                drop()
+                player.stop()
+                ask()
+            }
+            Choice.Settings -> if (!screen.openSettings()) goOn()
+            Choice.Cancel -> goOn()
+        }
     }
 
     /** Forgets what plays and what comes next. */
@@ -152,7 +205,8 @@ class Controller(
                 position = player.positionMs
                 movedAt = clock.now()
             }
-            if (!ready && clock.now() - movedAt >= settings.stallMs) {
+            val waits = ready || (showing && held)
+            if (!waits && clock.now() - movedAt >= settings.stallMs) {
                 return over(if (showing) "the picture stood still" else "no picture came")
             }
         }
@@ -294,6 +348,7 @@ class Controller(
     /** The card goes, and in the same moment the episode begins. */
     private fun run() {
         val play = current ?: return
+        if (held) return
         ready = false
         showing = true
         zero = 0
@@ -379,6 +434,7 @@ class Controller(
     /** Tells the server how it stands, and does what the page's buttons ask for. */
     private fun beat(then: () -> Unit) {
         val state = when {
+            held -> "menu"
             showing -> "playing"
             untilZero() > 0 -> "upNext"
             card is Card.OneMoment -> "waiting"

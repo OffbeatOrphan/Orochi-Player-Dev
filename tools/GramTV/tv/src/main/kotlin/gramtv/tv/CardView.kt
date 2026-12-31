@@ -1,12 +1,8 @@
 package gramtv.tv
 
 import android.content.Context
-import android.graphics.Typeface
-import android.graphics.text.LineBreaker
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.TextUtils
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -28,21 +24,19 @@ private const val SIGNATURE = 0.075f
  * eyes from across the room: bold plain letters, as large as the words allow, white and gold on cardinal red. Words that are not there
  * leave no gap. Every size is a part of the screen's height, so it looks the same on every TV; the font is Android's own.
  */
-class CardView(context: Context) : FrameLayout(context), Screen {
+class CardView(context: Context) : FrameLayout(context) {
     private val screen = resources.displayMetrics
-    private val white = context.getColor(R.color.white)
-    private val gold = context.getColor(R.color.gold)
 
-    private val greeting = line(white)
+    private val greeting = context.line(R.color.white)
     private val heart = ImageView(context).apply { setImageResource(R.drawable.heart) }
-    private val label = line(gold).apply {
+    private val label = context.line(R.color.gold).apply {
         setText(R.string.up_next)
         letterSpacing = 0.15f
     }
-    private val name = line(white)
+    private val name = context.line(R.color.white)
     // Figures of one width: the line stands still while they change.
-    private val countdown = line(gold).apply { fontFeatureSettings = "tnum" }
-    private val signature = line(gold).apply { maxLines = 1 }
+    private val countdown = context.line(R.color.gold).apply { fontFeatureSettings = "tnum" }
+    private val signature = context.line(R.color.gold).apply { maxLines = 1 }
     private val middle = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
@@ -53,20 +47,20 @@ class CardView(context: Context) : FrameLayout(context), Screen {
 
     init {
         setBackgroundResource(R.drawable.paper)
-        val heartSize = part(0.065f)
+        val heartSize = context.part(0.065f)
         middle.addView(greeting, below(0f))
-        middle.addView(heart, LinearLayout.LayoutParams(heartSize, heartSize).apply { topMargin = part(0.02f) })
+        middle.addView(heart, LinearLayout.LayoutParams(heartSize, heartSize).apply { topMargin = context.part(0.02f) })
         middle.addView(label, below(0.025f))
         middle.addView(name, below(0.005f))
         middle.addView(countdown, below(0f))
-        addView(middle, LayoutParams(room(), height(), Gravity.CENTER_HORIZONTAL).apply { topMargin = part(0.04f) })
+        addView(middle, LayoutParams(room(), height(), Gravity.CENTER_HORIZONTAL).apply { topMargin = context.part(0.04f) })
         addView(
             signature,
-            LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, part(0.14f), part(0.06f)) },
+            LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, context.part(0.14f), context.part(0.06f)) },
         )
     }
 
-    override fun show(card: Card?) {
+    fun show(card: Card?) {
         if (card == null) {
             animate().cancel()
             visibility = GONE
@@ -120,28 +114,13 @@ class CardView(context: Context) : FrameLayout(context), Screen {
 
     private val TextView.words get() = text.toString().takeIf { visibility == View.VISIBLE }
 
-    private fun part(ofHeight: Float) = (screen.heightPixels * ofHeight).toInt()
-
     /** The width words may take. TVs cut a little off at each side. */
     private fun room() = (screen.widthPixels * 0.86f).toInt()
 
     /** What is left above the signature. */
-    private fun height() = part(0.8f)
+    private fun height() = context.part(0.8f)
 
-    private fun below(gap: Float) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = part(gap) }
-
-    private fun line(color: Int) = TextView(context).apply {
-        setTextColor(color)
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        // Two lines of about the same length, not a full one and a lone word.
-        breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
-    }
-
-    private fun TextView.size(ofHeight: Float) = setTextSize(TypedValue.COMPLEX_UNIT_PX, screen.heightPixels * ofHeight)
+    private fun below(gap: Float) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.part(gap) }
 
     private fun TextView.write(words: String?) {
         visibility = if (words.isNullOrEmpty()) View.GONE else View.VISIBLE
