@@ -76,13 +76,12 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
       const from = query.get('from') ?? today;
       const to = query.get('to') ?? '2999-12-31';
       if (!isDate(from) || !isDate(to)) throw new Refusal(400, 'Those are no dates.');
-      const { checksPerDay: perDay, checkPauseMs } = store.state.settings;
       return {
         today,
         time: timeOf(clock.now()),
         blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()),
         shows: showsOf(store.state),
-        lockIn: { ...lockIn.progress(), perDay, pauseSeconds: checkPauseMs / 1000 },
+        lockIn: { ...lockIn.progress(), pauseSeconds: store.state.settings.checkPauseMs / 1000 },
       };
     },
 
@@ -157,6 +156,7 @@ function shown(state: State, blocks: Block[], now: number) {
   return blocks.map((block) => {
     const { id, showId, date, start, end, mustSee, lock } = block;
     const { name, year } = state.shows[showId]!;
+    const again = lock?.nothing && endsAt(block) > now ? state.lockIn.again[showId] : undefined;
     return {
       id,
       showId,
@@ -168,6 +168,8 @@ function shown(state: State, blocks: Block[], now: number) {
       mustSee,
       over: endsAt(block) <= now,
       lock: lock?.nothing ? 'nothing' : lock ? 'locked' : isWaiting(state, block, now) ? 'checking' : 'open',
+      /** When a flagged block has its next look. */
+      looksAgain: again === undefined ? null : { date: dateOf(again), time: timeOf(again) },
       episodes: episodes.get(id) ?? lock?.episodes.map((episode) => ({ ...episode, checked: true })) ?? [],
     };
   });

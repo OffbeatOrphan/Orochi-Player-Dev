@@ -6,7 +6,6 @@ import type { Routes } from '../http.ts';
 import { endsAt } from '../schedule.ts';
 
 const MOST_PAUSE = 3600;
-const MOST_CHECKS = 10_000;
 
 export function lockInRoutes({ store, clock, hub, lockIn }: Parts): Routes {
   return {
@@ -29,15 +28,11 @@ export function lockInRoutes({ store, clock, hub, lockIn }: Parts): Routes {
       return {};
     },
 
-    'POST /api/lock-in/pace': ({ body: { pauseSeconds, perDay } }) => {
+    'POST /api/lock-in/pace': ({ body: { pauseSeconds } }) => {
       if (!isWhole(pauseSeconds, 0, MOST_PAUSE)) {
         throw new Refusal(400, `The pause between two checks is 0 to ${MOST_PAUSE} seconds.`);
       }
-      if (!isWhole(perDay, 1, MOST_CHECKS)) throw new Refusal(400, `The limit is 1 to ${MOST_CHECKS} checks a day.`);
-      store.change(({ settings }) => {
-        settings.checkPauseMs = pauseSeconds * 1000;
-        settings.checksPerDay = perDay;
-      });
+      store.change(({ settings }) => (settings.checkPauseMs = pauseSeconds * 1000));
       lockIn.goOn();
       return {};
     },

@@ -118,7 +118,8 @@ An episode always runs to its end; a block's end only decides what comes after. 
 ## Lock In
 
 - Fills each block of the chosen dates with episodes, from the show's next one on, until their usual lengths cover the block, and checks each at the Hub, soonest first.
-- Available: a green check. An empty list: the next episode of the show takes its place. A block is flagged only when no episode of its show is available. The Hub being away flags nothing; Lock In waits and goes on.
-- One check at a time with a pause between them, and a limit of checks for each day, both in the settings. At the limit it goes on the next day by itself, and the page says so.
-- An answer is kept for 14 days, so copied weeks cost little. It survives a restart, and so does a Lock In that is under way.
+- Available: a green check. An empty list: the next episode of the show takes its place. After 10 empty lists in a row for one show the other shows go first. A block is flagged only when no episode of its show is available. The Hub being away flags nothing; Lock In waits and goes on.
+- One check at a time with a pause between them, 10 seconds unless the settings say otherwise. There is no limit for a day: a whole month can be locked in at once. The page says how far it is and about how long it still takes.
+- The Hub also gives an empty list when its indexers refuse because they were asked too fast, and does not say which it is. So a flagged block is looked at again by itself, all episodes of its show anew: after an hour, then once a day until the block is over. Lock In on a flagged block does that at once.
+- That an episode is available is kept for 14 days, so copied weeks cost little. That there is nothing is kept for 1 day, for blocks that are not locked too. An empty list for the TV itself is a Fail and is not kept at all. It survives a restart, and so does a Lock In that is under way.
 - Editing a locked block unlocks that block only.

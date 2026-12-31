@@ -134,7 +134,7 @@ test('Copy Day and Copy Week on the page say first what they take off', { skip }
 });
 
 test('Lock In on the page tells how far it is, and marks what is there and what is not', { skip }, async (t) => {
-  const h = await home(t, { checkPauseMs: 0, retryMs: 20, checksPerDay: 4 });
+  const h = await home(t, { checkPauseMs: 600_000, retryMs: 20 });
   await h.connect();
   for (const episode of [1, 2, 3, 4]) h.hub.episode(`tt0000002:1:${episode}`, 'empty');
   await h.block(LAMPS, '2026-03-03', '09:00-10:00');
@@ -142,16 +142,23 @@ test('Lock In on the page tells how far it is, and marks what is there and what 
   const page = await browse(t, h.url);
   await page.shows('Until 1:00 AM: Ferry Lane');
   await page.click('Lock In this week');
-  // An hour has 3 episodes and three hours have 8, of which the fourth check found one to be missing.
-  await page.shows('Locking in: 3 of 11 checked.');
-  await page.shows('The 4 checks of today are used up. It goes on by itself tomorrow, Tuesday, March 3, at 12:00 AM.');
-  await blocks(page, 1, '.locked');
+  // An hour has 3 episodes and three hours have 8.
+  await page.shows('Locking in: 1 of 11 checked. About 2 hours left.');
 
-  h.at('2026-03-03 00:00');
-  await page.shows('Nothing to play');
+  await page.shows('Pace of Lock In: 600 seconds between checks');
+  await press(page, '.lock-in summary');
+  await page.fill('pauseSeconds', '0');
+  await page.click('Save the pace');
+  await page.shows('✗ Ferry Lane Nothing to play');
+  await page.shows('1 block here has nothing to play for now. It is looked at again by itself, next on Monday, March 2 at 9:00 AM.');
+  await blocks(page, 1, '.locked');
   assert.equal(await count(page, '.block.locked .episode .good'), 3);
   assert.equal((await h.get('/api/blocks')).body.lockIn.running, false);
+  await page.click(/Ferry Lane/);
+  await page.shows('It is looked at again by itself on Monday, March 2 at 9:00 AM.');
+  await page.click('Cancel');
   await page.click('Day');
+  await page.click('›');
   await page.shows('Season 1, episode 1: The Lamp Makers 1x1');
   assert.deepEqual(page.errors, []);
 });

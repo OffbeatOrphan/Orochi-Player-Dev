@@ -1,5 +1,5 @@
 // How a block is told: the same words in every view.
-import { make, onTheClock } from './page.js';
+import { dayName, make, onTheClock } from './page.js';
 
 /** What Lock In says about a block, with a kind for its look. */
 export function lockWords({ lock, over, episodes }) {
@@ -9,6 +9,11 @@ export function lockWords({ lock, over, episodes }) {
     return [`${episodes.filter(({ checked }) => checked).length} of ${episodes.length} checked`, 'quiet'];
   }
   return over ? ['Over', 'quiet'] : ['Not locked in', 'quiet'];
+}
+
+/** `on Monday, March 2 at 9:00 AM`, when a block with nothing to play has its next look. */
+export function looksAgain({ date, time }) {
+  return `on ${dayName(date)} at ${onTheClock(time)}`;
 }
 
 /** `7:00 to 8:30 AM`, and `11:00 AM to 1:00 PM` */

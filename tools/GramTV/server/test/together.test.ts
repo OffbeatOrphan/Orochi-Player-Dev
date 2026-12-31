@@ -96,7 +96,7 @@ test('a Fail in a locked block goes on to its next checked episode, and after 3 
 });
 
 test('Lock In stands still from the moment the TV asks for its next episode, 9 minutes ahead, until that one plays', async (t) => {
-  const h = await ready(t, { upNextMs: 5 * MINUTE, checksPerDay: 1000 });
+  const h = await ready(t, { upNextMs: 5 * MINUTE });
   await h.block(LAMPS, MONDAY, '09:00-12:00');
   await h.block(HARBOR, TUESDAY, '09:00-12:00');
   h.at(`${MONDAY} 09:00`);

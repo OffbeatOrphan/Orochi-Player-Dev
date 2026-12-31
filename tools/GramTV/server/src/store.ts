@@ -53,9 +53,8 @@ export interface Settings {
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
   restMs: number;
-  /** Lock In: the pause between two checks, and the most checks on one date. */
+  /** Lock In: the pause between two checks. */
   checkPauseMs: number;
-  checksPerDay: number;
 }
 
 export interface State {
@@ -115,15 +114,14 @@ const FRESH: State = {
     subtitleMs: 3 * SECOND,
     unstartedMs: 15 * MINUTE,
     restMs: 10 * MINUTE,
-    checkPauseMs: 20 * SECOND,
-    checksPerDay: 300,
+    checkPauseMs: 10 * SECOND,
   },
   hub: { link: null },
   shows: {},
   pointers: {},
   blocks: [],
   recentShows: [],
-  lockIn: { asked: [], checks: {}, spent: { date: '', count: 0 } },
+  lockIn: { asked: [], checks: {}, again: {} },
   comfort: { overnight: null, backup: null },
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
   playback: { plays: [], rows: [], wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
@@ -226,6 +224,7 @@ function read(file: string): State {
     ...FRESH,
     ...saved,
     settings: { ...FRESH.settings, ...saved.settings },
+    lockIn: { ...FRESH.lockIn, ...saved.lockIn },
     playback: { ...FRESH.playback, ...saved.playback },
     remote: { ...FRESH.remote, ...saved.remote },
     words: { ...FRESH.words, ...saved.words },
