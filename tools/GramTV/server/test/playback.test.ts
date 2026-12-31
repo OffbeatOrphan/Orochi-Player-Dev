@@ -1,4 +1,4 @@
-// What the TV plays when the day does not go as planned: catch-up, the fallback shows, Fails, a Hub that is away.
+// What the TV plays when the day does not go as planned: catch-up, the safety net, Fails, a Hub that is away.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -19,11 +19,11 @@ function all(h: Home, show: { id: string; seasons: number[] }, does: Parameters<
   });
 }
 
-/** Harbor Nights is for outside the schedule and Garden Hour the backup. On Monday The Lamp Makers are on from 9:00 to 12:00. */
+/** Harbor Nights and then Garden Hour are in the safety net. On Monday The Lamp Makers are on from 9:00 to 12:00. */
 async function set(t: Parameters<typeof home>[0], settings: Parameters<typeof home>[1] = {}): Promise<Home> {
   const h = await home(t, settings);
   await h.connect();
-  await h.comfort({ overnight: HARBOR, backup: GARDEN });
+  await h.safetyNet(HARBOR, GARDEN);
   await h.block(LAMPS, MONDAY, '09:00-12:00');
   return h;
 }
@@ -35,7 +35,7 @@ async function morning(t: Parameters<typeof home>[0]): Promise<Home> {
   const h = await home(t);
   h.at(`${MONDAY} 06:00`);
   await h.connect();
-  await h.comfort({ overnight: HARBOR });
+  await h.safetyNet(HARBOR);
   await h.block(FERRY, MONDAY, '07:00-08:00', { mustSee: true });
   await h.block(LAMPS, MONDAY, '08:00-09:00', { mustSee: true });
   await h.block(GARDEN, MONDAY, '09:00-23:00');
@@ -169,29 +169,44 @@ test('a catch-up whose block was taken off the schedule meanwhile is none any mo
   assert.equal(named(await h.play()), 'Garden Hour 1x1');
 });
 
-// The fallback shows
+// The safety net
 
-test('outside scheduled hours the Overnight Comfort Fallback Show plays, and goes on where it stopped', async (t) => {
+test('when nothing is scheduled the shows of the safety net take turns, one episode each, also over a restart', async (t) => {
   const h = await set(t);
+  const net = async () => (await h.get('/api/settings')).body.safetyNet.map(({ name }: Json) => name);
   const first = await h.watch(null, true);
   assert.equal(named(first), 'Harbor Nights 1x1');
+  assert.deepEqual(await net(), ['Garden Hour', 'Harbor Nights']);
+  await h.restartServer();
+  const second = await h.watch(first.playId);
+  assert.equal(named(second), 'Garden Hour 1x1');
   h.at(`${MONDAY} 09:00`);
-  const lamps = await h.watch(first.playId);
+  const lamps = await h.watch(second.playId);
   assert.equal(named(lamps), 'The Lamp Makers 1x1');
   h.at(`${MONDAY} 12:00`);
-  assert.equal(named(await h.play(lamps.playId)), 'Harbor Nights 1x2');
+  const third = await h.watch(lamps.playId);
+  assert.equal(named(third), 'Harbor Nights 1x2');
+  // A new one has waited longest of all. Adding it twice changes nothing.
+  await h.safetyNet(FERRY);
+  assert.deepEqual(await net(), ['Ferry Lane', 'Garden Hour', 'Harbor Nights']);
+  const fourth = await h.watch(third.playId);
+  assert.equal(named(fourth), 'Ferry Lane 1x1');
+  await h.safetyNet(FERRY);
+  assert.deepEqual(await net(), ['Garden Hour', 'Harbor Nights', 'Ferry Lane']);
+  await h.post('/api/safety-net', { showId: GARDEN.id, on: false });
+  assert.equal(named(await h.watch(fourth.playId)), 'Harbor Nights 1x3');
 });
 
-test('after 3 Fails in a row the Backup Comfort Show has the rest of the block, and the show its next block again', async (t) => {
+test('after 3 Fails in a row the safety net has the rest of the block, and the show its next block again', async (t) => {
   const h = await set(t);
   await h.block(LAMPS, MONDAY, '14:00-15:00');
   h.at(`${MONDAY} 09:00`);
   for (const episode of ['1:1', '1:2', '1:3']) h.hub.episode(`${LAMPS.id}:${episode}`, 'fails');
   let play = await h.watch();
-  assert.equal(named(play), 'Garden Hour 1x1');
+  assert.equal(named(play), 'Harbor Nights 1x1');
   h.later(60);
   play = await h.watch(play.playId);
-  assert.equal(named(play), 'Garden Hour 1x2');
+  assert.equal(named(play), 'Garden Hour 1x1');
   h.at(`${MONDAY} 14:00`);
   assert.equal(named(await h.play(play.playId)), 'The Lamp Makers 2x1');
 });
@@ -211,7 +226,7 @@ test('Fails the TV tells count the same, and an episode that plays through start
   assert.equal(named(sixth), 'The Lamp Makers 1x1');
   await h.event(sixth.playId, 'started');
   await h.event(sixth.playId, 'failed');
-  assert.equal(named(await h.play(sixth.playId)), 'Garden Hour 1x1');
+  assert.equal(named(await h.play(sixth.playId)), 'Harbor Nights 1x1');
 });
 
 test('3 Fails while the episode before still plays give the block up, also once that one ended well', async (t) => {
@@ -221,21 +236,32 @@ test('3 Fails while the episode before still plays give the block up, also once 
   await h.event(first.playId, 'started');
   for (const episode of ['1:2', '1:3', '2:1']) h.hub.episode(`${LAMPS.id}:${episode}`, 'fails');
   const second = await h.play(first.playId, false, 7 * MINUTE);
-  assert.equal(named(second), 'Garden Hour 1x1');
+  assert.equal(named(second), 'Harbor Nights 1x1');
   await h.event(first.playId, 'ended');
   assert.equal((await h.play(first.playId)).playId, second.playId);
 });
 
-test('an unset or broken fallback show leaves its place to the other one', async (t) => {
+test('a show of the safety net that Fails gives its turn to the next one at once, and rests after 3 in a row', async (t) => {
   const h = await set(t);
-  await h.comfort({ backup: null });
-  h.at(`${MONDAY} 09:00`);
-  all(h, LAMPS, 'fails');
-  assert.equal(named(await h.play()), 'Harbor Nights 1x1');
+  all(h, HARBOR, 'empty');
+  let play = await h.watch(null, true);
+  assert.equal(named(play), 'Garden Hour 1x1');
+  for (const following of ['1x2', '1x3', '1x4']) {
+    play = await h.watch(play.playId);
+    assert.equal(named(play), `Garden Hour ${following}`);
+  }
+  // Harbor Nights was asked for at each of its turns, until it had to rest.
+  assert.equal(h.hub.asked.filter((episode) => episode.startsWith(HARBOR.id)).length, 3);
 
+  // One that breaks on the TV gives its turn away too.
   const other = await set(t);
-  all(other, HARBOR, 'empty');
-  assert.equal(named(await other.play()), 'Garden Hour 1x1');
+  const harbor = await other.play(null, true);
+  await other.event(harbor.playId, 'failed');
+  const garden = await other.play(harbor.playId);
+  assert.equal(named(garden), 'Garden Hour 1x1');
+  await other.event(garden.playId, 'started');
+  await other.event(garden.playId, 'failed');
+  assert.equal(named(await other.play(garden.playId)), 'Harbor Nights 1x2');
 });
 
 test('when nothing plays at all the TV waits, the Hub has its rest, and it goes on once something plays', async (t) => {
@@ -249,26 +275,46 @@ test('when nothing plays at all the TV waits, the Hub has its rest, and it goes 
   assert.equal(h.hub.asked.length, 9);
   h.later(6);
   all(h, LAMPS, 'plays');
-  // The two comfort shows go first, as the block was given up. Then its own show has another try.
+  // The safety net goes first, as the block was given up. Then its own show has another try.
   assert.equal(named(await h.play()), 'The Lamp Makers 2x1');
   assert.equal(h.hub.asked.length, 9 + 6 + 1);
 });
 
-test('a fallback show has to be a show with episodes, and none is one too', async (t) => {
+test('the safety net takes only shows with episodes, and can be empty', async (t) => {
   const h = await home(t);
-  assert.equal((await h.post('/api/comfort', { which: 'overnight', showId: 'tt9999999' })).status, 404);
-  assert.equal((await h.post('/api/comfort', { which: 'overnight', showId: 7 })).status, 400);
-  assert.equal((await h.post('/api/comfort', { which: 'noon', showId: LAMPS.id })).status, 400);
-  await h.comfort({ overnight: LAMPS });
-  assert.deepEqual((await h.get('/api/settings')).body.comfort, {
-    overnight: { id: LAMPS.id, name: 'The Lamp Makers', year: '1974' },
-    backup: null,
-  });
+  const net = (body: object) => h.post('/api/safety-net', body);
+  assert.equal((await net({ showId: 'tt9999999', on: true })).status, 404);
+  assert.equal((await net({ showId: 7, on: true })).status, 400);
+  assert.equal((await net({ showId: 7, on: false })).status, 400);
+  assert.equal((await net({ showId: LAMPS.id })).status, 400);
+  const answer = await net({ showId: LAMPS.id, on: true });
+  assert.deepEqual(answer.body.safetyNet, [{ id: LAMPS.id, name: 'The Lamp Makers', year: '1974' }]);
   await h.restartServer();
   await h.connect();
   assert.equal((await h.play(null, true)).show, 'The Lamp Makers');
-  await h.comfort({ overnight: null });
+  for (let count = 0; count < 2; count++) assert.deepEqual((await net({ showId: LAMPS.id, on: false })).body.safetyNet, []);
   assert.equal((await h.settled()).state, 'waiting');
+});
+
+test('the two fallback shows of an older state file are the safety net, and what one of them plays goes on', async (t) => {
+  const h = await set(t);
+  const play = await h.play(null, true);
+  await h.event(play.playId, 'started');
+  await h.stopServer();
+  h.edit((state: Json) => {
+    delete state.safetyNet;
+    state.comfort = { overnight: HARBOR.id, backup: GARDEN.id };
+    state.playback.plays[0].why = 'overnight';
+  });
+  await h.startServer();
+  const { safetyNet, comfort } = (await h.get('/api/settings')).body;
+  assert.deepEqual([safetyNet.map(({ id }: Json) => id), comfort], [[HARBOR.id, GARDEN.id], undefined]);
+  await h.beat(play.playId);
+  assert.equal((await h.now()).play.why, 'safety-net');
+  // Once it is the list, an empty one stays empty.
+  for (const { id } of [HARBOR, GARDEN]) await h.post('/api/safety-net', { showId: id, on: false });
+  await h.restartServer();
+  assert.deepEqual((await h.get('/api/settings')).body.safetyNet, []);
 });
 
 // The Hub is away

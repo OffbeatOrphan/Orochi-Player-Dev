@@ -3,6 +3,7 @@ import type { Parts } from '../app.ts';
 import { textOf } from '../ask.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
+import { isShowId } from '../titles.ts';
 import { showOf } from './calendar.ts';
 
 const MINUTE = 60_000;
@@ -22,14 +23,11 @@ export function settingsRoutes({ store, hub, titles, playback }: Parts): Routes 
     const { words, settings } = store.state;
     return { ...words, breakMinutes: settings.upNextMs / MINUTE, welcomeMinutes: settings.welcomeMs / MINUTE };
   };
-  const chosen = (id: string | null) => {
-    const show = id === null ? undefined : store.state.shows[id];
-    return show ? { id, name: show.name, year: show.year } : null;
-  };
   const settings = () => ({
     /** The install link is a key, so the page only gets where it leads. */
     hub: hub.host === null ? null : { host: hub.host, problem: hub.problem },
-    comfort: { overnight: chosen(store.state.comfort.overnight), backup: chosen(store.state.comfort.backup) },
+    /** The one whose turn is next first. */
+    safetyNet: store.state.safetyNet.map((id) => ({ id, name: store.state.shows[id]!.name, year: store.state.shows[id]!.year })),
     cards: cards(),
     limits: { letters: MOST_LETTERS, minutes: MOST_MINUTES },
   });
@@ -45,13 +43,19 @@ export function settingsRoutes({ store, hub, titles, playback }: Parts): Routes 
       return settings();
     },
 
-    'POST /api/comfort': async ({ body: { which, showId } }) => {
-      if (which !== 'overnight' && which !== 'backup') throw new Refusal(400, 'There is no such fallback show.');
-      const { id, show } = showId === null ? { id: null, show: null } : await showOf(titles, showId);
-      store.change((state) => {
-        if (id !== null) state.shows[id] ??= show;
-        state.comfort[which] = id;
-      });
+    /** Puts a show in the safety net, where it is the next one, or takes it out. */
+    'POST /api/safety-net': async ({ body: { showId, on } }) => {
+      if (typeof on !== 'boolean') throw new Refusal(400, 'A show is in the safety net or not.');
+      if (!isShowId(showId)) throw new Refusal(400, 'Choose a show first.');
+      if (on) {
+        const { show } = await showOf(titles, showId);
+        store.change((state) => {
+          state.shows[showId] ??= show;
+          if (!state.safetyNet.includes(showId)) state.safetyNet.unshift(showId);
+        });
+      } else {
+        store.change((state) => (state.safetyNet = state.safetyNet.filter((id) => id !== showId)));
+      }
       return settings();
     },
 

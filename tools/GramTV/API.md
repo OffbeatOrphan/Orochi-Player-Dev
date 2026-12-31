@@ -31,6 +31,7 @@ The server's modules, so that calendar work and playback work stay in different 
 
 - **Block**: a show on one date from a start to an end time. An end at or before the start is on the next day. Blocks do not overlap.
 - **Play**: one showing of one episode on the TV, with a `playId`.
+- **Safety net**: the shows that play when the schedule has nothing, any number of them. The page puts one in or takes it out with `POST /api/safety-net` `{"showId", "on": true | false}`, and `safetyNet` in `GET /api/settings` lists them, the next one first.
 - **Fail**, **Flatline**, **Pulse Hunt**: as in the repo's `GLOSSARY.md`.
 
 ## The Hub
@@ -104,9 +105,9 @@ A forced track never stands in for a full one, but shows when there is nothing e
 
 1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is over by the moment the greeting is, and its show did not play in it: one episode of the earliest such block. Then the clock again. A wake before the date's first block begins does not count as the first, so a moment at 2 AM leaves the catch-up for the morning; nor does a TV that was left on past midnight count as turned on. The catch-up stays owed for that date until it started. One that breaks off is tried with the next episode, up to 3 Fails.
 2. **The clock.** The block at the moment the episode would start, next episode from its beginning.
-3. **No block then:** the Overnight Comfort Fallback Show.
-4. **After 3 Fails in a row** of a show in a block: the Backup Comfort Show for the rest of that block.
-5. **A fallback show that is not chosen or broken too** leaves its place to the other one, and in a block that was given up its own show comes last. A show rests 10 minutes after 3 Fails in a row.
+3. **No block then:** the safety net.
+4. **After 3 Fails in a row** of a show in a block: the safety net has the rest of that block. The block's own show comes last there: it gets another chance after its rest, when no show of the safety net has anything.
+5. **In the safety net** the shows take turns, one episode each: the one that waited longest is next, and a show that was just added is the first. One that Fails or is skipped gives its turn to the next at once. A show rests 10 minutes after 3 Fails in a row, and the others go on without it. It uses up no episode of a locked block, also when its show is on the schedule.
 6. When none of them has anything, `waiting`; it never loops without a pause.
 
 An episode always runs to its end; a block's end only decides what comes after. Intros and end credits are never skipped. A Play that started counts its episode as used. Shows go from the first episode to the last, then start again.

@@ -51,9 +51,9 @@ test('a morning catch-up takes a checked episode of the block that was missed', 
   assert.equal(tomorrow, 'Ferry Lane locked 1x2 1x3');
 });
 
-test('a fallback show never uses up the episodes of a locked block', async (t) => {
+test('a show of the safety net never uses up the episodes of a locked block', async (t) => {
   const h = await ready(t);
-  await h.comfort({ overnight: LAMPS, backup: FERRY });
+  await h.safetyNet(LAMPS, FERRY);
   await h.block(HARBOR, MONDAY, '09:00-12:00');
   await h.block(LAMPS, MONDAY, '13:00-14:00');
   await h.block(FERRY, MONDAY, '14:00-15:00');
@@ -63,11 +63,11 @@ test('a fallback show never uses up the episodes of a locked block', async (t) =
   assert.equal(named(night), 'The Lamp Makers 1x1');
   h.at(`${MONDAY} 09:00`);
   for (const episode of [1, 2, 3]) h.hub.episode(`${HARBOR.id}:1:${episode}`, 'fails');
-  const backup = await h.watch(night.playId);
-  assert.equal(named(backup), 'Ferry Lane 1x1');
+  const instead = await h.watch(night.playId);
+  assert.equal(named(instead), 'Ferry Lane 1x1');
   assert.deepEqual((await left(h)).slice(1), ['The Lamp Makers locked 1x1 1x2 1x3', 'Ferry Lane locked 1x1 1x2 1x3']);
   h.at(`${MONDAY} 13:00`);
-  const lamps = await h.watch(backup.playId);
+  const lamps = await h.watch(instead.playId);
   assert.equal(named(lamps), 'The Lamp Makers 1x1');
   h.at(`${MONDAY} 14:00`);
   assert.equal(named(await h.watch(lamps.playId)), 'Ferry Lane 1x1');
@@ -75,7 +75,7 @@ test('a fallback show never uses up the episodes of a locked block', async (t) =
 
 test('a Fail in a locked block goes on to its next checked episode, and after 3 the next block still has its own', async (t) => {
   const h = await ready(t);
-  await h.comfort({ backup: GARDEN });
+  await h.safetyNet(GARDEN);
   h.hub.episode(`${HARBOR.id}:1:2`, 'empty');
   await h.block(HARBOR, MONDAY, '09:00-10:00');
   await h.block(HARBOR, TUESDAY, '09:00-10:00');

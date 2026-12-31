@@ -238,7 +238,7 @@ export function pass(state: State, turn: Turn, passed: EpisodeNumber, now: numbe
   const next = after(state, showId, passed);
   if (next) state.pointers[showId] = next;
   const own = blockOf(state, turn);
-  // A fallback show uses up nothing that is locked, also when it is a show of the schedule.
+  // A show of the safety net uses up nothing that is locked, also when it is a show of the schedule.
   if (!own) return;
   const isOpen = (block: Block) => block.showId === showId && block.lock?.episodes.some(({ used }) => !used);
   // Once its own block is through, the one that would have begun with this episode does not show it again.

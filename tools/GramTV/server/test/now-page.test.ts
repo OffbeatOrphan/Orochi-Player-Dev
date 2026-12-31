@@ -12,7 +12,7 @@ const MINUTE = 60_000;
 test('the bar follows the TV by itself, and its three buttons reach it', { skip: noBrowser }, async (t) => {
   const h = await home(t, { heartbeatMs: 100 });
   await h.connect();
-  await h.comfort({ overnight: HARBOR, backup: GARDEN });
+  await h.safetyNet(HARBOR, GARDEN);
   await h.block(LAMPS, MONDAY, '09:00-12:00');
   h.at(`${MONDAY} 09:10`);
   const page = await browse(t, h.url);

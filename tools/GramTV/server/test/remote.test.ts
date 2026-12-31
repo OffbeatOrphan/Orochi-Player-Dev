@@ -16,7 +16,7 @@ const at = (time: string, date = MONDAY) => ({ date, time });
 async function playing(t: Parameters<typeof home>[0]): Promise<{ h: Home; play: Json }> {
   const h = await home(t);
   await h.connect();
-  await h.comfort({ overnight: HARBOR, backup: GARDEN });
+  await h.safetyNet(HARBOR, GARDEN);
   await h.block(LAMPS, MONDAY, '09:00-12:00');
   h.at(`${MONDAY} 09:10`);
   const play = await h.play(null, true);
@@ -285,7 +285,7 @@ test('Switch Now ends a catch-up for the day', async (t) => {
 
 test('a button never leaves her with a dark screen: without anything to go on with, it is refused', async (t) => {
   const { h, play } = await playing(t);
-  await h.comfort({ overnight: null, backup: null });
+  for (const { id } of [HARBOR, GARDEN]) await h.post('/api/safety-net', { showId: id, on: false });
   h.at(`${MONDAY} 12:05`);
   await h.beat(play.playId);
   for (const answer of [await h.post('/api/skip', { playId: play.playId }), await h.post('/api/switch', {})]) {
@@ -348,13 +348,31 @@ test('a click is not lost when the server restarts before the TV heard it', asyn
 test('an edited block brings the right episode while the old one still plays, without a question of the TV', async (t) => {
   const { h, play } = await playing(t);
   await h.play(play.playId, false, 9 * MINUTE);
-  await h.comfort({ overnight: null });
+  await h.post('/api/safety-net', { showId: HARBOR.id, on: false });
   await h.stopServer();
   h.edit((state) => (state.blocks[0]!.end = '09:15'));
   await h.startServer();
   await h.beat(play.playId);
   await until(async () => (await h.now()).next?.show === 'Garden Hour');
   assert.equal(named(await h.play(play.playId)), 'Garden Hour 1x1');
+});
+
+test('within the safety net Skip Episode gives the next show its turn, and Switch Now has nothing to change', async (t) => {
+  const h = await home(t);
+  await h.connect();
+  await h.safetyNet(HARBOR, GARDEN);
+  const harbor = await h.play(null, true);
+  await h.beat(harbor.playId, { state: 'loading' });
+  assert.equal((await h.now()).play.why, 'safety-net');
+  // One that did not start had its turn too when it is skipped.
+  await h.post('/api/skip', { playId: harbor.playId });
+  const garden = await h.play(harbor.playId);
+  assert.equal(named(garden), 'Garden Hour 1x1');
+  await h.event(garden.playId, 'started');
+  await h.beat(garden.playId);
+  assert.equal((await h.post('/api/switch', {})).status, 409);
+  await h.post('/api/skip', { playId: garden.playId });
+  assert.equal(named(await h.play(garden.playId)), 'Harbor Nights 1x2');
 });
 
 // Problems
@@ -380,14 +398,14 @@ test('the bar lists the last 20 problems, the newest first, with their time and 
   assert.equal(problems[0].what, 'Number 24.');
 });
 
-test('a show that is given up is among the problems, with the show that takes its place', async (t) => {
+test('a show that is given up is among the problems, with what takes its place', async (t) => {
   const { h, play } = await playing(t);
   for (const episode of ['1:2', '1:3', '2:1']) h.hub.episode(`${LAMPS.id}:${episode}`, 'fails');
   const next = await h.play(play.playId, false, 7 * MINUTE);
   const now = await h.now();
-  assert.equal(now.next.why, 'backup');
+  assert.equal(now.next.why, 'safety-net');
   assert.equal(now.next.playId, next.playId);
-  assert.equal(now.problems[0].what, 'The Lamp Makers failed 3 times in a row. Garden Hour takes the rest of its block.');
+  assert.equal(now.problems[0].what, 'The Lamp Makers failed 3 times in a row. The safety net takes the rest of its block.');
   assert.equal(now.problems[1].what, 'Codename: Kaiju found no copy that plays.');
 });
 
