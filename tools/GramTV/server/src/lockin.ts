@@ -66,7 +66,7 @@ export class LockIn {
     this.#working = true;
     void this.#step()
       .catch((error: Error) => {
-        console.error(error.stack);
+        console.error(this.#hub.redact(error.stack ?? error.message));
         return this.#store.state.settings.retryMs;
       })
       .then((pause) => {

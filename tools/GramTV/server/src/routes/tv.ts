@@ -12,7 +12,7 @@ import { subtitlePath } from './subtitles.ts';
 
 const EVENTS: readonly unknown[] = ['started', 'ended', 'failed'] satisfies TvEvent[];
 
-export function tvRoutes({ store, clock, subtitles, playback, remote }: Parts): Routes {
+export function tvRoutes({ store, clock, hub, subtitles, playback, remote }: Parts): Routes {
   const settings = () => {
     const { subtitlesOn, prepareMs, prewarmMs, upNextMs, welcomeMs, stallMs, retryMs, heartbeatMs } = store.state.settings;
     const subtitles = { on: subtitlesOn, language: 'en', preferHearingImpaired: true };
@@ -35,7 +35,7 @@ export function tvRoutes({ store, clock, subtitles, playback, remote }: Parts): 
 
     'POST /api/tv/event': async ({ body: { playId, event, reason } }) => {
       if (typeof playId !== 'string' || !EVENTS.includes(event)) throw new Refusal(400, 'That is no event of a Play.');
-      await playback.event(playId, event as TvEvent, textOf(reason, 200));
+      await playback.event(playId, event as TvEvent, hub.redact(textOf(reason, 200)));
       return {};
     },
 
@@ -47,7 +47,7 @@ export function tvRoutes({ store, clock, subtitles, playback, remote }: Parts): 
         state,
         positionMs: msOf(positionMs),
         durationMs: msOf(durationMs),
-        error: textOf(error, 200) || null,
+        error: hub.redact(textOf(error, 200)) || null,
         done: Array.isArray(done) ? done.filter((id) => typeof id === 'string') : [],
       });
       return { commands, settings: settings() };

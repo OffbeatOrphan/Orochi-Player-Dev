@@ -8,7 +8,7 @@
 #   gramtv.sh update    get the newest version and restart
 #
 # GRAMTV_PORT and GRAMTV_STATE count at `install`. GRAMTV_TRY=1 before any of these is a second service beside the real
-# one, for a try: port 1351, a state folder of its own in /tmp, and gone when the computer restarts.
+# one, for a try: port 1351, a state folder of its own in XDG_RUNTIME_DIR, and gone when the computer restarts.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,10 +18,11 @@ PORT="${GRAMTV_PORT:-1350}"
 STATE="${GRAMTV_STATE:-$HOME/.local/state/gramtv}"
 SCOPE=()
 if [ -n "${GRAMTV_TRY:-}" ]; then
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || say_and_stop 'XDG_RUNTIME_DIR is not set.'
   NAME=gramtv-try
   UNITS="$XDG_RUNTIME_DIR/systemd/user"
   PORT="${GRAMTV_PORT:-1351}"
-  STATE="${GRAMTV_STATE:-/tmp/gramtv-try-$UID}"
+  STATE="${GRAMTV_STATE:-$XDG_RUNTIME_DIR/gramtv-try}"
   SCOPE=(--runtime)
 fi
 UNIT="$UNITS/$NAME.service"
@@ -39,6 +40,7 @@ installed() {
 wait_until_it_answers() {
   local port
   port="$(sed -n 's/^Environment="GRAMTV_PORT=\(.*\)"$/\1/p' "$UNIT")"
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || say_and_stop "$NAME has an unreadable port in $UNIT."
   for _ in $(seq 40); do
     if systemctl --user is-active --quiet "$NAME" && curl -fso /dev/null --max-time 2 "http://127.0.0.1:$port/api/settings"; then
       echo "$NAME is on: http://$(hostname):$port"
@@ -57,10 +59,10 @@ case "${1:-}" in
     [ -x "$NODE" ] || say_and_stop 'Node is missing. GramTV needs Node 24 or newer.'
     "$NODE" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' ||
       say_and_stop "GramTV needs Node 24 or newer. This is $("$NODE" --version)."
-    [[ "$PORT" =~ ^[0-9]+$ ]] || say_and_stop 'GRAMTV_PORT is a number.'
+    [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT <= 65535 )) || say_and_stop 'GRAMTV_PORT is a number from 1 to 65535.'
     [[ "$STATE" == /* ]] || say_and_stop 'GRAMTV_STATE is a whole path, from / on.'
-    # These would mean something else in the service's file.
-    [[ "$NODE$HERE$STATE" != *[\"\\%\$]* ]] || say_and_stop 'A folder with one of these in its name does not work: " \ % $'
+    # These would mean something else in the service's file (or start a new line in it).
+    [[ "$NODE$HERE$STATE" != *[\"\'\\%\$[:cntrl:]]* ]] || say_and_stop 'A folder with control characters or one of these does not work: " '\'' \ % $'
     mkdir -p "$UNITS"
     cat > "$UNIT" <<UNIT
 [Unit]
