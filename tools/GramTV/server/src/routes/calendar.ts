@@ -10,7 +10,7 @@ import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
 import { weekOf } from '../repeat.ts';
 import type { Changed, WeekBlock } from '../repeat.ts';
-import { ahead, blocksBetween, copy, endsAt, minutesOf, nextEpisode, order, overlap, startsAt } from '../schedule.ts';
+import { ahead, blocksBetween, checkKey, copy, endsAt, minutesOf, nextEpisode, order, overlap, startsAt } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
@@ -185,13 +185,18 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
 
     /** Sets which episode a show goes on with next. */
     'POST /api/show/start': async ({ body: { showId, season, episode } }) => {
-      const { id, show } = await showOf(titles, showId);
       if (!isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
+      const { id, show } = await showOf(titles, showId);
       if (!show.episodes.some((item) => item.season === season && item.episode === episode)) {
         throw new Refusal(404, 'That episode is not in this show.');
       }
+      if (store.state.lockIn.checks[checkKey(id, { season, episode })]?.available === false) {
+        throw new Refusal(400, 'Nothing was found to play for that episode. Check it again first.');
+      }
       const now = clock.now();
-      const previous = store.state.pointers[id] ?? null;
+      const priorState = { ...store.state, shows: { ...store.state.shows, [id]: store.state.shows[id] ?? show } };
+      const priorNext = nextEpisode(priorState, { showId: id, blockId: null });
+      const previous = store.state.pointers[id] ?? (priorNext ? { season: priorNext.season, episode: priorNext.episode } : null);
       const next = store.change((state) => {
         state.shows[id] ??= show;
         if (state.shows[id]!.skipped.includes(season)) {
@@ -207,16 +212,19 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
 
     /** Sets which seasons of a show are skipped in normal order. */
     'POST /api/show/skip': async ({ body: { showId, skipped } }) => {
+      if (!Array.isArray(skipped) || !skipped.every(isCount)) throw new Refusal(400, 'Choose seasons of this show.');
       const { id, show } = await showOf(titles, showId);
       const seasons = new Set(show.episodes.map(({ season }) => season));
-      if (!Array.isArray(skipped) || !skipped.every((season) => typeof season === 'number' && Number.isInteger(season) && seasons.has(season))) {
+      if (!skipped.every((season) => seasons.has(season))) {
         throw new Refusal(400, 'Choose seasons of this show.');
       }
       const clean = [...new Set(skipped)].sort((a, b) => a - b);
       if (clean.length >= seasons.size) throw new Refusal(400, 'Keep at least one season.');
       const now = clock.now();
       const previousSkipped = [...(store.state.shows[id]?.skipped ?? [])];
-      const previousPointer = store.state.pointers[id] ?? null;
+      const priorState = { ...store.state, shows: { ...store.state.shows, [id]: store.state.shows[id] ?? show } };
+      const priorNext = nextEpisode(priorState, { showId: id, blockId: null });
+      const previousPointer = store.state.pointers[id] ?? (priorNext ? { season: priorNext.season, episode: priorNext.episode } : null);
       const next = store.change((state) => {
         state.shows[id] = { ...(state.shows[id] ?? show), skipped: clean };
         delete state.lockIn.looks[id];
@@ -243,6 +251,9 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
         const show = store.state.shows[before.showId];
         if (!show?.episodes.some((item) => item.season === season && item.episode === episode)) {
           throw new Refusal(404, 'That episode is not in this show.');
+        }
+        if (store.state.lockIn.checks[checkKey(before.showId, { season, episode })]?.available === false) {
+          throw new Refusal(400, 'Nothing was found to play for that episode. Check it again first.');
         }
       }
       const { lock: _, pick: __, ...base } = before;
@@ -317,6 +328,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat, play
         state.repeat = last.repeated;
       });
       changes.pop();
+      if (playback.offered) dropIfChanged(playback.offered.showId);
       return {};
     },
 
@@ -394,6 +406,7 @@ function shown(state: State, blocks: Block[], now: number) {
     const { id, showId, date, start, end, mustSee, pick, lock } = block;
     const { name, year } = state.shows[showId]!;
     const again = lock?.nothing && endsAt(block) > now ? state.lockIn.looks[showId]?.at : undefined;
+    const activePick = pick && !pick.used && (!lock || lock.episodes.some((ep) => ep.picked && !ep.used)) ? pick : undefined;
     return {
       id,
       showId,
@@ -403,7 +416,7 @@ function shown(state: State, blocks: Block[], now: number) {
       start,
       end,
       mustSee,
-      ...(pick && { pick }),
+      ...(activePick && { pick: activePick }),
       over: endsAt(block) <= now,
       lock: lock?.nothing ? 'nothing' : lock ? 'locked' : isWaiting(state, block, now) ? 'checking' : 'open',
       /** When a flagged block has its next look. */

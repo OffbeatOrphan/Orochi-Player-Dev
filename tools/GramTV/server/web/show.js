@@ -8,6 +8,14 @@ import { poster } from './poster.js';
 import { ringButton } from './safety-net.js';
 import { say } from './said.js';
 
+const CHECK_MESSAGES = {
+  'no-link': 'Add the install link of Codename: Kaiju in Settings first.',
+  refused: 'Codename: Kaiju refused the install link. Update it in Settings.',
+  away: 'Codename: Kaiju did not answer. Try again in a minute.',
+  busy: 'The TV is using Codename: Kaiju right now. Try again in a moment.',
+  unknown: 'Could not tell right now. Try again in a bit.',
+};
+
 /** Formats `1994-03-15` as `Mar 15, 1994`, or returns '' if empty. */
 function shortDate(date) {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
@@ -16,14 +24,20 @@ function shortDate(date) {
   return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** The block fields the show page displays; used so background polling does not rebuild the DOM when nothing changed. */
+function blockKey(block) {
+  if (!block) return '';
+  const { id, date, start, end, over, pick } = block;
+  return JSON.stringify([id, date, start, end, over, pick ?? null]);
+}
+
 /**
  * Mounts the show sheet inside `place`.
  * `on`: `{ changed(), takeBack(undo) }` to refresh the calendar and reuse the schedule's Undo.
  */
 export function makeShowPage(place, on) {
-  /** `{ show, block, info, season, checking: Set<string> }`, null while closed. */
+  /** `{ show, block, info, failed, season, checking: Set<string> }`, null while closed. */
   let state = null;
-  let loadId = 0;
 
   const sheet = make('div', { className: 'sheet show-sheet' });
   const closeBtn = make('button', { type: 'button', className: 'round-button close', ariaLabel: 'Close', title: 'Close', onclick: shut }, icon('close'));
@@ -32,28 +46,26 @@ export function makeShowPage(place, on) {
   sheet.append(closeBtn, status, body);
   place.append(sheet);
 
-  place.onclick = (event) => {
-    if (event.target === place) shut();
-  };
-
   function open(show, block = null) {
-    const id = ++loadId;
-    state = { show, block, info: null, season: block?.pick?.season ?? null, checking: new Set() };
+    const current = { show, block, info: null, failed: false, season: block?.pick?.season ?? null, checking: new Set() };
+    state = current;
     place.hidden = false;
     status.say('');
-    opened(place, shut);
+    opened(sheet, shut);
     draw();
     closeBtn.focus();
     get(`/api/show?id=${encodeURIComponent(show.id)}&about=1`).then(
       (info) => {
-        if (!state || id !== loadId) return;
-        state.info = info;
-        if (state.season === null) state.season = state.block?.pick?.season ?? info.next?.season ?? info.episodes[0]?.season ?? 1;
+        if (state !== current) return;
+        current.info = info;
+        if (current.season === null) current.season = current.block?.pick?.season ?? info.next?.season ?? info.episodes[0]?.season ?? 1;
         draw();
       },
       (error) => {
-        if (!state || id !== loadId) return;
+        if (state !== current) return;
+        current.failed = true;
         status.say(error.message, 'bad');
+        draw();
       },
     );
   }
@@ -62,122 +74,149 @@ export function makeShowPage(place, on) {
     if (!state) return;
     state = null;
     place.hidden = true;
-    closed(place);
+    closed(sheet);
   }
 
-  /** Updates the open block reference after a calendar refresh (e.g. Undo). */
+  /** Updates the open block reference after a calendar refresh, redrawing only when the block actually changed. */
   function sync(blocks) {
     if (!state?.block) return;
-    const fresh = blocks.find(({ id }) => id === state.block.id);
-    if (!fresh) {
-      state.block = null;
-      draw();
-      return;
-    }
+    const fresh = blocks.find(({ id }) => id === state.block.id) ?? null;
+    if (blockKey(fresh) === blockKey(state.block)) return;
     state.block = fresh;
     draw();
   }
 
-  async function reloadInfo() {
-    if (!state) return;
-    const { show } = state;
-    const info = await get(`/api/show?id=${encodeURIComponent(show.id)}&about=1`);
-    if (!state || state.show.id !== show.id) return;
-    state.info = info;
-    draw();
+  async function reloadInfo(expectedShowId) {
+    const current = state;
+    if (!current || current.show.id !== expectedShowId) return;
+    try {
+      const info = await get(`/api/show?id=${encodeURIComponent(expectedShowId)}&about=1`);
+      if (state !== current) return;
+      current.info = info;
+      draw();
+    } catch {
+      // Leave what is shown on screen.
+    }
   }
 
   async function setStart(season, episode) {
-    if (!state?.info) return;
-    const { id, name } = state.info;
+    const current = state;
+    if (!current?.info) return;
+    const { id, name } = current.info;
+    status.say('');
     try {
       const { next, previous } = await post('/api/show/start', { showId: id, season, episode });
-      state.info.next = next;
-      draw();
-      say(`Next up for ${name}: Season ${season}, episode ${episode}.`, previous ? async () => {
-        await post('/api/show/start', { showId: id, season: previous.season, episode: previous.episode });
-        await on.changed();
-        await reloadInfo();
-      } : null);
+      if (state === current) {
+        current.info.next = next;
+        draw();
+      }
+      const jumped = next.season !== season || next.episode !== episode;
+      const text = jumped
+        ? `Next up for ${name}: Season ${next.season}, episode ${next.episode} (skipped past unavailable episodes).`
+        : `Next up for ${name}: Season ${next.season}, episode ${next.episode}.`;
+      say(
+        text,
+        previous
+          ? async () => {
+              await post('/api/show/start', { showId: id, season: previous.season, episode: previous.episode });
+              await on.changed();
+              await reloadInfo(id);
+            }
+          : null,
+      );
       await on.changed();
     } catch (error) {
-      status.say(error.message, 'bad');
+      if (state === current) status.say(error.message, 'bad');
     }
   }
 
   async function toggleSkip(season, isSkipped) {
-    if (!state?.info) return;
-    const { id, name, skipped } = state.info;
+    const current = state;
+    if (!current?.info) return;
+    const { id, name, skipped } = current.info;
     const wanted = isSkipped ? [...new Set([...skipped, season])] : skipped.filter((s) => s !== season);
+    status.say('');
     try {
       const { skipped: nowSkipped, next, previousSkipped, previousPointer } = await post('/api/show/skip', { showId: id, skipped: wanted });
-      state.info.skipped = nowSkipped;
-      state.info.next = next;
-      draw();
+      if (state === current) {
+        current.info.skipped = nowSkipped;
+        current.info.next = next;
+        draw();
+      }
       say(
         isSkipped ? `Season ${season} of ${name} is skipped.` : `Season ${season} of ${name} is back on.`,
         async () => {
           await post('/api/show/skip', { showId: id, skipped: previousSkipped });
           if (previousPointer) await post('/api/show/start', { showId: id, season: previousPointer.season, episode: previousPointer.episode });
           await on.changed();
-          await reloadInfo();
+          await reloadInfo(id);
         },
       );
       await on.changed();
     } catch (error) {
-      status.say(error.message, 'bad');
-      draw();
+      if (state === current) {
+        status.say(error.message, 'bad');
+        draw();
+      }
     }
   }
 
   async function pickForBlock(season, episode) {
-    if (!state?.block) return;
-    const { block } = state;
+    const current = state;
+    if (!current?.block) return;
+    const { block } = current;
+    const showId = current.show.id;
     const clearing = season === null && episode === null;
+    status.say('');
     try {
       const { block: updated, undo } = await post('/api/blocks/pick', { id: block.id, season, episode });
-      state.block = updated;
-      draw();
+      if (state === current) {
+        current.block = updated;
+        draw();
+      }
       const when = `${weekday(block.date)}, ${timesOf(block)}`;
       say(
         clearing ? `${when} is back to normal order.` : `Picked for ${when}: Season ${season}, episode ${episode}.`,
         async () => {
           await on.takeBack(undo);
-          await reloadInfo();
+          await reloadInfo(showId);
         },
       );
       await on.changed();
     } catch (error) {
-      status.say(error.message, 'bad');
+      if (state === current) status.say(error.message, 'bad');
     }
   }
 
   async function checkOne(season, episode) {
-    if (!state?.info) return;
+    const current = state;
+    if (!current?.info) return;
+    const showId = current.info.id;
     const key = `${season}:${episode}`;
-    if (state.checking.has(key)) return;
-    state.checking.add(key);
+    if (current.checking.has(key)) return;
+    current.checking.add(key);
+    status.say('');
     draw();
     try {
-      const { state: result } = await post('/api/check', { showId: state.info.id, season, episode });
-      if (!state?.info) return;
-      if (result === 'available') state.info.checks[key] = true;
-      else if (result === 'nothing') state.info.checks[key] = false;
-      else if (result === 'busy') status.say('The TV is using Codename: Kaiju right now. Try again in a moment.', 'quiet');
-      else status.say('Could not tell right now. Try again in a bit.', 'quiet');
+      const { state: result } = await post('/api/check', { showId, season, episode });
+      if (state === current && current.info) {
+        if (result === 'available') current.info.checks[key] = true;
+        else if (result === 'nothing') current.info.checks[key] = false;
+        else status.say(CHECK_MESSAGES[result] ?? CHECK_MESSAGES.unknown, result === 'refused' ? 'bad' : 'quiet');
+      }
       await on.changed();
     } catch (error) {
-      status.say(error.message, 'bad');
+      if (state === current) status.say(error.message, 'bad');
     } finally {
-      state?.checking.delete(key);
-      if (state) draw();
+      current.checking.delete(key);
+      if (state === current) draw();
     }
   }
 
   function draw() {
     if (!state) return;
-    const { show, block, info } = state;
-    const canPick = block && !block.over;
+    const { show, block, info, failed } = state;
+    const canPick = Boolean(block && !block.over);
 
     const headPoster = make('div', { className: 'show-poster' }, poster(show));
     const title = make('h2', {}, info?.name ?? show.name);
@@ -204,14 +243,15 @@ export function makeShowPage(place, on) {
     const hero = make('div', { className: 'show-hero' }, headPoster, make('div', { className: 'show-hero-info' }, title, meta, marks, description, nextLine));
 
     if (!info) {
-      body.replaceChildren(hero, make('p', { className: 'quiet show-loading' }, 'Loading seasons and episodes…'));
+      body.replaceChildren(hero, failed ? '' : make('p', { className: 'quiet show-loading' }, 'Loading seasons and episodes…'));
       return;
     }
 
     // Banner when opened for a specific block on the calendar.
     let banner = '';
     if (canPick) {
-      const pickedEp = block.pick && info.episodes.find(({ season, episode }) => season === block.pick.season && episode === block.pick.episode);
+      const activePick = block.pick && !block.pick.used ? block.pick : null;
+      const pickedEp = activePick && info.episodes.find(({ season, episode }) => season === activePick.season && episode === activePick.episode);
       banner = make(
         'div',
         { className: 'slot-banner' },
@@ -276,9 +316,10 @@ export function makeShowPage(place, on) {
     );
 
     const firstOfSeason = seasonEpisodes[0];
+    const firstFailed = firstOfSeason && info.checks[`${firstOfSeason.season}:${firstOfSeason.episode}`] === false;
     const isAlreadySeasonStart = firstOfSeason && info.next.season === firstOfSeason.season && info.next.episode === firstOfSeason.episode;
     const startSeasonBtn =
-      firstOfSeason && !isSeasonSkipped && !isAlreadySeasonStart
+      firstOfSeason && !isSeasonSkipped && !isAlreadySeasonStart && !firstFailed
         ? make('button', { type: 'button', className: 'second-button', onclick: () => setStart(firstOfSeason.season, firstOfSeason.episode) }, `Start at season ${activeSeason}`)
         : '';
 
@@ -298,14 +339,16 @@ export function makeShowPage(place, on) {
         const check = info.checks[key];
         const seenDate = info.seen[key];
         const isNext = info.next.season === ep.season && info.next.episode === ep.episode;
-        const isPicked = Boolean(canPick && block.pick && block.pick.season === ep.season && block.pick.episode === ep.episode);
+        const activePick = canPick && block.pick && !block.pick.used ? block.pick : null;
+        const isPicked = Boolean(activePick && activePick.season === ep.season && activePick.episode === ep.episode);
         const isChecking = state.checking.has(key);
+        const isUnavailable = check === false;
 
         const badges = [];
         if (isNext) badges.push(make('span', { className: 'pill next-pill' }, 'Next up'));
         if (isPicked) badges.push(make('span', { className: 'pill pick-pill' }, 'Picked for this slot'));
         if (check === true) badges.push(make('span', { className: 'good ep-status' }, '✓ Ready'));
-        else if (check === false) badges.push(make('span', { className: 'bad ep-status' }, '✕ Nothing found'));
+        else if (isUnavailable) badges.push(make('span', { className: 'bad ep-status' }, '✕ Nothing found'));
         if (seenDate) badges.push(make('span', { className: 'quiet ep-status' }, `Watched ${shortDate(seenDate)}`));
 
         const actions = [];
@@ -313,11 +356,33 @@ export function makeShowPage(place, on) {
           actions.push(
             isPicked
               ? make('button', { type: 'button', className: 'second-button', onclick: () => pickForBlock(null, null) }, 'Clear pick')
-              : make('button', { type: 'button', className: 'main-button small-btn', onclick: () => pickForBlock(ep.season, ep.episode) }, 'Play in this slot'),
+              : make(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'main-button small-btn',
+                    disabled: isUnavailable,
+                    title: isUnavailable ? 'Nothing was found for this episode. Click Check again to retry.' : '',
+                    onclick: () => pickForBlock(ep.season, ep.episode),
+                  },
+                  'Play in this slot',
+                ),
           );
         }
         if (!isNext && !isSeasonSkipped) {
-          actions.push(make('button', { type: 'button', className: 'second-button', onclick: () => setStart(ep.season, ep.episode) }, 'Start here'));
+          actions.push(
+            make(
+              'button',
+              {
+                type: 'button',
+                className: 'second-button',
+                disabled: isUnavailable,
+                title: isUnavailable ? 'Nothing was found for this episode. Click Check again to retry.' : '',
+                onclick: () => setStart(ep.season, ep.episode),
+              },
+              'Start here',
+            ),
+          );
         }
         actions.push(
           make(

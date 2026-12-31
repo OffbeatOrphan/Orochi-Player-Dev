@@ -165,3 +165,44 @@ test('POST /api/blocks/pick plays one episode first without advancing the show, 
   await h.post('/api/undo', { undo: cleared.body.undo });
   assert.deepEqual((await h.get('/api/blocks?from=2026-03-04&to=2026-03-04')).body.blocks[0].pick, { season: 2, episode: 2, used: false });
 });
+
+test('review regressions: undo drops prepared pick, used pick is hidden, first start has undo, unavailable episode refused, validation runs before Cinemeta', async (t) => {
+  const h = await home(t, { checkPauseMs: 0 });
+  await h.connect();
+  const block = await h.block(LAMPS, TUESDAY, '09:00-10:00');
+
+  // First-time Start here returns previous pointer (1x1) so Undo is always available.
+  const firstStart = await h.post('/api/show/start', { showId: LAMPS.id, season: 2, episode: 1 });
+  assert.equal(firstStart.status, 200);
+  assert.deepEqual(firstStart.body.previous, { season: 1, episode: 1 });
+  await h.post('/api/show/start', { showId: LAMPS.id, ...firstStart.body.previous });
+
+  // Validation rejects bad season/skipped before calling Cinemeta.
+  h.titles.asked.length = 0;
+  assert.equal((await h.post('/api/show/start', { showId: 'tt9999999', season: 0, episode: 1 })).status, 400);
+  assert.equal((await h.post('/api/show/skip', { showId: 'tt9999999', skipped: ['bad'] })).status, 400);
+  assert.deepEqual(h.titles.asked, []);
+
+  // Known-unavailable episode is refused for pick and start.
+  h.hub.episode(`${LAMPS.id}:1:2`, 'empty');
+  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 2 })).body.state, 'nothing');
+  assert.equal((await h.post('/api/blocks/pick', { id: block.id, season: 1, episode: 2 })).status, 400);
+  assert.equal((await h.post('/api/show/start', { showId: LAMPS.id, season: 1, episode: 2 })).status, 400);
+
+  // Undoing a pick drops a stale prepared Play so the TV plays normal 1x1 instead of undone 2x2.
+  const picked = await h.post('/api/blocks/pick', { id: block.id, season: 2, episode: 2 });
+  h.at(`${TUESDAY} 09:00`);
+  const prepared = await h.play(null, false);
+  assert.equal(number(prepared), '2x2');
+  assert.equal((await h.post('/api/undo', { undo: picked.body.undo })).status, 200);
+  const afterUndo = await h.play(null, false);
+  assert.equal(number(afterUndo), '1x1');
+
+  // Once a picked episode starts playing, GET /api/blocks no longer shows pick as active.
+  await h.post('/api/blocks/pick', { id: block.id, season: 2, episode: 2 });
+  const pickedPlay = await h.play(null, false);
+  assert.equal(number(pickedPlay), '2x2');
+  await h.event(pickedPlay.playId, 'started');
+  const afterStart = (await h.get(`/api/blocks?from=${TUESDAY}&to=${TUESDAY}`)).body.blocks[0];
+  assert.equal(afterStart.pick, undefined);
+});
