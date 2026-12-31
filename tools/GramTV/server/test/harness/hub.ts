@@ -48,6 +48,10 @@ export const KEY = 'k3y-of-the-stand-in';
 export class StandInHub {
   /** The episodes whose list was asked for, in order, as `tt0000001:1:2`. */
   readonly asked: string[] = [];
+  /** When each of them was asked for, by the computer's own clock. */
+  readonly askedAt: number[] = [];
+  /** The videos that were opened, in order. */
+  readonly opened: string[] = [];
   /** The most requests that were open at the same time. */
   mostAtOnce = 0;
   /** The next answers of the manifest itself. */
@@ -96,11 +100,15 @@ export class StandInHub {
     this.#copies.set(episode, copy);
   }
 
-  /** Holds back the list of an episode until the function it gives is called. */
+  /** Holds back the list of an episode until the function it gives is called. Only that one lets it go. */
   hold(episode: string): () => void {
-    let open = () => {};
-    this.#gates.set(episode, new Promise((done) => (open = done)));
-    return open;
+    if (this.#gates.has(episode)) throw new Error(`${episode} is held back already.`);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#gates.set(episode, promise);
+    return () => {
+      this.#gates.delete(episode);
+      resolve();
+    };
   }
 
   async #answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -130,6 +138,7 @@ export class StandInHub {
     if (list) {
       const episode = decodeURIComponent(list[1]!);
       this.asked.push(episode);
+      this.askedAt.push(performance.now());
       await this.#gates.get(episode);
       const does = this.#does.get(episode) ?? 'plays';
       if (does === 'away') return json({}, 503);
@@ -164,6 +173,7 @@ export class StandInHub {
       }
       return goTo(`${base}/play/v?path=${encodeURIComponent(episode)}`);
     }
+    if (path === '/play/v') this.opened.push(url.searchParams.get('path') ?? '');
     if (path === '/play/v' && this.#copies.get(url.searchParams.get('path') ?? '')?.silent) return;
     const file = path === '/play/v' ? this.#copies.get(url.searchParams.get('path') ?? '')?.file : undefined;
     if (file) {

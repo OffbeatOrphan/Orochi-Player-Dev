@@ -42,7 +42,7 @@ export class Subtitles {
   readonly #url: string;
   readonly #base: URL;
   readonly #site?: SiteOptions;
-  /** Those of the newest Plays, by `playId`. The TV loads one as it loads the episode, so they are only in memory. */
+  /** Those of the newest Plays, by `playId`. They are only in memory: after a restart, playback looks up the one it needs. */
   readonly #found = new Map<string, FoundSubtitle>();
 
   constructor(store: Store, url: string, site?: SiteOptions) {
@@ -65,7 +65,7 @@ export class Subtitles {
     }
   }
 
-  /** The one that was found for a Play. After a restart of the server there is none. */
+  /** The one that was found for a Play. */
   of(playId: string): FoundSubtitle | null {
     return this.#found.get(playId) ?? null;
   }

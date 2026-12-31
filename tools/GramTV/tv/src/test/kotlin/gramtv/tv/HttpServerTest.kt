@@ -78,6 +78,24 @@ class HttpServerTest {
     }
 
     @Test
+    fun `how long a break may be is the server's to say`() {
+        body = """{"state": "waiting", "retryMs": 15000, "settings": {"upNextMs": 900000, "welcomeMs": -1}}"""
+        assertEquals(Answer.Given(Next.Waiting(15000), Settings(upNextMs = 900_000, welcomeMs = 0)), said { server.next(null, 0, false, it) })
+    }
+
+    @Test
+    fun `closed, it still tells what it was given before, and nothing after`() {
+        body = "{}"
+        val answers = LinkedBlockingQueue<Answer<Unit>>()
+        server.event(PlayEvent("p7", "ended", 5, 5)) { answers += it }
+        server.close()
+        server.event(PlayEvent("p8", "started", 0, 5)) { answers += it }
+        assertEquals(Answer.Given(Unit, null), answers.poll(10, TimeUnit.SECONDS))
+        assertEquals(null, answers.poll(300, TimeUnit.MILLISECONDS))
+        assertEquals(1, heard.size)
+    }
+
+    @Test
     fun `what happened`() {
         body = "{}"
         assertEquals(Answer.Given(Unit, null), said { server.event(PlayEvent("p7", "failed", 5, null, "the picture stood still"), it) })

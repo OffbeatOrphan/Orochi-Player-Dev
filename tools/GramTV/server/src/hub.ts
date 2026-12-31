@@ -119,7 +119,8 @@ export class Hub {
    */
   async hunt(episode: HubEpisode, dropped: AbortSignal): Promise<Hunt> {
     const { huntMs, unstartedMs } = this.#store.state.settings;
-    this.#hold();
+    clearTimeout(this.#holdEnds);
+    this.#held = true;
     const found = await this.#ask<Hunt>(true, async (stop) => {
       const limit = AbortSignal.timeout(huntMs);
       let isThere = false;
@@ -137,8 +138,15 @@ export class Hub {
     });
     // Another hunt can have begun while a dropped one came to its end: the hold is that one's.
     if (dropped.aborted) return { got: 'stopped' };
-    if (found.got === 'video') this.#holdEnds = setTimeout(() => this.release(), unstartedMs).unref();
+    if (found.got === 'video') this.hold(unstartedMs);
     return found;
+  }
+
+  /** Checks stand still for an episode that is ready: until `release`, or until it was not started in time. */
+  hold(ms: number): void {
+    clearTimeout(this.#holdEnds);
+    this.#held = true;
+    this.#holdEnds = setTimeout(() => this.release(), ms).unref();
   }
 
   /** The TV needs nothing more for now: checks may go on. */
@@ -159,14 +167,19 @@ export class Hub {
     }
   }
 
-  /** Whether there is anything to play for an episode. It waits for its turn, and for as long as the TV needs the Hub. */
-  async available(episode: HubEpisode): Promise<boolean | HubProblem> {
+  /**
+   * Whether the Hub comes up with a video for an episode, as for somebody who presses play. The video itself is not
+   * opened. It waits for its turn, and for as long as the TV needs the Hub. `unknown`: it took too long to tell.
+   */
+  async available(episode: HubEpisode): Promise<boolean | 'unknown' | HubProblem> {
     return this.#ask(false, async (stop) => {
+      const limit = AbortSignal.timeout(this.#store.state.settings.checkHuntMs);
       try {
-        return (await this.#list(episode, stop)).first !== null;
+        return (await this.#hunt(episode, AbortSignal.any([stop, limit]))).got === 'video';
       } catch (error) {
         if (!(error instanceof NoAnswer)) throw error;
-        return error.problem === 'stopped' ? 'away' : error.problem;
+        // One that made way for the TV is asked again, whatever it gives here.
+        return error.problem === 'stopped' ? 'unknown' : error.problem;
       }
     });
   }
@@ -177,11 +190,6 @@ export class Hub {
     clearTimeout(this.#holdEnds);
     this.#waiting.length = 0;
     this.#running?.stop.abort();
-  }
-
-  #hold(): void {
-    clearTimeout(this.#holdEnds);
-    this.#held = true;
   }
 
   // The queue

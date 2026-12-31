@@ -7,6 +7,7 @@ const STANDING = {
   away: 'Codename: Kaiju does not answer. It goes on by itself once it does.',
   refused: 'Codename: Kaiju does not know the install link any more. It goes on once there is a new one below.',
   'no-link': 'There is no install link any more. It goes on once there is a new one below.',
+  slow: 'What is left took Codename: Kaiju more than a minute each. It is asked again later.',
 };
 
 /** `changed` runs after something was changed here. `update` gets each new answer of the server. */
@@ -37,10 +38,10 @@ export function lockInBar(changed) {
         });
       },
     },
-    make('label', {}, 'Seconds between two checks', pause),
+    make('label', {}, 'Seconds of rest after a check', pause),
     make('button', {}, 'Save the pace'),
   );
-  const pace = make('details', {}, now, form, make('p', { className: 'quiet' }, 'Each check costs searches at the indexers, and those refuse when they are asked too fast.'));
+  const pace = make('details', {}, now, form, make('p', { className: 'quiet' }, 'A green check means that Codename: Kaiju came up with a video, as if somebody had pressed play. Each check costs searches at the indexers, and those refuse when they are asked too fast. So after one that found nothing, the rest is twice as long.'));
 
   const flagged = make('p', { className: 'bad', hidden: true });
 
@@ -55,7 +56,7 @@ export function lockInBar(changed) {
       bar.value = lockIn.checked;
       const words = STANDING[lockIn.standing] ?? '';
       if (words !== said) standing.say((said = words), ['refused', 'no-link'].includes(lockIn.standing) ? 'bad' : 'quiet');
-      now.textContent = `Pace of Lock In: ${lockIn.pauseSeconds} seconds between checks`;
+      now.textContent = `Pace of Lock In: ${lockIn.pauseSeconds} seconds of rest after a check`;
       tellFlagged(blocks.filter((block) => block.looksAgain));
       // Not while they are being changed.
       if (pace.open) return;

@@ -8,11 +8,12 @@ import { addDays, dateOf, isDate, isTime, mondayOf, timeOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
 import { isWaiting } from '../lockin.ts';
-import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap } from '../schedule.ts';
+import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap, startsAt } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
 import type { Show, Titles } from '../titles.ts';
+import { MOST_PAUSE } from './lockin.ts';
 
 const GONE = 'That block is not on the schedule any more.';
 
@@ -60,6 +61,9 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
     });
     const fresh = blocks.filter((block) => there.get(block.id) !== block);
     if (fresh.some((block) => endsAt(block) <= now)) throw new Refusal(400, 'That time is over already.');
+    if (fresh.some((block) => endsAt(block) <= startsAt(block))) {
+      throw new Refusal(400, 'The clocks go forward in that night and skip this time.');
+    }
     const took = [...new Set(named)].map((id) => there.get(id)!).filter((block) => !blocks.includes(block));
 
     const answer = store.change((state) => {
@@ -90,7 +94,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
         throw new Refusal(400, 'There is nothing to copy.');
       }
       const { blocks, instead, clash } = copy(state, from, days, to, clock.now());
-      if (!blocks.length) throw new Refusal(400, 'All of it would be at a time that is over already.');
+      if (!blocks.length) throw new Refusal(400, 'All of it would be at a time that is over already, or that the clock skips.');
       if (clash) {
         const { name } = state.shows[clash.showId]!;
         const when = `${onTheClock(clash.start)} to ${onTheClock(clash.end)}`;
@@ -143,7 +147,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Ro
         time: timeOf(clock.now()),
         blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()),
         shows: showsOf(store.state),
-        lockIn: { ...lockIn.progress(), pauseSeconds: store.state.settings.checkPauseMs / 1000 },
+        lockIn: { ...lockIn.progress(), pauseSeconds: store.state.settings.checkPauseMs / 1000, mostPauseSeconds: MOST_PAUSE },
       };
     },
 
@@ -211,7 +215,7 @@ function shown(state: State, blocks: Block[], now: number) {
   return blocks.map((block) => {
     const { id, showId, date, start, end, mustSee, lock } = block;
     const { name, year } = state.shows[showId]!;
-    const again = lock?.nothing && endsAt(block) > now ? state.lockIn.again[showId] : undefined;
+    const again = lock?.nothing && endsAt(block) > now ? state.lockIn.looks[showId]?.at : undefined;
     return {
       id,
       showId,

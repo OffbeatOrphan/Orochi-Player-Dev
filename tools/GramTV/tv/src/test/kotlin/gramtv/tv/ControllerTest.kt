@@ -68,7 +68,7 @@ class ControllerTest {
     }
 
     @Test
-    fun `with a short break the next one loads while this one still plays`() {
+    fun `with a short break the server is asked once more before this one ends, and the next one loads only then`() {
         server.settings = Settings(prepareMs = 60_000, prewarmMs = 20_000, upNextMs = 5_000, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("x", "Harbor Lights"))
@@ -76,10 +76,10 @@ class ControllerTest {
         home.until(60_000)
         assertEquals(65_000, server.asked.last().inMs)
         home.until(16_000)
-        assertEquals(null, player.queued)
-        home.until(15_000)
-        assertEquals("the server changed its mind since", "http://192.0.2.1/b", player.queued)
-        assertEquals("http://192.0.2.1/a", player.current)
+        assertEquals(2, server.asked.size)
+        home.until(100)
+        assertEquals("the server may have changed its mind since", 3, server.asked.size)
+        assertEquals("nothing of the next one can disturb this one", listOf("http://192.0.2.1/a"), player.opened)
         home.end()
         assertEquals(Card.UpNext("Corner Bakery", 5), screen.card)
         assertEquals("http://192.0.2.1/b", player.current)
@@ -319,20 +319,49 @@ class ControllerTest {
     }
 
     @Test
-    fun `an error in the last seconds takes the loaded episode, whichever of the two was at fault`() {
+    fun `an error in the last seconds is an end, and the next one plays`() {
         server.settings = Settings(upNextMs = 0, welcomeMs = 0)
         home.playing(episode("a"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         server.plays += Next.Ready(episode("b", "Corner Bakery"))
         home.until(10_000)
-        assertEquals("http://192.0.2.1/b", player.queued)
         tv.onError("the video cannot be read")
         assertEquals("ended", server.events.last().what)
         assertEquals(Card.UpNext("Corner Bakery", null), screen.card)
         assertEquals("http://192.0.2.1/b", player.current)
-        assertEquals("the player starts afresh after an error", null, player.queued)
         tv.onError("the video cannot be read")
         assertEquals(PlayEvent("b", "failed", 0, null, "the video cannot be read"), server.events.last())
+    }
+
+    @Test
+    fun `after one that broke off, the server is asked again, even when the next one was sure already`() {
+        server.settings = Settings(upNextMs = 0, welcomeMs = 0)
+        home.playing(episode("a"), durationMs = 100_000)
+        repeat(2) { server.plays += Next.Ready(episode("b")) }
+        home.until(10_000)
+        assertEquals(3, server.asked.size)
+        server.plays += Next.Ready(episode("c", "Corner Bakery"))
+        tv.onEnd()
+        assertEquals(listOf("failed a", "next after a"), server.calls.takeLast(2))
+        assertEquals("it may be the backup show's turn now", listOf("http://192.0.2.1/a", "http://192.0.2.1/c"), player.opened)
+    }
+
+    @Test
+    fun `a break made longer in the last seconds is kept`() {
+        server.settings = Settings(upNextMs = 0, welcomeMs = 0)
+        home.playing(episode("a"))
+        server.plays += Next.Ready(episode("b", "Corner Bakery"))
+        home.until(12_000)
+        server.settings = Settings(upNextMs = 60_000, welcomeMs = 0)
+        home.until(100)
+        home.end()
+        assertEquals(Card.UpNext("Corner Bakery", 60), screen.card)
+        assertEquals(null, player.current)
+        home.pass(40_000)
+        assertEquals("http://192.0.2.1/b", player.current)
+        home.picture()
+        home.pass(20_000)
+        assertEquals(true, player.moving)
     }
 
     @Test
@@ -457,13 +486,11 @@ class ControllerTest {
             home.server.settings = Settings(upNextMs = 0, welcomeMs = 0)
             home.server.plays += Next.Ready(episode("b"))
             home.until(18_000)
-            assertEquals("http://192.0.2.1/b", home.player.queued)
 
             home.server.commands += Command("c1", what)
             home.server.plays += Next.Ready(episode("c"))
             home.pass(5_000)
-            assertEquals("http://192.0.2.1/c", home.player.current)
-            assertEquals(null, home.player.queued)
+            assertEquals(listOf("http://192.0.2.1/a", "http://192.0.2.1/c"), home.player.opened)
             assertEquals(FakeServer.Asked(after = "a", wake = false), home.server.asked.last())
             assertEquals("no failure and no end: the server knows what it asked for", listOf("started"), home.server.events.map { it.what })
             assertEquals("told as done", listOf("c1"), home.server.beats.last().done)
@@ -551,7 +578,17 @@ class ControllerTest {
         assertEquals(2, picked(TextTrack(1, "en", "SDH Forced"), english.copy(id = 2)))
         assertEquals(2, picked(TextTrack(1, "en", "Signs & Songs"), english.copy(id = 2)))
         assertEquals(2, picked(TextTrack(1, "en", "Director's Commentary"), english.copy(id = 2)))
-        assertEquals(1, picked(TextTrack(1, "en", "Forced", forced = true)))
+        assertEquals("the foreign lines are better than nothing", 1, picked(TextTrack(1, "en", "Forced", forced = true)))
+        assertEquals(1, picked(TextTrack(1, "en", "English (Foreign Parts Only)")))
+    }
+
+    @Test
+    fun `commentary, signs, songs and karaoke are never shown, not even when there is nothing else`() {
+        for (name in listOf("Director's Commentary", "Commentaries", "SDH Commentary", "Signs & Songs", "English Signs (Forced)", "Song Lyrics", "Karaoke")) {
+            assertEquals(name, null, picked(TextTrack(1, "en", name)))
+            assertEquals(name, null, picked(TextTrack(1, "en", name, forced = true)))
+        }
+        assertEquals("sounds and songs belong to a track for the deaf", 1, picked(TextTrack(1, "en", "English SDH, with song lyrics")))
     }
 
     @Test
@@ -607,6 +644,27 @@ class ControllerTest {
         assertEquals("a forced one does not stand in for a full one", server, shown(TextTrack(1, "en", null, forced = true)))
         assertEquals("plain English inside is timed to this very copy", "inside, 1", shown(english))
         assertEquals("inside, 1", shown(TextTrack(1, "en", null, picture = true)))
+    }
+
+    @Test
+    fun `an episode that is over takes its subtitles with it`() {
+        val subtitle = ServerSubtitle("http://192.0.2.1:1350/api/tv/subtitle/a", hearingImpaired = true)
+        fun afterwards(over: (Home) -> Unit): TextTrack? {
+            val home = Home()
+            home.playing(episode("a").copy(subtitle = subtitle))
+            home.tv.onTracks(video())
+            assertEquals(subtitle.url, home.player.subtitle?.url)
+            home.server.plays += Next.Preparing("Corner Bakery", retryMs = 60_000)
+            over(home)
+            home.server.settings = Settings(greeting = "Good afternoon!", welcomeMs = 0)
+            home.pass(5_000)
+            return home.player.subtitle
+        }
+        assertEquals("in the break", null, afterwards { it.end() })
+        assertEquals("after a button of the page", null, afterwards {
+            it.server.commands += Command("c1", "skip")
+            it.pass(5_000)
+        })
     }
 
     private val signed = Settings(greeting = "Good morning, Josephine!", signature = "Love, the family")

@@ -27,6 +27,7 @@ import kotlin.system.exitProcess
 /** The one screen: the video, its subtitles, and a card that covers both. It holds no rules; see [Controller]. */
 class MainActivity : Activity() {
     private lateinit var tv: Controller
+    private lateinit var server: HttpServer
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -59,9 +60,10 @@ class MainActivity : Activity() {
 
         val main = Handler(Looper.getMainLooper())
         val player = TvPlayer(this, surface, frame, subtitles)
+        server = HttpServer(BuildConfig.SERVER, BuildConfig.VERSION_NAME) { main.post(it) }
         tv = Controller(
             player,
-            HttpServer(BuildConfig.SERVER, BuildConfig.VERSION_NAME) { main.post(it) },
+            server,
             object : Screen {
                 override fun show(card: Card?) = cover.show(card)
                 override fun menu(marked: Choice?) = menu.show(marked)
@@ -99,6 +101,11 @@ class MainActivity : Activity() {
     override fun onStop() {
         tv.stop()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        server.close()
+        super.onDestroy()
     }
 
     /** Every button comes by here first, except those Android keeps: Home, Power and the Assistant. */

@@ -142,9 +142,12 @@ test('a check says whether Codename: Kaiju has anything to play for an episode',
   await h.connect();
   h.hub.episode('tt0000001:1:2', 'empty');
   h.hub.episode('tt0000001:1:3', 'never-plays');
+  h.hub.episode('tt0000001:2:1', 'fails');
   assert.equal(await check(1), 'available');
   assert.equal(await check(2), 'nothing');
   assert.equal(await check(3), 'nothing');
+  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 2, episode: 1 })).body.state, 'nothing');
+  assert.deepEqual(h.hub.opened, []);
   h.hub.episode('tt0000001:1:1', 'away');
   assert.equal(await check(1), 'away');
   assert.equal((await h.get('/api/settings')).body.hub.problem, 'away');
@@ -156,6 +159,14 @@ test('a check says whether Codename: Kaiju has anything to play for an episode',
   assert.equal((await h.get('/api/settings')).body.hub.problem, null);
   assert.equal((await h.post('/api/check', { showId: '../x', season: 1, episode: 1 })).status, 400);
   assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 0, episode: 1 })).status, 400);
+});
+
+test('a check that takes too long cannot tell', async (t) => {
+  const h = await home(t, { checkHuntMs: 200 });
+  await h.connect();
+  h.hub.episode('tt0000001:1:1', 'endless');
+  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 1 })).body.state, 'unknown');
+  assert.equal((await h.get('/api/settings')).body.hub.problem, null);
 });
 
 test('the Hub is asked for one list at a time', async (t) => {

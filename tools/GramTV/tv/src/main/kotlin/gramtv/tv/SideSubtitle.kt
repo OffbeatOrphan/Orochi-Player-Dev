@@ -9,9 +9,6 @@ import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SubtitleParser.OutputOptions
 import androidx.media3.extractor.text.subrip.SubripParser
 import androidx.media3.ui.SubtitleView
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.concurrent.thread
 
 private const val TRIES = 5
@@ -30,45 +27,31 @@ class SideSubtitle(val url: String, private val view: SubtitleView, private val 
     private var lines = emptyList<CuesWithTiming>()
     private var shown = emptyList<Cue>()
 
-    init {
-        thread(name = "subtitle") { load() }
-    }
+    private val loading = thread(name = "subtitle") { load() }
 
     fun close() {
         closed = true
+        loading.interrupt()
         main.removeCallbacksAndMessages(null)
         view.setCues(null)
     }
 
     private fun load() {
-        repeat(TRIES) {
-            if (closed) return
+        repeat(TRIES) { tried ->
             try {
-                val read = read()
+                if (tried > 0) Thread.sleep(PAUSE_MS)
+                val read = mutableListOf<CuesWithTiming>()
+                SubripParser().parse(download(url, MOST_BYTES) { !closed }, OutputOptions.allCues()) { read += it }
                 main.post {
                     lines = read
                     if (!closed) look()
                 }
                 return
             } catch (e: Exception) {
+                // The pause was called off, or the file is not wanted any more.
+                if (closed) return
                 Log.w("GramTV", "no subtitle from the server: $e")
-                Thread.sleep(PAUSE_MS)
             }
-        }
-    }
-
-    private fun read(): List<CuesWithTiming> {
-        val http = URL(url).openConnection() as HttpURLConnection
-        try {
-            http.connectTimeout = 5_000
-            http.readTimeout = 20_000
-            if (http.responseCode != 200) throw IOException("${http.responseCode}")
-            if (http.contentLengthLong > MOST_BYTES) throw IOException("far too long")
-            val lines = mutableListOf<CuesWithTiming>()
-            SubripParser().parse(http.inputStream.readBytes(), OutputOptions.allCues()) { lines += it }
-            return lines
-        } finally {
-            http.disconnect()
         }
     }
 

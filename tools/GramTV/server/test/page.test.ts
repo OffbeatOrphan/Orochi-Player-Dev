@@ -52,7 +52,7 @@ test('from the page alone: the link, a show, its check and its block, and then t
   );
   assert.deepEqual(filled, ['2026-03-02', '09:30', '10:30']);
   await page.click('Check its next episode');
-  await page.shows('Season 1, episode 1: Codename: Kaiju has something to play for it.');
+  await page.shows('Season 1, episode 1: Codename: Kaiju came up with a video for it.');
   await page.fill('start', '09:00');
   await page.fill('end', '21:30');
   await page.click('Add to the schedule');
@@ -145,7 +145,7 @@ test('Lock In on the page tells how far it is, and marks what is there and what 
   // An hour has 3 episodes and three hours have 8.
   await page.shows('Locking in: 1 of 11 checked. About 2 hours left.');
 
-  await page.shows('Pace of Lock In: 600 seconds between checks');
+  await page.shows('Pace of Lock In: 600 seconds of rest after a check');
   await press(page, '.lock-in summary');
   await page.fill('pauseSeconds', '0');
   await page.click('Save the pace');

@@ -15,9 +15,11 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
+import type { Clock } from './clock.ts';
 import type { LockInState } from './lockin.ts';
 import type { PlaybackState } from './playback.ts';
 import type { RemoteState } from './remote.ts';
+import { dropOld } from './schedule.ts';
 import type { Block, EpisodeNumber } from './schedule.ts';
 import type { Show } from './titles.ts';
 
@@ -53,8 +55,10 @@ export interface Settings {
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
   restMs: number;
-  /** Lock In: the pause between two checks. */
+  /** Lock In: the rest after a check. It is twice as long after one that found nothing or could not tell. */
   checkPauseMs: number;
+  /** The longest a check follows Pulse Hunt. At its end it cannot tell. */
+  checkHuntMs: number;
 }
 
 export interface State {
@@ -114,26 +118,29 @@ const FRESH: State = {
     subtitleMs: 3 * SECOND,
     unstartedMs: 15 * MINUTE,
     restMs: 10 * MINUTE,
-    checkPauseMs: 10 * SECOND,
+    checkPauseMs: 5 * SECOND,
+    checkHuntMs: 60 * SECOND,
   },
   hub: { link: null },
   shows: {},
   pointers: {},
   blocks: [],
   recentShows: [],
-  lockIn: { asked: [], checks: {}, again: {} },
+  lockIn: { asked: [], checks: {}, looks: {} },
   comfort: { overnight: null, backup: null },
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
-  playback: { plays: [], rows: [], wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
+  playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
   remote: { onSince: null, seenAt: null, presses: {} },
 };
 
 export class Store {
   readonly #folder: string;
   readonly #file: string;
+  readonly #clock: Clock;
   #state: State;
 
-  constructor(folder: string) {
+  constructor(folder: string, clock: Clock) {
+    this.#clock = clock;
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     chmodSync(folder, 0o700);
     this.#folder = folder;
@@ -149,8 +156,7 @@ export class Store {
 
   /** For what somebody asked for: when it cannot be written, nothing changes and it throws. */
   change<T>(edit: (state: State) => T): T {
-    const next = structuredClone(this.#state);
-    const result = edit(next);
+    const [next, result] = this.#edited(edit);
     this.#write(next);
     this.#state = next;
     return result;
@@ -158,8 +164,7 @@ export class Store {
 
   /** For what happened: it counts even when it cannot be written, so that a full disk does not stop the TV. */
   note<T>(edit: (state: State) => T): T {
-    const next = structuredClone(this.#state);
-    const result = edit(next);
+    const [next, result] = this.#edited(edit);
     this.#state = next;
     try {
       this.#write(next);
@@ -167,6 +172,13 @@ export class Store {
       console.error(`The state could not be written: ${(error as NodeJS.ErrnoException).code}`);
     }
     return result;
+  }
+
+  #edited<T>(edit: (state: State) => T): [State, T] {
+    const next = structuredClone(this.#state);
+    const result = edit(next);
+    dropOld(next, this.#clock.now());
+    return [next, result];
   }
 
   #write(state: State): void {
