@@ -92,7 +92,7 @@ Things that are so on purpose:
 - **It never gives up on a connection by itself.** It asks again while the buffer plays on, and the controller alone ends an episode, when its picture stood still for `stallMs`. A read waits 60 seconds, as the Hub mends breaks of up to 45.
 - **Its own position is the last picture shown**, not the player's clock: that runs on when a file is cut short.
 - **The buffer** is half of the app's memory, at most 128 MB: more than a minute and a half at 10 Mbit/s.
-- **The next episode opens paused, behind the card, on its first picture.** So there is no gap when the card goes.
+- **The next episode opens paused, behind the card, on its first picture.** So there is no gap when the card goes. It is never loaded while another one still plays, as its faults would break that one off. With a break of 0 it therefore begins a second or two later.
 - **The server's subtitle is not given to ExoPlayer.** There, a file that does not load stops the picture, and one that never ends keeps the episode from ending.
 - **English sound**, never a commentary or a description for the blind while there is another. Media3 cannot tell a Matroska track without a language from an English one, so a foreign track with neither language nor name can pass as English.
 - After three episodes in a row without a picture it waits `retryMs` before it asks for more, so a fault of the TV does not eat up a whole show.
@@ -117,4 +117,4 @@ try/videos.sh /tmp/videos
 python3 try/standin.py /tmp/videos --break 10 harbor.mkv bakery.mkv:stall oldtown.avi::sdh.srt
 ```
 
-In an emulator with Android TV 11 (`system-images;android-30;android-tv;x86`), `adb reverse tcp:1350 tcp:1350` lets the app reach it. Build for it with `GRAMTV_ABI=x86 GRAMTV_SERVER=http://127.0.0.1:1350 ./gradlew assembleRelease`. `python3 try/remote.py emulator-5554 back:5.5 up ok` is a remote control for it, whose buttons can be held and pressed together, which `adb shell input` cannot do. The emulator's sound card is a poor clock: on a busy computer, episodes there run too fast.
+In an emulator with Android TV 11 (`system-images;android-30;android-tv;x86`), `adb reverse tcp:1350 tcp:1350` lets the app reach it. Build for it with `. ./env.sh; GRAMTV_ABI=x86 GRAMTV_SERVER=http://127.0.0.1:1350 ./gradlew assembleRelease`. `python3 try/remote.py emulator-5554 back:5.5 up ok` is a remote control for it, whose buttons can be held and pressed together, which `adb shell input` cannot do. The emulator's sound card is a poor clock: on a busy computer, episodes there run too fast.

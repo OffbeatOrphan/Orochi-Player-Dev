@@ -98,9 +98,7 @@ class FakePlayer : Player {
     override var positionMs = 0L
     override var durationMs: Long? = null
 
-    /** What plays, and what is loaded behind it. */
     var current: String? = null
-    var queued: String? = null
     var released = false
     var sound: SoundTrack? = null
     var subtitle: TextTrack? = null
@@ -114,17 +112,17 @@ class FakePlayer : Player {
         positionMs = 0
         durationMs = null
         moving = false
+        sound = null
+        subtitle = null
         if (url != null) opened += url
     }
 
-    override fun open(url: String) { queued = null; released = false; begin(url) }
-    override fun queue(url: String) { check(current != null && queued == null); queued = url }
-    override fun openQueued() { val next = checkNotNull(queued); queued = null; begin(next) }
+    override fun open(url: String) { released = false; begin(url) }
     override fun run() { checkNotNull(current); moving = true }
     override fun pause() { moving = false }
     override fun sound(track: SoundTrack) { sound = track }
     override fun subtitles(track: TextTrack?, shown: Boolean) { subtitle = track; subtitleShown = shown }
-    override fun stop() { queued = null; begin(null) }
+    override fun stop() { begin(null) }
     override fun release() { stop(); released = true }
 }
 

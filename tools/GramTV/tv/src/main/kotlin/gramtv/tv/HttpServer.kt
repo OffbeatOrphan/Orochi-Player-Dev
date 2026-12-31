@@ -55,17 +55,23 @@ class HttpServer(private val address: String, private val version: String, priva
         List(commands?.length() ?: 0) { i -> commands!!.getJSONObject(i).let { Command(it.getString("id"), it.getString("do")) } }
     }
 
-    private fun <T> call(what: String, body: Map<String, Any?>, answer: (Answer<T>) -> Unit, read: (JSONObject) -> T) = line.execute {
-        val said = try {
-            post(what, JSONObject(body.mapValues { it.value ?: JSONObject.NULL }).toString())?.let { json ->
-                Answer.Given(read(json), json.optJSONObject("settings")?.let(::settings))
-            } ?: Answer.Refused
-        } catch (_: IOException) {
-            Answer.Unreachable
-        } catch (_: JSONException) {
-            Answer.Unreachable
+    /** What was said before still gets there. After that nothing is said any more, and nothing answered. */
+    fun close() = line.shutdown()
+
+    private fun <T> call(what: String, body: Map<String, Any?>, answer: (Answer<T>) -> Unit, read: (JSONObject) -> T) {
+        if (line.isShutdown) return
+        line.execute {
+            val said = try {
+                post(what, JSONObject(body.mapValues { it.value ?: JSONObject.NULL }).toString())?.let { json ->
+                    Answer.Given(read(json), json.optJSONObject("settings")?.let(::settings))
+                } ?: Answer.Refused
+            } catch (_: IOException) {
+                Answer.Unreachable
+            } catch (_: JSONException) {
+                Answer.Unreachable
+            }
+            onOwnThread { answer(said) }
         }
-        onOwnThread { answer(said) }
     }
 
     /** Null when the server says no. */
@@ -101,8 +107,8 @@ class HttpServer(private val address: String, private val version: String, priva
             preferHearingImpaired = subtitles.optBoolean("preferHearingImpaired", usual.preferHearingImpaired),
             prepareMs = said.pause("prepareMs", usual.prepareMs),
             // These two may be zero: no break, no welcome.
-            upNextMs = said.optLong("upNextMs", usual.upNextMs).coerceIn(0, 300_000),
-            welcomeMs = said.optLong("welcomeMs", usual.welcomeMs).coerceIn(0, 300_000),
+            upNextMs = said.optLong("upNextMs", usual.upNextMs).coerceAtLeast(0),
+            welcomeMs = said.optLong("welcomeMs", usual.welcomeMs).coerceAtLeast(0),
             greeting = card.optString("greeting"),
             signature = card.optString("signature"),
             prewarmMs = said.pause("prewarmMs", usual.prewarmMs),
