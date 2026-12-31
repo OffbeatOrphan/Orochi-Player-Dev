@@ -135,6 +135,7 @@ test('a show is put on several days with a few clicks, the next one after it, an
   await page.click('Start at 11:00 AM instead');
   await page.click('Tue', '#panel');
   await page.click('Add to Monday, Wednesday, Thursday and Friday, 11:00 AM to 1:00 PM');
+  await page.shows('Added: The Lamp Makers, Monday, Wednesday, Thursday and Friday');
   await until(async () => (await schedule(h)).length === 9);
 
   await page.click('Undo');
@@ -756,7 +757,7 @@ test('the cards are saved as they are typed, and the TV gets them', { skip }, as
   assert.deepEqual((await h.next()).settings.card, { greeting: 'Good morning, Wilhelmina!', signature: '<i>The lamp shop</i>' });
   await page.click('Undo');
   await until(async () => (await h.next()).settings.upNextMs === 3 * MINUTE);
-  assert.equal(await page.run(`document.querySelector('[name=breakMinutes]').value`), '3');
+  await until(() => page.run(`document.querySelector('[name=breakMinutes]').value === '3'`));
 
   await page.open(`${h.url}/settings.html`);
   await until(() => page.run(`document.querySelector('[name=signature]')?.value === '<i>The lamp shop</i>'`));
