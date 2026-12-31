@@ -305,7 +305,7 @@ export function makePanel(place, week, on) {
 
 function tell(block) {
   const [words, kind] = lockWords(block);
-  if (!block.episodes.length) return [];
+  if (!block.episodes.length && block.lock !== 'nothing') return [];
   return [
     make(
       'details',

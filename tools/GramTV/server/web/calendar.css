@@ -793,3 +793,134 @@ progress::-moz-progress-bar {
 #needs a {
   color: var(--text);
 }
+
+/* Copying */
+dialog {
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  max-height: 86vh;
+  padding: 24px 28px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 20px;
+  background: var(--raised);
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.66);
+}
+
+dialog h2 {
+  margin: 0 48px 16px 0;
+}
+
+dialog form {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+
+dialog small {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.weeks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.weeks legend,
+.dates caption {
+  padding: 0 0 8px;
+  text-align: left;
+}
+
+.weeks .tick {
+  min-height: 36px;
+}
+
+.dates td {
+  padding: 4px 14px 4px 0;
+  vertical-align: top;
+}
+
+.dates .tick {
+  align-items: flex-start;
+  min-height: 44px;
+}
+
+.dates small {
+  display: block;
+}
+
+/* The month */
+.month {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.month th,
+.month td {
+  height: 116px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.month thead th {
+  height: auto;
+  border: 0;
+  color: var(--text-soft);
+}
+
+.month th:first-child {
+  width: 190px;
+}
+
+.month th p,
+.month li,
+.month td > p {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.month .buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.month .second-button {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.month .link {
+  min-height: 28px;
+  color: var(--text);
+}
+
+.month .today {
+  background: var(--raised);
+}
+
+.month .past,
+.month .other-month {
+  opacity: 0.5;
+}
+
+.month th .link,
+.month td .link {
+  padding: 0;
+  text-align: left;
+}

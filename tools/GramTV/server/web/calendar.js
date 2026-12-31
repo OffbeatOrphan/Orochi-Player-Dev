@@ -3,7 +3,7 @@ import { timesOf } from './block-words.js';
 import { intoFreeTime, proposeWeek, swapShow } from './build-week.js';
 import { weekBuilder } from './builder.js';
 import { makeChooser } from './chooser.js';
-import { openCopyDay, openCopyWeek } from './copy-form.js';
+import { copyDay, copyWeek } from './copy.js';
 import { addDays, addMonths, datesFrom, firstOfMonth, minutesOf, mondayOf, monthName, spanOf, timeAt, weekday, weekName } from './dates.js';
 import { dayGrid } from './day-grid.js';
 import { closed, hasJustClosed, opened } from './layers.js';
@@ -13,7 +13,7 @@ import { choices, dayName, get, icon, make, messageLine, onTheClock, post } from
 import { makePanel } from './panel.js';
 import { loadPlan, planNow, starButton } from './plan.js';
 import { posterCards } from './poster.js';
-import { loadNet, netRow, ringButton, turn } from './safety-net.js';
+import { loadNet, netRow, onNet, ringButton, turn } from './safety-net.js';
 import { say } from './said.js';
 
 /** By the name in the address, as `#week/2026-03-02`. `dates` are the first and the last that a view needs. */
@@ -110,8 +110,8 @@ const act = {
     proposal.blocks = swapShow(proposal.blocks, block, planNow().shows, proposal.isMixed);
     draw();
   },
-  copyDay: (date) => openCopyDay(date, last.today, copied),
-  copyWeek: (monday) => openCopyWeek(monday, last.today, copied),
+  copyDay: (date) => copyDay(date, last.today, copied),
+  copyWeek: (monday) => copyWeek(monday, last.today, copied),
   showDay: (date) => go('day', date),
   showWeek: (monday) => go('week', monday),
   lockIn: (from, to) => lockIn.start(from, to),
@@ -123,6 +123,8 @@ readAddress();
 refresh();
 loadPlan().catch(({ message }) => say(message, null, 'bad'));
 look();
+// A show of the net is one of the shelf.
+onNet(() => last && refresh());
 setInterval(() => document.hidden || look(), LOOK_AGAIN_MS);
 
 /** The safety net, and whether the TV can get its videos at all. */

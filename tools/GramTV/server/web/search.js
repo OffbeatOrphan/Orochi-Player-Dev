@@ -84,6 +84,9 @@ export function posterSearch({ box, place, around, pick, changed }) {
     else all[at + step]?.focus();
   }
 
+  // Somebody can have typed before this was there.
+  look(0);
+
   return {
     clear() {
       box.value = '';

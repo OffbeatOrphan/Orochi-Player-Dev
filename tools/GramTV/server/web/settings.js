@@ -69,7 +69,7 @@ function cardsPart() {
     make('label', {}, `${label}, 0 to ${limits.minutes} minutes`, make('input', { type: 'number', name, value: cards[name], min: 0, max: limits.minutes, step: 0.5, required: true }));
   const form = make(
     'form',
-    { onsubmit: (event) => event.preventDefault(), onchange: ({ target }) => target.reportValidity() && save() },
+    { onsubmit: (event) => event.preventDefault(), onchange: ({ target }) => target.reportValidity() && save(target) },
     text('morning', 'Greeting in the morning'),
     text('afternoon', 'Greeting in the afternoon'),
     text('evening', 'Greeting in the evening'),
@@ -80,12 +80,12 @@ function cardsPart() {
   const fields = Object.keys(cards).map((name) => form.elements[name]);
 
   /** All of the fields go together. Undo puts back those from before. */
-  async function save() {
+  async function save({ labels }) {
     const before = kept.cards;
     const now = Object.fromEntries(fields.map((field) => [field.name, field.type === 'number' ? field.valueAsNumber : field.value]));
     try {
       kept = await post('/api/cards', now);
-      say('The cards are saved.', async () => {
+      say(`Saved: ${labels[0].firstChild.textContent.toLowerCase()}.`, async () => {
         kept = await post('/api/cards', before);
         for (const field of fields) field.value = kept.cards[field.name];
       });

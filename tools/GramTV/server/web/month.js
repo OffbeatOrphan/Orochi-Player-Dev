@@ -34,7 +34,7 @@ export function monthTable({ date, blocks, today }, act) {
     const own = days.flatMap(on);
     const isOver = days[6] < today;
     const button = (what, text, onclick) =>
-      make('button', { type: 'button', id: `${what}-${monday}`, ariaLabel: `${text.replace('…', '')}: ${weekName(monday)}`, onclick }, text);
+      make('button', { type: 'button', className: 'second-button', id: `${what}-${monday}`, ariaLabel: `${text.replace('…', '')}: ${weekName(monday)}`, onclick }, text);
     const buttons = [];
     if (own.length) buttons.push(button('month-copy', 'Copy…', () => act.copyWeek(monday)));
     if (own.length && !isOver) buttons.push(button('month-lock', 'Lock In', () => act.lockIn(monday, days[6])));
@@ -44,7 +44,7 @@ export function monthTable({ date, blocks, today }, act) {
       make(
         'th',
         { scope: 'row' },
-        make('button', { type: 'button', className: 'plain', id: `week-${monday}`, onclick: () => act.showWeek(monday) }, weekName(monday)),
+        make('button', { type: 'button', className: 'link', id: `week-${monday}`, onclick: () => act.showWeek(monday) }, weekName(monday)),
         ...weekWords(days.filter((day) => on(day).length).length, own).map(([text, kind]) => make('p', { className: kind }, text)),
         make('div', { className: 'buttons' }, ...buttons),
       ),
@@ -61,7 +61,7 @@ export function monthTable({ date, blocks, today }, act) {
       { className: [day === today && 'today', day < today && 'past', day.slice(0, 7) !== month && 'other-month'].filter(Boolean).join(' ') },
       make(
         'button',
-        { type: 'button', className: 'plain', id: `month-day-${day}`, ariaLabel: `${weekday(day)}, ${dayOfMonth(day)}`, onclick: () => act.showDay(day) },
+        { type: 'button', className: 'link', id: `month-day-${day}`, ariaLabel: `${weekday(day)}, ${dayOfMonth(day)}`, onclick: () => act.showDay(day) },
         String(Number(day.slice(8))),
       ),
       make('span', { className: 'quiet' }, own.length ? ` ${Math.round(hours * 10) / 10} ${hours === 1 ? 'hour' : 'hours'}` : ''),

@@ -1,0 +1,492 @@
+// The page in a real browser: what the person who makes the schedule clicks and reads.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { browse, noBrowser } from './harness/browser.ts';
+import type { Page } from './harness/browser.ts';
+import { KEY } from './harness/hub.ts';
+import { FERRY, GARDEN, HARBOR, home, LAMPS, number, until } from './harness/index.ts';
+import type { Home, Json } from './harness/index.ts';
+import { StandInTv } from './harness/tv.ts';
+
+const skip = noBrowser;
+const TUESDAY = '2026-03-03';
+const MINUTE = 60_000;
+
+const count = (page: Page, selector: string): Promise<number> =>
+  page.run(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+
+/** Clicks what has no text of its own, once it is there. */
+const press = (page: Page, selector: string): Promise<unknown> =>
+  until(() =>
+    page.run(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      element?.click();
+      return element !== null;
+    })()`),
+  );
+
+/** Types in the search box, and leaves it to the page to search. */
+const type = (page: Page, words: string): Promise<unknown> =>
+  page.run(`{
+    const box = document.querySelector('#search');
+    box.focus();
+    box.value = ${JSON.stringify(words)};
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  }`);
+
+/** Clicks the poster of a show in the sheet that is open. */
+const poster = (page: Page, { id }: { id: string }): Promise<unknown> =>
+  until(() =>
+    page.run(`(() => {
+      const card = [...document.querySelectorAll('#found .card')].find((card) => card.dataset.id === '${id}' && card.offsetParent);
+      card?.click();
+      return card !== undefined;
+    })()`),
+  );
+
+async function key(page: Page, key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0): Promise<void> {
+  const text = key === 'Enter' ? '\r' : undefined;
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers, text });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers });
+}
+
+async function click(page: Page, x: number, y: number): Promise<void> {
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  }
+}
+
+/** A click of the real mouse in the middle of something: only that is a click beside something else. */
+async function mouse(page: Page, selector: string): Promise<void> {
+  const { x, y } = await until(() =>
+    page.run(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      element?.scrollIntoView({ block: 'center' });
+      const box = element?.getBoundingClientRect();
+      return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    })()`),
+  );
+  await click(page, x, y);
+}
+
+/** The schedule on the server, each block as `2026-03-03 09:00-10:00 Ferry Lane`. */
+async function schedule(h: Home): Promise<string[]> {
+  const { blocks } = (await h.get('/api/blocks')).body;
+  return blocks.map(({ date, start, end, show }: Json) => `${date} ${start}-${end} ${show}`);
+}
+
+const becomes = (h: Home, wanted: string[]): Promise<unknown> =>
+  until(async () => JSON.stringify(await schedule(h)) === JSON.stringify(wanted)).catch(async () =>
+    assert.deepEqual(await schedule(h), wanted),
+  );
+
+test('while somebody types, posters come; the keys walk them, and Enter takes the first', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  await page.shows('Nothing is on this week yet');
+  assert.equal(await page.run('document.activeElement.id'), 'search');
+  await type(page, 'e');
+  await until(async () => (await count(page, '#found .card')) >= 3);
+  // The space of a poster is kept before it comes, and the name stands there when none does.
+  assert.ok(await page.run(`document.querySelector('#found .poster').getBoundingClientRect().height > 200`));
+  await key(page, 'ArrowDown');
+  await key(page, 'ArrowRight');
+  assert.equal(await page.run(`[...document.querySelectorAll('#found .card')].indexOf(document.activeElement)`), 1);
+  await key(page, 'ArrowLeft');
+  await key(page, 'ArrowLeft');
+  assert.equal(await page.run('document.activeElement.id'), 'search');
+
+  await type(page, 'zzz');
+  await page.shows('Nothing found for “zzz”.');
+  // Enter waits for the answer to what was typed, not for what was found before.
+  await type(page, 'ferry');
+  await key(page, 'Enter', 'Enter', 13);
+  await page.shows('4 episodes of about 22 minutes');
+  assert.equal(await page.run(`document.querySelector('#panel h2').textContent`), 'Ferry Lane');
+  assert.equal(await page.run(`document.querySelector('#found').hidden`), true);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a show is put on several days with a few clicks, the next one after it, and a taken time offers a free one', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  await type(page, 'ferry');
+  await poster(page, FERRY);
+  await page.click('Weekdays', '#panel');
+  await page.click('2 hours', '#panel');
+  await page.shows('About 5 episodes, until 11:00 AM.');
+  assert.equal(await count(page, '.ghost'), 5);
+  await page.click('Add to Monday to Friday, 9:00 AM to 11:00 AM');
+  await page.shows('Added: Ferry Lane, Monday to Friday, 9:00 to 11:00 AM.');
+  const days = ['02', '03', '04', '05', '06'].map((day) => `2026-03-${day} 09:00-11:00 Ferry Lane`);
+  await becomes(h, days);
+
+  // The days and the length are those of the last show, and the time is the first free one.
+  await type(page, 'lamp');
+  await key(page, 'Enter', 'Enter', 13);
+  await until(() => page.run(`document.querySelector('#panel .main-button').textContent === 'Add to Monday to Friday, 11:00 AM to 1:00 PM'`));
+  await page.fill('start', '10:00');
+  await page.shows('Ferry Lane is on then: Monday, 9:00 to 11:00 AM.');
+  await page.click(/^Add to/, '#panel');
+  assert.equal((await schedule(h)).length, 5);
+  await page.click('Start at 11:00 AM instead');
+  await page.click('Tue', '#panel');
+  await page.click('Add to Monday, Wednesday, Thursday and Friday, 11:00 AM to 1:00 PM');
+  await until(async () => (await schedule(h)).length === 9);
+
+  await page.click('Undo');
+  await becomes(h, days);
+  // Ctrl+Z goes on from there.
+  await page.shows('Undone.');
+  await key(page, 'z', 'KeyZ', 90, 2);
+  await becomes(h, []);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a click on a free time asks only for the show, and with a show picked every click puts it there', { skip }, async (t) => {
+  const h = await home(t);
+  await h.block(LAMPS, TUESDAY, '11:00-12:00');
+  const page = await browse(t, h.url);
+  await press(page, `[data-date="${TUESDAY}"] [title="Put a show here, at 10:30 AM"]`);
+  await page.shows('What is on Tuesday at 10:30 AM?');
+  await poster(page, LAMPS);
+  // Only as long as there is room.
+  await becomes(h, [`${TUESDAY} 10:30-11:00 The Lamp Makers`, `${TUESDAY} 11:00-12:00 The Lamp Makers`]);
+
+  await type(page, 'ferry');
+  await poster(page, FERRY);
+  await page.shows('Or click in the week, as often as you like.');
+  await mouse(page, `[data-date="2026-03-04"] [title="Put a show here, at 9:00 AM"]`);
+  await until(async () => (await schedule(h)).length === 3);
+  await mouse(page, `[data-date="2026-03-05"] [title="Put a show here, at 9:00 AM"]`);
+  await becomes(h, [
+    `${TUESDAY} 10:30-11:00 The Lamp Makers`,
+    `${TUESDAY} 11:00-12:00 The Lamp Makers`,
+    '2026-03-04 09:00-10:00 Ferry Lane',
+    '2026-03-05 09:00-10:00 Ferry Lane',
+  ]);
+  assert.equal(await page.run(`document.querySelector('#panel').hidden`), false);
+  await key(page, 'Escape', 'Escape', 27);
+  assert.equal(await page.run(`document.querySelector('#panel').hidden`), true);
+  assert.deepEqual(page.errors, []);
+});
+
+test('everything about a block counts at once, on its day or on all days that are the same', { skip }, async (t) => {
+  const h = await home(t);
+  const block = await h.block(FERRY, TUESDAY, '12:00-13:00');
+  await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  const page = await browse(t, h.url);
+  await press(page, `#block-${block.id}`);
+  await page.shows('Not locked in');
+  await page.click('Thu', '#panel');
+  await becomes(h, [`${TUESDAY} 09:00-10:00 The Lamp Makers`, `${TUESDAY} 12:00-13:00 Ferry Lane`, '2026-03-05 12:00-13:00 Ferry Lane']);
+  await page.click('All 2 days', '#panel');
+  await page.click('2 hours', '#panel');
+  await becomes(h, [`${TUESDAY} 09:00-10:00 The Lamp Makers`, `${TUESDAY} 12:00-14:00 Ferry Lane`, '2026-03-05 12:00-14:00 Ferry Lane']);
+
+  await page.click('Only Tuesday', '#panel');
+  await page.fill('start', '09:30');
+  await page.shows('The Lamp Makers is on then: Tuesday, 9:00 to 10:00 AM.');
+  await page.click('Start at 10:00 AM instead');
+  await becomes(h, [`${TUESDAY} 09:00-10:00 The Lamp Makers`, `${TUESDAY} 10:00-12:00 Ferry Lane`, '2026-03-05 12:00-14:00 Ferry Lane']);
+  await page.click('Must-watch', '#panel');
+  await until(async () => (await h.get('/api/blocks')).body.blocks[1].mustSee === true);
+
+  await page.click('Another show', '#panel');
+  await page.shows('What is on instead of Ferry Lane?');
+  await type(page, 'garden');
+  await poster(page, GARDEN);
+  await page.shows('Garden Hour is on instead of Ferry Lane.');
+  await until(async () => (await schedule(h))[1] === `${TUESDAY} 10:00-12:00 Garden Hour`);
+
+  await press(page, `#block-${block.id}`);
+  await page.click('Take it off', '#panel');
+  await page.shows('Taken off: Garden Hour, Tuesday.');
+  await until(async () => (await schedule(h)).length === 2);
+  await page.click('Undo');
+  await until(async () => (await schedule(h)).length === 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test('what opened closes with Esc, with its X and with a click beside it, which does nothing else', { skip }, async (t) => {
+  const h = await home(t);
+  const block = await h.block(FERRY, TUESDAY, '12:00-13:00');
+  const page = await browse(t, h.url);
+  const isOpen = (id: string) => page.run(`!document.querySelector('${id}').hidden`);
+  const free = `[data-date="2026-03-05"] [title="Put a show here, at 3:00 PM"]`;
+  const panel = () => press(page, `#block-${block.id}`);
+
+  await panel();
+  await until(() => isOpen('#panel'));
+  await mouse(page, free);
+  assert.equal(await isOpen('#panel'), false);
+  assert.equal(await isOpen('#found'), false);
+  await mouse(page, free);
+  await until(() => isOpen('#found'));
+  // Beside the sheet, in the dark.
+  await click(page, 6, 600);
+  assert.equal(await isOpen('#found'), false);
+  await type(page, 'lamp');
+  await until(() => isOpen('#found'));
+  await key(page, 'Escape', 'Escape', 27);
+  assert.equal(await isOpen('#found'), false);
+  assert.equal(await page.run(`document.querySelector('#search').value`), '');
+  await panel();
+  await press(page, '#panel .close');
+  assert.equal(await isOpen('#panel'), false);
+  assert.equal((await schedule(h)).length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Build my week: from an empty page to a full week, and the same shows are there the next time', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  await page.click('Build my week', '#schedule');
+  await page.shows('Pick the shows for the week');
+  await page.shows('No safety net yet');
+  for (const [words, show] of [['ferry', FERRY], ['lamp', LAMPS], ['garden', GARDEN], ['harbor', HARBOR]] as const) {
+    await type(page, words);
+    await poster(page, show);
+    await until(async () => (await count(page, `#clock-${show.id}`)) === 1);
+  }
+  await press(page, `#clock-${FERRY.id}`);
+  await until(() =>
+    page.run(`(() => {
+      const time = document.querySelector('#time-${FERRY.id}');
+      if (time) { time.value = '18:00'; time.dispatchEvent(new Event('change')); }
+      return time !== null;
+    })()`),
+  );
+  await press(page, `#star-${HARBOR.id}`);
+  await press(page, `#ring-${LAMPS.id}`);
+  await page.shows('The Lamp Makers is in the safety net.');
+  assert.ok(!(await page.text()).includes('No safety net yet'));
+
+  await page.click('Show me the week');
+  await page.shows('How about this week?');
+  const proposed = (): Promise<string[]> =>
+    page.run(`[...document.querySelectorAll('[data-date="${TUESDAY}"] .proposed button')].map(({ title }) => title.split('.')[0])`);
+  assert.ok((await proposed()).includes('Ferry Lane, 6:00 to 7:00 PM'), (await proposed()).join('\n'));
+  assert.deepEqual(await schedule(h), []);
+  const before = JSON.stringify(await proposed());
+  await until(async () => {
+    await page.click('Shuffle');
+    return JSON.stringify(await proposed()) !== before;
+  });
+  // A click on a show puts another one there, on all days.
+  const [first] = await proposed();
+  await press(page, `[data-date="${TUESDAY}"] .proposed button`);
+  await until(async () => (await proposed())[0] !== first);
+
+  const wanted = await proposed();
+  await page.click('Put it on the schedule');
+  await page.shows('Your week is on the schedule');
+  const { blocks } = (await h.get('/api/blocks')).body;
+  assert.equal(blocks.length, 7 * wanted.length);
+  const mustWatch = blocks.filter(({ mustSee }: Json) => mustSee);
+  assert.deepEqual(new Set(mustWatch.map(({ show, start }: Json) => `${show} ${start}`)), new Set(['Ferry Lane 18:00']));
+  assert.equal(mustWatch.length, 7);
+
+  // The next week begins with the same shows, and goes only where it is free.
+  await h.block(GARDEN, '2026-03-10', '12:00-13:00');
+  await page.open(h.url);
+  await page.shows('March 2 to 8');
+  await press(page, '#after');
+  await page.shows('March 9 to 15');
+  await page.click('Build my week', '.top-bar');
+  await until(async () => (await count(page, '.tray li')) === 4);
+  await page.click('Show me the week');
+  await page.shows('Replace what is on this week');
+  await page.click('Put it on the schedule');
+  await until(async () => (await schedule(h)).filter((block) => block.startsWith('2026-03-10')).length > 5);
+  assert.ok((await schedule(h)).includes('2026-03-10 12:00-13:00 Garden Hour'));
+  assert.deepEqual(page.errors, []);
+});
+
+test('the safety net is a life ring on a poster, or a poster that is added to its row', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  const net = async () => (await h.get('/api/settings')).body.safetyNet.map(({ name }: Json) => name);
+  await page.shows('Pick a show that plays when nothing is scheduled');
+  await press(page, '.add-poster');
+  await page.shows('Pick a show for the safety net');
+  await type(page, 'harbor');
+  await poster(page, HARBOR);
+  await page.shows('More are better: they take turns, and if one does not play, the next one steps in.');
+  assert.deepEqual(await net(), ['Harbor Nights']);
+  await type(page, 'ferry');
+  await press(page, `#found .ring[data-id="${FERRY.id}"]`);
+  await until(async () => (await net()).length === 2);
+  await key(page, 'Escape', 'Escape', 27);
+  await press(page, `[aria-label="Take Harbor Nights out of the safety net"]`);
+  await page.shows('Harbor Nights is out of the safety net.');
+  assert.deepEqual(await net(), ['Ferry Lane']);
+  await page.click('Undo');
+  await until(async () => (await net()).length === 2);
+  // A star and a life ring say what they do, each its own.
+  await until(async () => (await count(page, '#shelf .star')) === 2);
+  const titles = await page.run(`['.star', '.ring'].map((mark) => document.querySelector('#shelf ' + mark).title)`);
+  assert.match(titles[0], /^Favorite: /);
+  assert.match(titles[1], /^Safety net: /);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a day or a week is copied over what is there, and Undo brings that back', { skip }, async (t) => {
+  const h = await home(t);
+  await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  await h.block(FERRY, '2026-03-04', '20:00-21:00');
+  const page = await browse(t, h.url);
+  const before = await schedule(h);
+
+  await press(page, `#copy-${TUESDAY}`);
+  await press(page, 'dialog input[value="2026-03-04"]');
+  await press(page, 'dialog input[value="2026-03-05"]');
+  await page.click('Copy', 'dialog');
+  await page.shows('Copied to Wednesday, March 4 and Thursday, March 5. 1 block there went.');
+  await becomes(h, [TUESDAY, '2026-03-04', '2026-03-05'].map((date) => `${date} 09:00-10:00 The Lamp Makers`));
+  await page.click('Undo');
+  await becomes(h, before);
+
+  // The next week is ticked already.
+  await page.click('Copy week…');
+  await press(page, 'dialog input[value="2026-03-16"]');
+  await page.click('Copy', 'dialog');
+  await page.shows('Copied to the week of March 9 to 15 and the week of March 16 to 22.');
+  assert.equal((await schedule(h)).length, 6);
+  // It closes with a click beside it.
+  await page.click('Copy week…');
+  await until(async () => (await count(page, 'dialog input')) > 0);
+  await click(page, 6, 600);
+  await until(async () => (await count(page, 'dialog')) === 0);
+
+  await page.click('Month');
+  await page.shows('March 2026');
+  await page.shows('2 of 7 days filled');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Lock In on the page tells how far it is, and marks what is there and what is not', { skip }, async (t) => {
+  const h = await home(t, { checkPauseMs: 600_000, retryMs: 20 });
+  await h.connect();
+  for (const episode of [1, 2, 3, 4]) h.hub.episode(`tt0000002:1:${episode}`, 'empty');
+  await h.block(LAMPS, TUESDAY, '09:00-10:00');
+  await h.block(FERRY, TUESDAY, '22:00-01:00');
+  const page = await browse(t, h.url);
+  await page.shows('Until 1:00 AM: Ferry Lane');
+  await page.shows('Makes sure every episode can play.');
+  await page.click('Lock In');
+  // An hour has 3 episodes and three hours have 8.
+  await page.shows('of 11 episodes are ready.');
+  assert.equal((await h.post('/api/lock-in/pace', { pauseSeconds: 0 })).status, 200);
+  await until(async () => (await count(page, '.block.nothing .lock.bad')) === 1, 20);
+  await until(async () => (await count(page, '.block.locked .lock.good')) === 1);
+  await page.shows('1 block has nothing that plays.');
+  await press(page, '.block.nothing button');
+  await page.shows('Nothing to play');
+  await press(page, '#panel .close');
+  await page.click('Day');
+  await press(page, '#after');
+  await page.shows('Season 1, episode 1: The Lamp Makers 1x1');
+  assert.deepEqual(page.errors, []);
+});
+
+test('from the page alone: the link, a show, and then the TV plays it', { skip }, async (t) => {
+  const h = await home(t);
+  const page = await browse(t, h.url);
+  await page.shows('Nothing can play yet: the install link of Codename: Kaiju is missing.');
+  await page.open(`${h.url}/settings.html`);
+  await page.shows('No install link yet.');
+  await page.fill('link', 'hello');
+  await page.click('Use this link');
+  await page.shows('That is not an install link.');
+  await page.fill('link', h.hub.link);
+  await page.click('Use this link');
+  // The stand-in is on this very computer, where the TV could not reach it.
+  await page.shows(`${h.hub.host} works only on the server itself.`);
+  assert.ok(!(await page.run('document.documentElement.outerHTML')).includes(KEY));
+
+  await page.open(h.url);
+  await press(page, '[data-date="2026-03-02"] [title="Put a show here, at 9:00 AM"]');
+  await type(page, 'lamp');
+  await poster(page, LAMPS);
+  await becomes(h, ['2026-03-02 09:00-10:00 The Lamp Makers']);
+  await h.restartServer();
+  await page.open(h.url);
+  await until(async () => (await count(page, '.block')) === 1);
+  assert.ok(!(await page.text()).includes('Nothing can play yet'));
+  h.at('2026-03-02 09:00');
+  assert.equal(number(await h.play(null, true)), '1x1');
+  assert.deepEqual(page.errors, []);
+});
+
+test('the bar follows the TV by itself, and its three buttons reach it', { skip }, async (t) => {
+  const MONDAY = '2026-03-02';
+  const h = await home(t, { heartbeatMs: 100 });
+  await h.connect();
+  await h.safetyNet(HARBOR, GARDEN);
+  await h.block(LAMPS, MONDAY, '09:00-12:00');
+  h.at(`${MONDAY} 09:10`);
+  const page = await browse(t, h.url);
+  await page.shows('The TV has not said anything yet.');
+
+  const tv = new StandInTv(h);
+  t.after(() => tv.turnOff());
+  tv.turnOn();
+  await page.shows('The Lamp Makers, season 1, episode 1: The Lamp Makers 1x1');
+  await tv.reaches(12 * MINUTE);
+  await page.shows('12 of 30 minutes.');
+  await page.click('Skip this episode');
+  await page.shows('The Lamp Makers, season 1, episode 2');
+
+  await page.click('Turn subtitles off');
+  await until(() => !tv.subtitlesOn);
+  await page.click('Turn subtitles on');
+  await until(() => tv.subtitlesOn);
+
+  await page.click('Go to what is on now');
+  await page.shows('The TV has the right show already.');
+  await h.block(FERRY, MONDAY, '12:00-13:00');
+  // The TV plays past the end of the block, and somebody wants the next show at once.
+  h.at(`${MONDAY} 12:01`);
+  // For the server the TV was away in the hours that the clock jumped over.
+  await until(async () => (await h.now()).tv.since?.time === '12:01');
+  await page.click('Go to what is on now');
+  await until(() => tv.playing?.show === 'Ferry Lane');
+  await page.shows('Ferry Lane, season 1, episode 1');
+
+  await tv.over('the picture stood still');
+  await page.click('1 problem');
+  await page.shows('12:01 PM: Ferry Lane, season 1, episode 1. The picture stood still.');
+  await key(page, 'Escape', 'Escape', 27);
+  assert.ok(!(await page.text()).includes('The picture stood still.'));
+
+  await tv.turnOff();
+  h.at('2026-03-03 07:00');
+  await page.shows('The TV has been off since Monday, March 2, 12:01 PM.');
+  assert.ok(!(await page.text()).includes('Skip this episode'));
+  await h.stopServer();
+  await page.shows('GramTV’s server did not answer.');
+  assert.deepEqual(page.errors, []);
+});
+
+test('the cards are saved as they are typed, and the TV gets them', { skip }, async (t) => {
+  const h = await home(t);
+  await h.connect();
+  const page = await browse(t, `${h.url}/settings.html`);
+  await page.fill('morning', 'Good morning, Wilhelmina!');
+  await page.shows('Saved: greeting in the morning.');
+  await page.fill('signature', '<i>The lamp shop</i>');
+  await until(async () => (await h.next()).settings.card.signature !== '');
+  await page.fill('breakMinutes', '0');
+  await page.shows('Saved: break between two episodes, 0 to 5 minutes.');
+  assert.equal((await h.next()).settings.upNextMs, 0);
+  assert.deepEqual((await h.next()).settings.card, { greeting: 'Good morning, Wilhelmina!', signature: '<i>The lamp shop</i>' });
+  await page.click('Undo');
+  await until(async () => (await h.next()).settings.upNextMs === 3 * MINUTE);
+  assert.equal(await page.run(`document.querySelector('[name=breakMinutes]').value`), '3');
+
+  await page.open(`${h.url}/settings.html`);
+  await until(() => page.run(`document.querySelector('[name=signature]')?.value === '<i>The lamp shop</i>'`));
+  assert.deepEqual(page.errors, []);
+});
