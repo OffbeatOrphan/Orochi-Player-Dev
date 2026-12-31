@@ -109,7 +109,9 @@ SAID="$(on_tv install -r "$APK" 2>&1)" || {
 on_tv shell cmd package compile -m speed -f gramtv.tv > /dev/null
 # No "app has stopped" window, whatever stops. To undo: settings delete global hide_error_dialogs
 on_tv shell settings put global hide_error_dialogs 1
+# So that it may come back to the front when the TV is turned off while something else is open.
+on_tv shell appops set gramtv.tv SYSTEM_ALERT_WINDOW allow
 [ "$WANTED" = --home ] && make_home
 # Opened as the Home button does it. In another way Android would keep it apart, and the Home button would open a second one.
-on_tv shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -p gramtv.tv > /dev/null
+on_tv shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -p gramtv.tv > /dev/null 2>&1
 echo "GramTV $VERSION is on the TV and runs."
