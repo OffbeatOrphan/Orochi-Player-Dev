@@ -185,7 +185,7 @@ test('while Codename: Kaiju is away nothing is flagged, and Lock In goes on once
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2']);
 });
 
-test('that there is something to play is kept for 14 days, so that a copied week costs only what is new', async (t) => {
+test('that there is something to play is remembered for good, so that a copied week costs only what is new', async (t) => {
   const h = await ready(t);
   h.hub.episode('tt0000002:1:4', 'empty');
   await h.block(FERRY, MONDAY, '09:00-10:00');
@@ -198,28 +198,27 @@ test('that there is something to play is kept for 14 days, so that a copied week
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'locked 1x1 1x2 1x3']);
   assert.equal(h.hub.asked.length, 4);
 
-  h.at('2026-03-17 08:00');
-  await h.block(FERRY, '2026-03-17', '09:00-10:00');
-  await lockedIn(h, '2026-03-17', '2026-03-17');
-  assert.equal(h.hub.asked.length, 7);
+  h.at('2027-03-17 08:00');
+  await h.block(FERRY, '2027-03-17', '09:00-10:00');
+  await lockedIn(h, '2027-03-17', '2027-03-17');
+  assert.equal(h.hub.asked.length, 4);
 });
 
-test('that there is nothing to play is believed for 1 day, also in a block that is not locked and by the TV', async (t) => {
+test('that there is nothing to play is remembered for good, also in a block that is not locked and by the TV', async (t) => {
   const h = await ready(t);
   h.hub.episode('tt0000001:1:1', 'empty');
   await h.block(LAMPS, MONDAY, '20:00-20:20');
-  const open = await h.block(LAMPS, WEDNESDAY, '09:00-09:20');
+  const open = await h.block(LAMPS, '2026-03-17', '09:00-09:20');
   await lockedIn(h, MONDAY, MONDAY);
   await h.post('/api/blocks/remove', { id: (await h.get('/api/blocks')).body.blocks[0].id });
   assert.deepEqual(await blocks(h), ['open 2x1']);
   h.hub.episode('tt0000001:1:1', 'plays');
-  h.at(`${TUESDAY} 07:59`);
+  await h.restartServer();
+  h.at('2026-03-17 08:00');
   assert.deepEqual(await blocks(h), ['open 2x1']);
-  h.at(`${TUESDAY} 08:00`);
-  assert.deepEqual(await blocks(h), ['open 1x1?']);
-  h.at(`${WEDNESDAY} 09:00`);
+  h.at('2026-03-17 09:00');
   const play = await h.play();
-  assert.deepEqual([play.show, number(play), open.date], [LAMPS.name, '1x1', WEDNESDAY]);
+  assert.deepEqual([play.show, number(play), open.date], [LAMPS.name, '2x1', '2026-03-17']);
 });
 
 test('an empty answer to the TV itself keeps an episode out of nothing but its turn', async (t) => {
@@ -310,11 +309,11 @@ test('a season whose first episode has nothing is passed over, a good one after 
   assert.equal(askedOf(h), '1:1 2:1 2:2 2:3 3:1 3:2 3:3 3:4 1:2');
   assert.deepEqual(await blocks(h), ['locked 2x1 3x1 3x2 3x3 3x4 2x1 3x1']);
 
-  // A block after it goes on with what was found. A day later, what had nothing has its turn again.
+  // A block after it goes on with what was found, and what had nothing is not asked for again.
   await h.block(MILL, WEDNESDAY, '09:00-10:00');
   assert.equal((await blocks(h))[1], 'open 3x2 3x3 3x4');
   h.at(`${TUESDAY} 12:00`);
-  assert.equal((await blocks(h))[1], 'open 1x1? 1x2? 1x3?');
+  assert.equal((await blocks(h))[1], 'open 2x1 3x1 3x2');
 });
 
 test('a show whose seasons have nothing goes behind the others, and the page says what is looked for', async (t) => {
@@ -360,17 +359,17 @@ test('a flagged block is looked at again by itself, after an hour and then once 
     assert.equal(askedOf(h), asked, when);
   };
   await lockedIn(h);
-  let asked = '1:1 2:1 1:2 2:2';
+  let asked = '1:1 2:1';
   await looked(`${MONDAY} 08:59`, { date: MONDAY, time: '09:00' }, asked);
   await h.restartServer();
   // First those it passed over.
-  asked += ' 1:3 1:4 1:5 1:6 1:7 1:8 1:9 2:3 2:4 2:5';
+  asked += ' 1:2 1:3 1:4 1:5 1:6 1:7 1:8 1:9 2:2 2:3';
   await looked(`${MONDAY} 09:00`, { date: TUESDAY, time: '09:00' }, asked);
   await looked(`${TUESDAY} 08:59`, { date: TUESDAY, time: '09:00' }, asked);
   // Then those whose answer is the oldest.
-  asked += ' 1:1 1:2 1:3 1:4 2:1 2:2 2:6 2:7 2:8 2:9';
+  asked += ' 1:1 1:2 1:3 2:1 2:4 2:5 2:6 2:7 2:8 2:9';
   await looked(`${TUESDAY} 09:00`, { date: WEDNESDAY, time: '09:00' }, asked);
-  asked += ' 1:1 1:2 1:5 1:6 1:7 1:8 1:9 2:3 2:4 2:5';
+  asked += ' 1:1 1:2 1:4 1:5 1:6 1:7 1:8 1:9 2:2 2:3';
   await looked(`${WEDNESDAY} 09:00`, { date: '2026-03-05', time: '09:00' }, asked);
 
   // Once the block is over nobody looks any more. The queue is in order, so a look would come before this check.
@@ -483,8 +482,10 @@ test('the time that is left counts how long the checks took and the rests betwee
     ['plays', 1, 3 * (60_000 + 5_000)],
     ['empty', 0, 4 * (60_000 + 10_000)],
   ] as const) {
+    const show = { ...HARBOR, seasons: [4, 4] };
     const h = await home(t);
     await h.connect();
+    h.titles.show(show);
     h.hub.episode(`${HARBOR.id}:1:1`, does);
     await h.block(HARBOR, TUESDAY, '09:00-10:20');
     const open = h.hub.hold(`${HARBOR.id}:1:1`);

@@ -1,11 +1,11 @@
 // Lock In: checks in the background that Codename: Kaiju has something to play for a schedule, like somebody who presses
 // play on one episode after the other. With a rest after each, as a check costs searches at the indexers, and those
-// refuse when they are asked too fast. The Hub then says that there is nothing, so that is never believed for long.
+// refuse when they are asked too fast. The Hub then says that there is nothing, so a show without anything is looked at again.
 import { isDeepStrictEqual } from 'node:util';
 
 import type { Clock } from './clock.ts';
 import type { Hub, HubEpisode, HubProblem } from './hub.ts';
-import { ahead, checkKey, endsAt, hasNothing, isFresh } from './schedule.ts';
+import { ahead, checkKey, endsAt, hasNothing } from './schedule.ts';
 import type { Ahead, Block, Check } from './schedule.ts';
 import type { State, Store } from './store.ts';
 
@@ -59,8 +59,6 @@ export class LockIn {
   readonly #slow = new Map<string, { until: number; wait: number }>();
   /** How long the newest checks took, and how often the rest was that came after each. */
   #took: { ms: number; rests: number }[] = [];
-  /** How many episodes in a row had nothing, by show. */
-  readonly #empty = new Map<string, number>();
   #asks: HubEpisode | null = null;
 
   constructor(store: Store, clock: Clock, hub: Hub) {
@@ -111,7 +109,6 @@ export class LockIn {
       this.#slow.set(key, { until: now + wait, wait });
     } else if (typeof available === 'boolean') {
       this.#slow.delete(key);
-      this.#empty.set(episode.showId, available ? 0 : (this.#empty.get(episode.showId) ?? 0) + 1);
       this.#store.note((state) => record(state, episode, available, now));
     }
     return available;
@@ -211,7 +208,7 @@ export class LockIn {
       }
       if (undecided.has(block.showId)) continue;
       const planned = episodes.map(({ season, episode, title }) => ({ season, episode, title, used: false }));
-      done.push({ ...block, lock: { episodes: planned, nothing: hasNothing(state, block.showId, now) } });
+      done.push({ ...block, lock: { episodes: planned, nothing: hasNothing(state, block.showId) } });
     }
     if (done.length) {
       this.#store.note((state) => {
@@ -220,8 +217,8 @@ export class LockIn {
     }
     this.#planLooks(now);
     // The more a show has had nothing, the further it goes behind the others: a long search holds nobody up.
-    const empty = ({ showId }: HubEpisode) => this.#empty.get(showId) ?? 0;
-    return candidates.sort((a, b) => empty(a) - empty(b))[0] ?? null;
+    const luck = new Map(candidates.map(({ showId }) => [showId, emptyInARow(state, showId)]));
+    return candidates.sort((a, b) => luck.get(a.showId)! - luck.get(b.showId)!)[0] ?? null;
   }
 
   /** A show that was just flagged has its first look in an hour, and one without a block to come has none any more. */
@@ -236,6 +233,13 @@ export class LockIn {
     }
     if (!isDeepStrictEqual(looks, old)) this.#store.note((state) => (state.lockIn.looks = looks));
   }
+}
+
+/** How many answers about a show were empty since the last one that was not. */
+function emptyInARow({ lockIn }: State, showId: string): number {
+  const checks = Object.entries(lockIn.checks).filter(([key]) => key.startsWith(`${showId}:`));
+  const lucky = Math.max(0, ...checks.map(([, { available, at }]) => (available ? at : 0)));
+  return checks.filter(([, { available, at }]) => !available && at >= lucky).length;
 }
 
 /** The blocks to come whose show had nothing at all. */
@@ -257,7 +261,7 @@ function open(state: State, ids: string[], isRunning: boolean, now: number, wait
     delete lockIn.looks[showId];
     const keys = longestNotAsked(state, showId);
     // Something can have turned up since, for another block.
-    if (keys.some((key) => lockIn.checks[key]?.available && isFresh(lockIn.checks[key], now))) continue;
+    if (keys.some((key) => lockIn.checks[key]?.available)) continue;
     const asks = keys.slice(0, LOOKS_AT);
     for (const key of asks) delete lockIn.checks[key];
     lockIn.looks[showId] = { at: now + wait, asks };
@@ -277,7 +281,5 @@ export function isWaiting(state: State, block: Block, now: number): boolean {
 
 function record({ lockIn }: State, episode: HubEpisode, available: boolean, now: number): void {
   if (available) delete lockIn.looks[episode.showId];
-  // A show that had nothing keeps its old answers: they say whose turn it is in its next look.
-  const kept = Object.entries(lockIn.checks).filter(([key, check]) => isFresh(check, now) || lockIn.looks[key.split(':')[0]!]);
-  lockIn.checks = { ...Object.fromEntries(kept), [checkKey(episode.showId, episode)]: { available, at: now } };
+  lockIn.checks[checkKey(episode.showId, episode)] = { available, at: now };
 }

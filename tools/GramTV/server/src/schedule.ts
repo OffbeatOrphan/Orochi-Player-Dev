@@ -35,22 +35,16 @@ export interface Planned extends Episode {
   used: boolean;
 }
 
-/** An answer of Codename: Kaiju about an episode, and when it came. */
+/** An answer of Codename: Kaiju about an episode, and when it came. It is remembered for good, so that nothing is searched twice. */
 export interface Check {
   available: boolean;
   at: number;
 }
 
-const DAY = 24 * 60 * 60_000;
 /** After so many episodes in a row with nothing to play, the rest of their season is passed over. */
 const MOST_NOTHING = 2;
 /** How long a block that is over can still be copied. */
 const DAYS_KEPT = 365;
-
-/** Whether an answer still counts. An empty one can also mean that the indexers were asked too fast. */
-export function isFresh({ available, at }: Check, now: number): boolean {
-  return now - at < (available ? 14 * DAY : DAY);
-}
 
 /** What fills the screen for now: a show, in its block or outside of any. */
 export interface Turn {
@@ -123,7 +117,7 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
   const blocks = state.blocks.filter((block) => endsAt(block) > now).sort((a, b) => startsAt(a) - startsAt(b));
   for (const block of blocks) {
     const { id, showId, lock } = block;
-    if (!offers.has(showId)) offers.set(showId, onOffer(state, showId, now));
+    if (!offers.has(showId)) offers.set(showId, onOffer(state, showId));
     const planned: Planned[] =
       lock?.episodes ??
       take(following(state, showId, pointers[showId], offers.get(showId)!), episodesIn(state, block, now)).map((episode) => ({
@@ -137,7 +131,7 @@ export function ahead(state: State, now: number): Map<string, Ahead[]> {
       id,
       planned.map((episode) => ({
         ...episode,
-        checked: lock !== undefined || known(state, showId, episode, now) === true,
+        checked: lock !== undefined || known(state, showId, episode) === true,
       })),
     );
   }
@@ -229,7 +223,7 @@ export function copy(state: State, from: string, days: number, to: string[], now
  * The episode a turn goes on with, `null` when its show has none: in a locked block the next one of those, else the one
  * the show's pointer is at, or the next one after it that is on offer. When none is, it is the pointer's all the same.
  */
-export function nextEpisode(state: State, turn: Turn, now: number): Episode | null {
+export function nextEpisode(state: State, turn: Turn): Episode | null {
   const planned = blockOf(state, turn)?.lock?.episodes.find(({ used }) => !used);
   if (planned) {
     const { season, episode, title } = planned;
@@ -237,7 +231,7 @@ export function nextEpisode(state: State, turn: Turn, now: number): Episode | nu
   }
   const { showId } = turn;
   const pointer = state.pointers[showId];
-  const offer = onOffer(state, showId, now);
+  const offer = onOffer(state, showId);
   return following(state, showId, pointer, offer).next().value ?? everything(state, showId, pointer).next().value ?? null;
 }
 
@@ -267,41 +261,42 @@ export function checkKey(showId: string, { season, episode }: EpisodeNumber): st
   return `${showId}:${season}:${episode}`;
 }
 
-/** Whether there is something to play for an episode, as far as a check of the last days found out. */
-function known(state: State, showId: string, episode: EpisodeNumber, now: number): boolean | undefined {
-  const check = state.lockIn.checks[checkKey(showId, episode)];
-  return check && isFresh(check, now) ? check.available : undefined;
+/** Whether there is something to play for an episode, as far as a check found out. */
+function known(state: State, showId: string, episode: EpisodeNumber): boolean | undefined {
+  return state.lockIn.checks[checkKey(showId, episode)]?.available;
 }
 
 /** Whether the search through a show ended without anything to play. */
-export function hasNothing(state: State, showId: string, now: number): boolean {
-  return onOffer(state, showId, now).size === 0;
+export function hasNothing(state: State, showId: string): boolean {
+  return onOffer(state, showId).size === 0;
 }
 
 /**
  * The episodes a show goes on with, as far as is known: those that have something to play, and those to be asked for next.
  *
- * A season whose first episode has nothing is passed over at once, and one that had something after 2 in a row with nothing:
+ * A season whose first episode has nothing is passed over at once, and one that had something, or is the only one, after 2 in a
+ * row with nothing:
  * the next season has its turn. Once each season
- * was, a second round goes on in each behind that place, and so on. From the second on, a round that found nothing ends the search. While a
+ * was, a second round goes on in each behind that place, and so on. A round that found nothing ends the search. While a
  * show has nothing at all, only the episodes of its newest look are asked for.
  */
-function onOffer(state: State, showId: string, now: number): Set<Episode> {
+function onOffer(state: State, showId: string): Set<Episode> {
   /** Each with the round that comes to it: how often its season was passed over before it. */
   const there: { episode: Episode; round: number }[] = [];
   const open: { episode: Episode; round: number }[] = [];
   let [season, round, nothing, isGood] = [0, 0, 0, false];
-  for (const episode of state.shows[showId]?.episodes ?? []) {
+  const episodes = state.shows[showId]?.episodes ?? [];
+  const isOnlySeason = episodes.at(0)?.season === episodes.at(-1)?.season;
+  for (const episode of episodes) {
     if (episode.season !== season) [season, round, nothing, isGood] = [episode.season, 0, 0, false];
-    const answer = known(state, showId, episode, now);
+    const answer = known(state, showId, episode);
     nothing = answer === false ? nothing + 1 : 0;
     if (answer !== false) (answer ? there : open).push({ episode, round });
     isGood ||= answer === true;
-    if (nothing === (isGood ? MOST_NOTHING : 1)) [round, nothing] = [round + 1, 0];
+    if (nothing === (isGood || isOnlySeason ? MOST_NOTHING : 1)) [round, nothing] = [round + 1, 0];
   }
   const current = Math.min(...open.map(({ round }) => round));
-  // Without any luck yet, a second round goes on all the same.
-  const goesOn = current <= 1 || there.some(({ round }) => round >= current - 1);
+  const goesOn = current === 0 || there.some(({ round }) => round >= current - 1);
   const look = there.length ? undefined : state.lockIn.looks[showId];
   const asked = open.filter(({ episode, round }) =>
     look ? look.asks.includes(checkKey(showId, episode)) : goesOn && round === current,

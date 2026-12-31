@@ -285,7 +285,7 @@ export class Playback {
   /** Whose turn it is at a moment, as it stood when `asOf`. `null`: nobody's, or every one of them has to rest. */
   #turn(moment: number, { asOf = this.#clock.now(), owed = true } = {}): Choice | null {
     const { state } = this.#store;
-    return this.#inTurn(moment, { owed }).find((turn) => !this.#isResting(turn, asOf) && nextEpisode(state, turn, asOf)) ?? null;
+    return this.#inTurn(moment, { owed }).find((turn) => !this.#isResting(turn, asOf) && nextEpisode(state, turn)) ?? null;
   }
 
   /** After 3 Fails in a row a turn rests for a while, so that a broken show does not keep the Hub busy without a pause. */
@@ -325,7 +325,7 @@ export class Playback {
     const turn = this.#turn(moment);
     if (!turn) return;
     this.#titles.renew(turn.showId);
-    const episode = nextEpisode(this.#store.state, turn, this.#clock.now());
+    const episode = nextEpisode(this.#store.state, turn);
     const show = this.#store.state.shows[turn.showId];
     if (!episode || !show) return;
     const now = this.#clock.now();
