@@ -149,7 +149,7 @@ export function calendarRoutes({ store, clock, hub, titles, lockIn, repeat }: Pa
       const { id, show } = await showOf(titles, query.get('id'));
       const { name, year, episodes } = show;
       const state = { ...store.state, shows: { [id]: show } };
-      const next = nextEpisode(state, { showId: id, blockId: null }, clock.now())!;
+      const next = nextEpisode(state, { showId: id, blockId: null })!;
       const breakMinutes = store.state.settings.upNextMs / 60_000;
       return { id, name, year, minutes: minutesOf(show), breakMinutes, episodes, next: { season: next.season, episode: next.episode } };
     },
