@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [ -d server/test ]; then
   node --version
-  (cd server && node --test 'test/**/*.test.ts')
+  (cd server && node --test --test-timeout=60000 'test/**/*.test.ts')
 fi
 if [ -f tv/gradlew ]; then
   (cd tv && ./gradlew --no-daemon --console=plain testDebugUnitTest assembleRelease)

@@ -1,0 +1,137 @@
+// The one state file. It holds the install link, which is a key: only its owner can read it, and it is never logged.
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { PlaybackState } from './playback.ts';
+import type { Block, EpisodeNumber } from './schedule.ts';
+import type { Show } from './titles.ts';
+
+export interface Settings {
+  subtitlesOn: boolean;
+  /** How long before the end of an episode the TV asks for the next one. */
+  prewarmMs: number;
+  /** How long the TV waits for a video that stands still. */
+  stallMs: number;
+  /** When the TV asks again while the Hub is away or nothing is scheduled. */
+  retryMs: number;
+  /** When the TV asks again while an episode is being prepared. */
+  preparingMs: number;
+  heartbeatMs: number;
+  /** One episode's whole hunt for a copy that plays. */
+  huntMs: number;
+  /** One answer of the Hub: a list, and a step of the way to a video. */
+  listMs: number;
+  stepMs: number;
+  /** How long an episode that is ready waits for the TV to start it. */
+  unstartedMs: number;
+  /** The rest after 3 Fails in a row. */
+  restMs: number;
+}
+
+export interface State {
+  settings: Settings;
+  hub: { link: string | null };
+  /** By IMDb number, as are the pointers. */
+  shows: Record<string, Show>;
+  /** The episode each show goes on with. A show without one starts with its first. */
+  pointers: Record<string, EpisodeNumber>;
+  blocks: Block[];
+  playback: PlaybackState;
+}
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+
+const FRESH: State = {
+  settings: {
+    subtitlesOn: true,
+    prewarmMs: 20 * SECOND,
+    stallMs: 20 * SECOND,
+    retryMs: 15 * SECOND,
+    preparingMs: 2 * SECOND,
+    heartbeatMs: 5 * SECOND,
+    huntMs: 3 * MINUTE,
+    listMs: 2 * MINUTE,
+    stepMs: 90 * SECOND,
+    unstartedMs: 10 * MINUTE,
+    restMs: 10 * MINUTE,
+  },
+  hub: { link: null },
+  shows: {},
+  pointers: {},
+  blocks: [],
+  playback: { plays: [], fails: null },
+};
+
+export class Store {
+  readonly #file: string;
+  #state: State;
+
+  constructor(folder: string) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    this.#file = join(folder, 'state.json');
+    this.#state = read(this.#file);
+  }
+
+  /** The state as it is now. Change it only through `change` and `note`: what was read before stays as it was. */
+  get state(): Readonly<State> {
+    return this.#state;
+  }
+
+  /** For what somebody asked for: when it cannot be written, nothing changes and it throws. */
+  change<T>(edit: (state: State) => T): T {
+    const next = structuredClone(this.#state);
+    const result = edit(next);
+    this.#write(next);
+    this.#state = next;
+    return result;
+  }
+
+  /** For what happened: it counts even when it cannot be written, so that a full disk does not stop the TV. */
+  note<T>(edit: (state: State) => T): T {
+    const next = structuredClone(this.#state);
+    const result = edit(next);
+    this.#state = next;
+    try {
+      this.#write(next);
+    } catch (error) {
+      console.error(`The state could not be written: ${(error as NodeJS.ErrnoException).code}`);
+    }
+    return result;
+  }
+
+  #write(state: State): void {
+    const half = `${this.#file}.new`;
+    const file = openSync(half, 'w', 0o600);
+    try {
+      writeFileSync(file, JSON.stringify(state, null, 1));
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(half, this.#file);
+  }
+}
+
+/** A part or a setting that an older file does not have yet comes from `FRESH`. A file that cannot be read stops the start. */
+function read(file: string): State {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return structuredClone(FRESH);
+    throw error;
+  }
+  let saved: Partial<State>;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    throw new Error(`${file} is damaged. Put a good copy in its place, or move it away to start anew.`);
+  }
+  return structuredClone({
+    ...FRESH,
+    ...saved,
+    settings: { ...FRESH.settings, ...saved.settings },
+    playback: { ...FRESH.playback, ...saved.playback },
+  });
+}
