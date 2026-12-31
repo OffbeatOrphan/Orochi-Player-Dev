@@ -43,3 +43,6 @@ What an indexer in a Cooldown is called on a page, with the reason and the time 
 
 **Key refused**
 What an indexer is called that turned down its key or account. It is not asked again until the key is changed or someone clicks Retry. At the Hub: the Indexers page. In the player: the same word wherever it shows an indexer's state.
+
+**Survey**
+A switch of the Hub, off by default, that limits what the indexers are asked: one indexer and one search at a time, stopping at the first sure source, and nothing plays or downloads. At the Hub: the Indexers page. In the player: no switch of its own; while it is on, a press of play leads to the Hub's short video that says so.
