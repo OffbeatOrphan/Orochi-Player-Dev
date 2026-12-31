@@ -30,7 +30,7 @@ export function blockTitle(block) {
   return words.join(', ');
 }
 
-/** `✓ S1 E4`, the check green, once Codename: Kaiju has something to play for it. */
+/** `✓ S1 E4`, the check green, once Codename: Kaiju came up with a video for it. */
 export function episodeMark({ season, episode, title, checked, used }, withTitle = false) {
   const mark = make('span', { className: used ? 'episode used' : 'episode', title });
   if (checked) mark.append(make('span', { className: 'good', role: 'img', ariaLabel: 'Checked:' }, '✓'), ' ');

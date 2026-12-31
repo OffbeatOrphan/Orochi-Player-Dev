@@ -37,7 +37,7 @@ The server's modules, so that calendar work and playback work stay in different 
 
 - The install link is `<base>/manifest.json`, whose `id` is `com.codenamekaiju.addon`. An episode's list is `<base>/stream/series/<imdb id>:<season>:<episode>.json`.
 - Every address the Hub returns is put on the link's own scheme, host and port, and refused when its path is not under `<base>/`.
-- An episode is available when its list is not empty and the first address does not end in `/never-plays`.
+- There is nothing for an episode when its list is empty or the first address ends in `/never-plays`. Otherwise Pulse Hunt says whether there is.
 - The first entry is Pulse Hunt. The server follows it by hand with plain `GET`, one step at a time (90 seconds a step, 600 steps), until the path ends in `/play/v`: that address goes to the TV. An entry that answers 200 itself is the video that says why nothing plays: a Fail.
 - No answer, or a 5xx: the Hub is away. That is never a Fail of the episode. 401, 403 and 404: the link is refused, which the page says.
 - Each list asked for costs indexer searches and makes the Hub fetch a copy, and it stops what the same link was preparing and nobody pressed yet. So the server asks for one list at a time, and the TV always goes first: Lock In stands still while an episode for the TV is being prepared, until that one has started playing.
@@ -69,7 +69,7 @@ A Play that is prepared is thrown away and chosen anew when it is no longer righ
 
 `{"playId" | null, "state": "playing" | "upNext" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
 
-Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`, or the TV was asleep, or it went on by itself to the right Play. All three make the TV drop its current and its prepared Play and ask for the next one.
+Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`, or the TV was asleep, or it went on by itself to the right Play. What a button leaves is what the TV has: the Play it told of last, or the one it got last and counts down to, also when that one was dropped here meanwhile. All three make the TV drop its current and its prepared Play and ask for the next one.
 
 ### `settings`
 
@@ -102,7 +102,7 @@ A forced track never stands in for a full one, but shows when there is nothing e
 
 ## What plays
 
-1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is already over and its show did not play in it: one episode of the earliest such block. Then the clock again. A wake before the date's first block begins does not count as the first, so a moment at 2 AM leaves the catch-up for the morning; nor does a TV that was left on past midnight count as turned on. The catch-up stays owed for that date until it started. One that breaks off is tried with the next episode, up to 3 Fails.
+1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is over by the moment the greeting is, and its show did not play in it: one episode of the earliest such block. Then the clock again. A wake before the date's first block begins does not count as the first, so a moment at 2 AM leaves the catch-up for the morning; nor does a TV that was left on past midnight count as turned on. The catch-up stays owed for that date until it started. One that breaks off is tried with the next episode, up to 3 Fails.
 2. **The clock.** The block at the moment the episode would start, next episode from its beginning.
 3. **No block then:** the Overnight Comfort Fallback Show.
 4. **After 3 Fails in a row** of a show in a block: the Backup Comfort Show for the rest of that block.
@@ -118,8 +118,20 @@ An episode always runs to its end; a block's end only decides what comes after. 
 ## Lock In
 
 - Fills each block of the chosen dates with episodes, from the show's next one on, until their usual lengths cover the block, and checks each at the Hub, soonest first.
-- Available: a green check. An empty list: the next episode of the show takes its place. After 10 empty lists in a row for one show the other shows go first. A block is flagged only when no episode of its show is available. The Hub being away flags nothing; Lock In waits and goes on.
-- One check at a time with a pause between them, 10 seconds unless the settings say otherwise. There is no limit for a day: a whole month can be locked in at once. The page says how far it is and about how long it still takes.
-- The Hub also gives an empty list when its indexers refuse because they were asked too fast, and does not say which it is. So a flagged block is looked at again by itself, all episodes of its show anew: after an hour, then once a day until the block is over. Lock In on a flagged block does that at once.
-- That an episode is available is kept for 14 days, so copied weeks cost little. That there is nothing is kept for 1 day, for blocks that are not locked too. An empty list for the TV itself is a Fail and is not kept at all. It survives a restart, and so does a Lock In that is under way.
+- A check is like somebody who presses play: it asks for the episode's list and follows Pulse Hunt until the Hub hands over the address of a video. It never opens that video. The Hub begins this work by itself for every list, so a check costs hardly more than the list and proves far more.
+  - **Available**: there is an address. That is the green check.
+  - **Nothing**: an empty list, `/never-plays`, or a Fail at the end of the hunt. The next episode of the show takes its place.
+  - **Cannot tell**: no end after `checkHuntMs` (60 seconds, the list included). The checks go on with other episodes, and this one is asked again after 10 minutes, then after 20, and so on. It never counts as nothing.
+  - The Hub is away or refuses the link: that says nothing about the episode. Lock In waits and goes on.
+- **After 2 in a row with nothing** within a season, the show goes on with the next season's first episode that was not asked yet, and after the last season with the first one's. A round through the seasons that found nothing ends the search. Then what was found fills the block, again from the first when needed. A block is flagged when nothing was found at all. What was found keeps its order, first to last. What was passed over has its turn again when the show comes round and its "nothing" is a day old. The TV and a block that is not locked go by the same rule (`onOffer` in `schedule`).
+- One check at a time. After each there is a rest, `checkPauseMs`: 5 seconds, a setting on the page. After nothing and after cannot tell it is twice that. There is no limit for a day: a whole month can be locked in at once. The page says how far it is and about how long it still takes, from how long the newest checks and their rests took.
+- The TV goes first: what it asks for ends a check that is under way, which is asked again later, and Lock In stands still until the TV's episode plays.
+- "Nothing" can also mean that the indexers refuse because they were asked too fast; the Hub does not say which it is. So a flagged block is looked at again by itself: after an hour, then once a day until the block is over. A look asks for at most 10 episodes of the show, first those that were passed over, then those whose answer is the oldest. Lock In on a flagged block does that at once.
+- Available is kept for 14 days, so copied weeks cost little. Nothing is kept for 1 day, for blocks that are not locked too. A Fail while an episode is prepared for the TV is not kept at all. All of this survives a restart, and so does a Lock In that is under way.
 - Editing a locked block unlocks that block only.
+
+## What is kept
+
+Blocks that are over stay for a year, to be copied. Then the server drops them as it saves. A block that the clock skips whole, in the night it goes forward, is refused, and a copy leaves it out.
+
+After a restart the server goes on where it was: an episode that was being prepared is hunted for again, one that is ready keeps the Hub to itself until it plays, and its subtitle is looked up again.

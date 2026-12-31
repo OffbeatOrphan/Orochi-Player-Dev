@@ -182,18 +182,22 @@ export class LockIn {
     const now = this.#clock.now();
     const done: Block[] = [];
     let next: HubEpisode | null = null;
-    /** What comes after such an episode in its show hangs on its answer. */
+    /** The shows with an episode to ask for. What comes after it in its show hangs on the answer. */
+    const asking = new Set<string>();
+    /** Those, and the ones with an episode that took too long: their later blocks can be checked, but not locked. */
     const undecided = new Set<string>();
     for (const [id, episodes] of ahead(state, now)) {
       const block = state.blocks.find((block) => block.id === id)!;
-      if (!isWaiting(state, block, now) || undecided.has(block.showId)) continue;
+      if (!isWaiting(state, block, now) || asking.has(block.showId)) continue;
       const missing = episodes.filter(({ checked }) => !checked);
       if (missing.length) {
+        undecided.add(block.showId);
         const unknown = missing.find((episode) => !this.#waits(block, episode, now));
-        if (unknown) undecided.add(block.showId);
-        if (unknown) next ??= { showId: block.showId, season: unknown.season, episode: unknown.episode };
-        continue;
+        if (!unknown) continue;
+        asking.add(block.showId);
+        next ??= { showId: block.showId, season: unknown.season, episode: unknown.episode };
       }
+      if (undecided.has(block.showId)) continue;
       const planned = episodes.map(({ season, episode, title }) => ({ season, episode, title, used: false }));
       done.push({ ...block, lock: { episodes: planned, nothing: hasNothing(state, block.showId, now) } });
     }

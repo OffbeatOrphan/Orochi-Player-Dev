@@ -383,23 +383,25 @@ test('a check that takes too long cannot tell: the others go on, it is asked aga
   for (const episode of [1, 2]) h.hub.episode(`${LAMPS.id}:1:${episode}`, 'endless');
   await h.block(LAMPS, TUESDAY, '09:00-10:00');
   await h.block(FERRY, TUESDAY, '10:00-10:20');
+  await h.block(LAMPS, TUESDAY, '11:00-11:20');
   await lockIn(h);
   await until(async () => (await status(h)).standing === 'slow');
-  assert.deepEqual(await blocks(h), ['checking 1x1? 1x2? 1x3', 'locked 1x1']);
-  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3', 'tt0000002:1:1']);
+  // Which episode the last block has hangs on those of the first one.
+  assert.deepEqual(await blocks(h), ['checking 1x1? 1x2? 1x3', 'locked 1x1', 'checking 2x1']);
+  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3', 'tt0000002:1:1', 'tt0000001:2:1']);
 
   h.later(10);
-  await until(() => h.hub.asked.length === 6);
+  await until(() => h.hub.asked.length === 7);
   await until(async () => (await status(h)).standing === 'slow');
   for (const episode of [1, 2]) h.hub.episode(`${LAMPS.id}:1:${episode}`, 'plays');
   // Each time it waits twice as long. A new pace makes it look at once, and the queue is in order.
   h.later(19);
   await h.post('/api/lock-in/pace', { pauseSeconds: 0 });
   await h.post('/api/check', { showId: GARDEN.id, season: 1, episode: 1 });
-  assert.equal(h.hub.asked.length, 7);
+  assert.equal(h.hub.asked.length, 8);
   h.later(1);
   await until(async () => !(await status(h)).running);
-  assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'locked 1x1']);
+  assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'locked 1x1', 'locked 2x1']);
 });
 
 test('the TV ends a check that follows Pulse Hunt, and it is asked again once the episode plays', async (t) => {

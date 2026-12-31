@@ -4,8 +4,9 @@ import { dayName, get, make, messageLine, onTheClock, post, run, showName } from
 import { showPicker } from './show-picker.js';
 
 const CHECKS = {
-  available: ['Codename: Kaiju has something to play for it.', 'good'],
+  available: ['Codename: Kaiju came up with a video for it.', 'good'],
   nothing: ['Codename: Kaiju has nothing to play for it.', 'bad'],
+  unknown: ['Codename: Kaiju was still looking after a minute, so nobody knows yet. Try again later.', 'quiet'],
   away: ['Codename: Kaiju did not answer. Try again in a minute.', 'bad'],
   refused: ['Codename: Kaiju does not know the install link any more.', 'bad'],
   'no-link': ['There is no install link of Codename: Kaiju yet.', 'bad'],
@@ -147,7 +148,7 @@ function episodesOf(block) {
   return make(
     'div',
     { className: 'its-episodes' },
-    make('p', { className: kind }, block.lock === 'nothing' ? `Codename: Kaiju had nothing to play for any episode of this show.${again} You can also choose another show.` : words),
+    make('p', { className: kind }, block.lock === 'nothing' ? `Codename: Kaiju found nothing to play in any season of this show.${again} You can also choose another show.` : words),
     make('ul', {}, ...block.episodes.map((episode) => make('li', {}, episodeMark(episode, true)))),
     block.lock === 'locked' ? make('p', { className: 'quiet' }, 'Saving a change unlocks this block. The others stay locked in.') : '',
   );
