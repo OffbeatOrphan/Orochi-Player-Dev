@@ -81,7 +81,7 @@ They come with every answer, so the TV app holds no timing or choice of its own 
 
 1. `prepareMs` before the end the TV asks for the next episode, and again until it is `ready`. The server does all the slow work then: the Hub's list, Pulse Hunt, the subtitle.
 2. The current episode plays to its last picture. Then the "Up Next" card shows the name of the show and counts down from `upNextMs`: 3 minutes, a setting from 0 to 5.
-3. `prewarmMs` before the countdown ends the TV loads the episode's beginning, and at zero it plays at once. An episode that turns out broken is replaced behind the card. Only when none is ready at zero does the card stay, without the countdown, until one is.
+3. `prewarmMs` before the countdown ends the TV loads the episode's beginning, and at zero it plays at once. With a break shorter than that, it loads only once the episode before it is over. An episode that turns out broken is replaced behind the card. Only when none is ready at zero does the card stay, without the countdown, until one is.
 
 **When the TV is turned on**, the card greets: the greeting for the time of day, "Up Next" with the show's name, and a countdown from `welcomeMs` (1 minute, a setting from 0 to 5), while the episode gets ready. At zero it plays, by the same rules as above.
 
@@ -98,7 +98,7 @@ Those inside the video always come first, as they are timed to that very copy. T
 3. Pictures inside the video, SDH first.
 4. The server's.
 
-A forced track never stands in for a full one. The server's is only for a video that has none. It comes from OpenSubtitles through the add-on that Stremio uses, chosen by how well it fits the copy being played: the exact file, then the same release group and kind (WEB, Blu-ray, DVD). One that nothing shows to fit is never used: no subtitles are better than wrong ones. Among those that fit equally well SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
+A forced track never stands in for a full one, but shows when there is nothing else. Commentary, signs and songs never show. The server's is only for a video that has none. It comes from OpenSubtitles through the add-on that Stremio uses, chosen by how well it fits the copy being played: the exact file, then the same release group and kind (WEB, Blu-ray, DVD). One that nothing shows to fit is never used: no subtitles are better than wrong ones. Among those that fit equally well SDH wins, and whether one is SDH is also read from its text (sounds in brackets, speakers' names). It is served as UTF-8 SRT from `GET /api/tv/subtitle/<playId>`. Looking for it never holds up a video that is ready by more than 3 seconds, and nothing about it is ever a Fail. The module is `subtitles`.
 
 ## What plays
 

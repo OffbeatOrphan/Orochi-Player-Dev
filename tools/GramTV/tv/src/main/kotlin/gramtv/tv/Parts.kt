@@ -85,7 +85,7 @@ data class PictureTrack(val format: String, val playable: Boolean = true)
 /** What is in the video. [picture] is the film itself, never a cover; null when there is none. */
 data class Tracks(val text: List<TextTrack>, val sound: List<SoundTrack>, val picture: PictureTrack?)
 
-/** One video now and at most one behind it, each from 0:00. */
+/** One video at a time, from 0:00. */
 interface Player {
     /** How far the picture got: the time of the last one shown, not of a clock that runs on without a picture. */
     val positionMs: Long
@@ -96,13 +96,10 @@ interface Player {
     /** Drops everything and opens this one: it stands on its first picture until [run]. */
     fun open(url: String)
 
-    /** Loads this one behind the current one, which plays on to its last picture and stops there. */
-    fun queue(url: String)
-
-    /** Opens the queued one, as [open] does. */
-    fun openQueued()
-
     fun run()
+
+    /** Stands still on its picture until [run]. */
+    fun pause()
 
     fun sound(track: SoundTrack)
 
@@ -135,9 +132,18 @@ sealed interface Card {
     data object Calm : Card
 }
 
+/** What the maintenance menu offers, from top to bottom. */
+enum class Choice { Reload, Settings, Cancel }
+
 interface Screen {
     /** Null: no card, only the picture. */
     fun show(card: Card?)
+
+    /** The maintenance menu, over everything else, with this choice marked. Null: no menu. */
+    fun menu(marked: Choice?)
+
+    /** Android's own settings, in front of the app. False when this TV has none. */
+    fun openSettings(): Boolean
 }
 
 interface Clock {

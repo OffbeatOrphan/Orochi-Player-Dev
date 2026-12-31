@@ -10,7 +10,6 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Player.STATE_READY
 import androidx.media3.common.TrackSelectionOverride
@@ -41,7 +40,6 @@ class TvPlayer(
     /** The time of the last picture on the screen. Written by Media3's playback thread. */
     @Volatile private var pictureMs = 0L
     private var pictured = false
-    private var ended = false
     private var groups = emptyList<MediaTracks.Group>()
     private var side: SideSubtitle? = null
 
@@ -56,18 +54,13 @@ class TvPlayer(
         exo.prepare()
     }
 
-    override fun queue(url: String) {
-        exo?.addMediaSource(source(url))
-    }
-
-    override fun openQueued() {
-        begin()
-        exo?.seekToNextMediaItem()
-    }
-
     override fun run() {
         exo?.let { Log.i("GramTV", "runs: ${it.videoFormat?.let(::nameOf)}, ${it.audioFormat?.let(::nameOf)} ${it.audioFormat?.language}") }
         exo?.play()
+    }
+
+    override fun pause() {
+        exo?.pause()
     }
 
     override fun stop() {
@@ -114,7 +107,6 @@ class TvPlayer(
         closeSide()
         pictureMs = 0
         pictured = false
-        ended = false
     }
 
     private fun source(url: String) = ProgressiveMediaSource.Factory(HubSource.factory)
@@ -134,7 +126,6 @@ class TvPlayer(
             .build()
         val exo = ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)
-            .setPauseAtEndOfMediaItems(true)
             .setUsePlatformDiagnostics(false)
             // No handling of audio focus: another app that wants to be heard must not pause the TV for good.
             .setAudioAttributes(
@@ -181,34 +172,18 @@ class TvPlayer(
             )
         }
 
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (reason == PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) end()
-        }
-
         override fun onPlaybackStateChanged(state: Int) {
             if (state == STATE_READY) ready()
-            if (state == STATE_ENDED) end()
-        }
-
-        private fun end() {
-            if (ended) return
-            ended = true
-            Log.i("GramTV", "last picture was at $pictureMs of $durationMs")
-            listener.onEnd()
+            if (state == STATE_ENDED) {
+                Log.i("GramTV", "last picture was at $pictureMs of $durationMs")
+                listener.onEnd()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w("GramTV", "failed", error)
-            val lost = generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it as? HubSource.Lost }
-            val format = (error as? ExoPlaybackException)?.rendererFormat
-            val kind = error.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ').lowercase()
-            listener.onError(
-                when {
-                    lost != null -> lost.message!!
-                    format != null -> "this TV cannot play it (${nameOf(format)}, $kind)"
-                    else -> "the video does not play ($kind)"
-                },
-            )
+            val lost = generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it as? HubStream.Lost }
+            listener.onError(lost?.message ?: trouble(error.errorCode, (error as? ExoPlaybackException)?.rendererFormat?.let(::nameOf)))
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {

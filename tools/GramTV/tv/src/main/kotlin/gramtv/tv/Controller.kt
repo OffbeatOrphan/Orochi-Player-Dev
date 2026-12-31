@@ -49,9 +49,9 @@ class Controller(
 
     // The one after it.
 
-    /** What the server named, and whether the player loads it already behind the current one. */
+    /** What the server named, and whether it said so again just before its turn. */
     private var next: Play? = null
-    private var queued = false
+    private var sure = false
 
     /** The show the server is still preparing. */
     private var preparing: String? = null
@@ -78,7 +78,7 @@ class Controller(
     private var asking = false
     private val untold = ArrayDeque<PlayEvent>()
 
-    /** The page's buttons: those already pressed here, and those the server does not know of yet. */
+    /** The page's buttons: those already pressed here since the TV was turned on, and those the server does not know of yet. */
     private val obeyed = mutableSetOf<String>()
     private val done = mutableSetOf<String>()
 
@@ -96,6 +96,11 @@ class Controller(
     private var calmUntil = 0L
     private var beatOpen = false
     private var card: Card? = null
+
+    private val menu = Menu(clock, screen, opened = ::hold, chosen = ::chosen)
+
+    /** The menu is open, or Android's settings are: the episode waits, and none begins. */
+    private var held = false
 
     /** The app came to the front. */
     fun start() {
@@ -115,8 +120,57 @@ class Controller(
         front = false
         ticking()
         beating()
+        menu.close()
+        held = false
+        obeyed.clear()
         drop()
         player.release()
+    }
+
+    /** A button of the remote. [again]: it is still held. True: it is dealt with, and nobody else may hear of it. */
+    fun key(key: Key, down: Boolean, again: Boolean = false): Boolean {
+        menu.key(key, down, again)
+        return key != Key.Tv
+    }
+
+    /** Whatever is held on the remote, the app does not hear of it any more. */
+    fun letGo() = menu.letGo()
+
+    /** In front again after another screen, or Home was pressed. While an episode plays this does nothing. */
+    fun back() {
+        menu.close()
+        goOn()
+    }
+
+    private fun hold() {
+        held = true
+        if (showing) player.pause()
+    }
+
+    private fun goOn() {
+        if (!held) return
+        held = false
+        if (showing) {
+            movedAt = clock.now()
+            player.run()
+        } else if (ready) {
+            onReady()
+        }
+    }
+
+    private fun chosen(choice: Choice) {
+        when (choice) {
+            Choice.Reload -> {
+                held = false
+                // Not "what comes after it": an episode that still waits behind the card did not have its turn.
+                last = null
+                drop()
+                player.stop()
+                ask()
+            }
+            Choice.Settings -> if (!screen.openSettings()) goOn()
+            Choice.Cancel -> goOn()
+        }
     }
 
     /** Forgets what plays and what comes next. */
@@ -128,8 +182,9 @@ class Controller(
         current = null
         ready = false
         showing = false
+        text = emptyList()
         next = null
-        queued = false
+        sure = false
         preparing = null
         zero = 0
         welcome = false
@@ -152,11 +207,12 @@ class Controller(
                 position = player.positionMs
                 movedAt = clock.now()
             }
-            if (!ready && clock.now() - movedAt >= settings.stallMs) {
+            val waits = ready || (showing && held)
+            if (!waits && clock.now() - movedAt >= settings.stallMs) {
                 return over(if (showing) "the picture stood still" else "no picture came")
             }
         }
-        if (asking || queued || (current != null && !showing)) return
+        if (asking || sure || (current != null && !showing)) return
         val untilStart = untilStart() ?: return
         if (next == null) {
             if (untilStart - settings.upNextMs <= settings.prepareMs) ask()
@@ -185,17 +241,14 @@ class Controller(
         zero = clock.now() + settings.welcomeMs
     }
 
-    /** Loads the next episode when it is time: behind the current one, or behind the card. */
+    /** Loads the next episode when it is time, behind the card. While another one still plays, nothing may disturb that. */
     private fun load() {
         val play = next ?: return
         if ((untilStart() ?: return) > settings.prewarmMs) return
-        if (showing) {
-            queued = true
-            player.queue(play.url)
-        } else {
-            begin(play)
-            player.open(play.url)
-        }
+        sure = true
+        if (showing) return
+        begin(play)
+        player.open(play.url)
     }
 
     private fun cover() {
@@ -278,7 +331,7 @@ class Controller(
         movedAt = clock.now()
         text = emptyList()
         next = null
-        queued = false
+        sure = false
         preparing = null
         asking = false
         cover()
@@ -294,6 +347,7 @@ class Controller(
     /** The card goes, and in the same moment the episode begins. */
     private fun run() {
         val play = current ?: return
+        if (held) return
         ready = false
         showing = true
         zero = 0
@@ -329,8 +383,7 @@ class Controller(
     private fun over(trouble: String?) {
         val play = current ?: return
         val length = player.durationMs
-        val ranOut = trouble == null
-        val complete = showing && if (length == null) ranOut else player.positionMs >= length * COMPLETE
+        val complete = showing && if (length == null) trouble == null else player.positionMs >= length * COMPLETE
         if (complete) {
             zero = clock.now() + settings.upNextMs
             tell(play, "ended")
@@ -343,24 +396,21 @@ class Controller(
         current = null
         ready = false
         showing = false
+        text = emptyList()
         running()
         calmUntil = clock.now() + CALM_MS
-
-        val loaded = next
-        if (loaded != null && queued && ranOut) {
-            begin(loaded)
-            return player.openQueued()
-        }
-        queued = false
         player.stop()
+
+        val follows = complete && sure
+        sure = false
         if (misses >= MISSES) {
             question++
             asking = true
             calmUntil = 0
             retry()
             retry = clock.after(settings.retryMs, ::ask)
-        } else if (loaded == null || untilZero() <= settings.prewarmMs) {
-            ask()
+        } else if (next == null || untilZero() <= settings.prewarmMs) {
+            if (follows) load() else ask()
         }
         cover()
     }
@@ -379,6 +429,7 @@ class Controller(
     /** Tells the server how it stands, and does what the page's buttons ask for. */
     private fun beat(then: () -> Unit) {
         val state = when {
+            held -> "menu"
             showing -> "playing"
             untilZero() > 0 -> "upNext"
             card is Card.OneMoment -> "waiting"
