@@ -6,7 +6,9 @@ data class Settings(
     val subtitles: Boolean = true,
     val language: String = "en",
     val preferHearingImpaired: Boolean = true,
+    val prepareMs: Long = 240_000,
     val prewarmMs: Long = 20_000,
+    val upNextMs: Long = 5_000,
     val stallMs: Long = 20_000,
     val retryMs: Long = 15_000,
     val heartbeatMs: Long = 5_000,
@@ -49,7 +51,7 @@ sealed interface Next {
 
 /** The calls of API.md. Each answer comes later, on the controller's own thread. */
 interface Server {
-    fun next(after: String?, wake: Boolean, answer: (Answer<Next>) -> Unit)
+    fun next(after: String?, inMs: Long, wake: Boolean, answer: (Answer<Next>) -> Unit)
     fun event(event: PlayEvent, answer: (Answer<Unit>) -> Unit)
     fun heartbeat(beat: Heartbeat, answer: (Answer<List<Command>>) -> Unit)
 }
@@ -75,14 +77,16 @@ interface Player {
     /** Null while unknown. */
     val durationMs: Long?
 
-    /** Drops everything and starts this one. */
-    fun play(url: String)
+    /** Drops everything and opens this one: it stands on its first picture until [run]. */
+    fun open(url: String)
 
-    /** Loads this one behind the current one. It starts with [goOn], never by itself. */
+    /** Loads this one behind the current one, which plays on to its last picture and stops there. */
     fun queue(url: String)
 
-    /** From the end of the current one into the queued one. */
-    fun goOn()
+    /** Opens the queued one, as [open] does. */
+    fun openQueued()
+
+    fun run()
 
     fun subtitles(track: TextTrack?, shown: Boolean)
 
@@ -93,7 +97,8 @@ interface Player {
     fun release()
 
     interface Listener {
-        fun onFirstPicture()
+        /** The first picture is there, and enough behind it to go on without a pause. */
+        fun onReady()
         fun onTracks(tracks: Tracks)
         fun onEnd()
         fun onError(reason: String)

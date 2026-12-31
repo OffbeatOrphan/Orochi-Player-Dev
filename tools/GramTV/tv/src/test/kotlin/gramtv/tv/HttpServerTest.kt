@@ -49,29 +49,29 @@ class HttpServerTest {
         body = """{"state": "ready", "new": 1, "play": {"playId": "p7", "show": "Harbor Lights", "season": 1, "episode": 2,
             "title": "Fog", "url": "http://192.0.2.1:1337/k/play/v?path=x", "subtitle": null},
             "settings": {"subtitles": {"on": false, "language": "en", "preferHearingImpaired": false},
-            "prewarmMs": 1000, "stallMs": 2000, "retryMs": 3000, "heartbeatMs": 4000}}"""
+            "prepareMs": 9000, "prewarmMs": 1000, "upNextMs": 500, "stallMs": 2000, "retryMs": 3000, "heartbeatMs": 4000}}"""
         val play = Play("p7", "Harbor Lights", "http://192.0.2.1:1337/k/play/v?path=x")
         assertEquals(
-            Answer.Given(Next.Ready(play), Settings(false, "en", false, 1000, 2000, 3000, 4000)),
-            said { server.next("p6", true, it) },
+            Answer.Given(Next.Ready(play), Settings(false, "en", false, 9000, 1000, 500, 2000, 3000, 4000)),
+            said { server.next("p6", 60_000, true, it) },
         )
-        assertEquals("POST /api/tv/next" to mapOf("after" to "p6", "wake" to true), sent())
+        assertEquals("POST /api/tv/next" to mapOf("after" to "p6", "inMs" to 60_000, "wake" to true), sent())
 
         val home = "http://127.0.0.1:${socket.address.port}"
         for (url in listOf("/api/tv/subtitle/p7", "$home/api/tv/subtitle/p7")) {
             body = """{"state": "ready", "play": {"playId": "p7", "show": "Harbor Lights", "url": "${play.url}",
                 "subtitle": {"url": "$url", "hearingImpaired": true}}}"""
             val subtitle = ServerSubtitle("$home/api/tv/subtitle/p7", hearingImpaired = true)
-            assertEquals(Answer.Given(Next.Ready(play.copy(subtitle = subtitle)), null), said { server.next(null, false, it) })
+            assertEquals(Answer.Given(Next.Ready(play.copy(subtitle = subtitle)), null), said { server.next(null, 0, false, it) })
             heard.clear()
         }
 
         body = """{"state": "preparing", "show": "Harbor Lights", "retryMs": 2500}"""
-        assertEquals(Answer.Given(Next.Preparing("Harbor Lights", 2500), null), said { server.next(null, false, it) })
-        assertEquals("null is said, not left out", mapOf("after" to null, "wake" to false), sent().second)
+        assertEquals(Answer.Given(Next.Preparing("Harbor Lights", 2500), null), said { server.next(null, 0, false, it) })
+        assertEquals("null is said, not left out", mapOf("after" to null, "inMs" to 0, "wake" to false), sent().second)
 
         body = """{"state": "waiting", "retryMs": 15000, "settings": {}}"""
-        assertEquals("what is missing has its default", Answer.Given(Next.Waiting(15000), Settings()), said { server.next(null, false, it) })
+        assertEquals("what is missing has its default", Answer.Given(Next.Waiting(15000), Settings()), said { server.next(null, 0, false, it) })
     }
 
     @Test
@@ -113,9 +113,9 @@ class HttpServerTest {
         assertEquals(Answer.Unreachable, said { server.event(event, it) })
         status = 200
         body = "<html>"
-        assertEquals("something else answers there", Answer.Unreachable, said { server.next(null, true, it) })
+        assertEquals("something else answers there", Answer.Unreachable, said { server.next(null, 0, true, it) })
         body = """{"state": "ready"}"""
-        assertEquals(Answer.Unreachable, said { server.next(null, true, it) })
+        assertEquals(Answer.Unreachable, said { server.next(null, 0, true, it) })
         socket.stop(0)
         assertEquals(Answer.Unreachable, said { server.event(event, it) })
     }

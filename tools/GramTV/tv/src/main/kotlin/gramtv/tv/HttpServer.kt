@@ -15,8 +15,8 @@ class HttpServer(private val address: String, private val version: String, priva
     /** One call at a time, so the server hears them in the order they were made. */
     private val line = Executors.newSingleThreadExecutor()
 
-    override fun next(after: String?, wake: Boolean, answer: (Answer<Next>) -> Unit) =
-        call("next", mapOf("after" to after, "wake" to wake), answer) { said ->
+    override fun next(after: String?, inMs: Long, wake: Boolean, answer: (Answer<Next>) -> Unit) =
+        call("next", mapOf("after" to after, "inMs" to inMs, "wake" to wake), answer) { said ->
             when (said.getString("state")) {
                 "ready" -> said.getJSONObject("play").let {
                     Next.Ready(Play(it.getString("playId"), it.getString("show"), it.getString("url"), it.optJSONObject("subtitle")?.let(::subtitle)))
@@ -98,6 +98,8 @@ class HttpServer(private val address: String, private val version: String, priva
             subtitles = subtitles.optBoolean("on", usual.subtitles),
             language = subtitles.optString("language", usual.language),
             preferHearingImpaired = subtitles.optBoolean("preferHearingImpaired", usual.preferHearingImpaired),
+            prepareMs = said.pause("prepareMs", usual.prepareMs),
+            upNextMs = said.pause("upNextMs", usual.upNextMs),
             prewarmMs = said.pause("prewarmMs", usual.prewarmMs),
             stallMs = said.pause("stallMs", usual.stallMs),
             retryMs = said.pause("retryMs", usual.retryMs),

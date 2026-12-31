@@ -1,7 +1,5 @@
 package gramtv.tv
 
-/** How long an "Up Next" card between two episodes stays at least: long enough to be read. */
-private const val CARD_MS = 3_000L
 private const val TICK_MS = 500L
 
 /** What is left after this part of an episode is the credits. Missing them is an end; missing more is a failure. */
@@ -38,8 +36,14 @@ class Controller(
     private var text = emptyList<TextTrack>()
     private var covering: Card? = null
 
-    /** The current episode has shown its first picture. */
+    /** The current episode stands ready on its first picture, behind the card. */
+    private var ready = false
+
+    /** The current episode plays. */
     private var showing = false
+
+    /** Until then the card between two episodes stays, so that it can be read. */
+    private var cardUntil = 0L
 
     /** Where its picture was last seen, and when it got there. */
     private var position = 0L
@@ -47,8 +51,9 @@ class Controller(
 
     private var misses = 0
 
-    /** The episode behind the current one, already loading. */
+    /** The episode after the current one, and whether the player loads it already. */
     private var prepared: Play? = null
+    private var queued = false
 
     /** The show the server is preparing. */
     private var preparing: String? = null
@@ -95,8 +100,8 @@ class Controller(
         ticking()
         card()
         current = null
-        prepared = null
-        preparing = null
+        cardUntil = 0
+        forgetNext()
         misses = 0
         player.release()
     }
@@ -113,13 +118,20 @@ class Controller(
             position = player.positionMs
             movedAt = clock.now()
         }
-        val left = player.durationMs?.minus(position)
-        if (clock.now() - movedAt >= settings.stallMs) {
+        val left = left()
+        val next = prepared
+        if (!ready && clock.now() - movedAt >= settings.stallMs) {
             over(if (showing) "the picture stood still" else "no picture came")
-        } else if (showing && !asked && left != null && left <= settings.prewarmMs) {
-            ask(current?.id)
+        } else if (showing && left != null) {
+            if (!asked && left <= settings.prepareMs) ask(current?.id)
+            if (next != null && !queued && left <= settings.prewarmMs) {
+                queued = true
+                player.queue(next.url)
+            }
         }
     }
+
+    private fun left() = player.durationMs?.minus(player.positionMs)
 
     /** What plays once [after] is over, or now. The answer opens it, or queues it while another one still plays. */
     private fun ask(after: String?) {
@@ -137,13 +149,16 @@ class Controller(
         tellAll { reached ->
             if (mine != question) return@tellAll
             if (!reached) return@tellAll away(settings.retryMs)
-            server.next(after, wake) { answer ->
+            server.next(after, if (showing) left() ?: 0 else 0, wake) { answer ->
                 if (mine != question) return@next
                 if (answer !is Answer.Given) return@next away(settings.retryMs)
                 wake = false
                 heard(answer.settings)
                 when (val next = answer.value) {
-                    is Next.Ready -> ready(next.play)
+                    is Next.Ready -> {
+                        preparing = null
+                        if (current == null) open(next.play) else prepared = next.play
+                    }
                     is Next.Preparing -> {
                         preparing = next.show
                         if (current == null) cover(Card.UpNext(next.show))
@@ -198,8 +213,8 @@ class Controller(
         retry()
         card()
         current = null
-        prepared = null
-        preparing = null
+        cardUntil = 0
+        forgetNext()
         misses = 0
         player.stop()
         cover(Card.OneMoment)
@@ -207,25 +222,16 @@ class Controller(
         beat { if (mine == question) ask(last) }
     }
 
-    private fun ready(play: Play) {
-        preparing = null
-        if (current == null) {
-            open(play)
-        } else {
-            prepared = play
-            player.queue(play.url)
-        }
-    }
-
     private fun open(play: Play) {
         begin(play)
-        player.play(play.url)
+        player.open(play.url)
     }
 
     private fun begin(play: Play) {
         current = play
         last = play.id
-        prepared = null
+        forgetNext()
+        ready = false
         showing = false
         text = emptyList()
         asked = false
@@ -234,12 +240,28 @@ class Controller(
         cover(Card.UpNext(play.show))
     }
 
-    override fun onFirstPicture() {
+    private fun forgetNext() {
+        prepared = null
+        preparing = null
+        queued = false
+    }
+
+    override fun onReady() {
+        if (current == null || showing) return
+        ready = true
+        card()
+        card = clock.after(maxOf(cardUntil - clock.now(), 0), ::run)
+    }
+
+    /** The card goes, and in the same moment the episode begins. */
+    private fun run() {
         val play = current ?: return
+        ready = false
         showing = true
         misses = 0
         error = null
         movedAt = clock.now()
+        player.run()
         cover(null)
         tell(play, "started")
     }
@@ -269,29 +291,26 @@ class Controller(
             tell(play, "failed", error)
         }
         current = null
-        if (!ranOut) player.stop()
+        showing = false
+        ready = false
+        card()
+        cardUntil = clock.now() + settings.upNextMs
 
         val next = prepared
         when {
-            next != null -> {
-                cover(Card.UpNext(next.show))
-                card = clock.after(CARD_MS) {
-                    if (ranOut) {
-                        begin(next)
-                        player.goOn()
-                    } else {
-                        open(next)
-                    }
-                }
+            next != null && ranOut && queued -> {
+                begin(next)
+                player.openQueued()
             }
-            misses >= MISSES -> {
+            next != null -> open(next)
+            else -> {
+                player.stop()
+                cover(preparing?.let { Card.UpNext(it) } ?: Card.OneMoment)
+                if (misses < MISSES) return ask(play.id)
                 cover(Card.OneMoment)
+                question++
                 retry()
                 retry = clock.after(settings.retryMs) { ask(play.id) }
-            }
-            else -> {
-                cover(preparing?.let { Card.UpNext(it) } ?: Card.OneMoment)
-                ask(play.id)
             }
         }
     }

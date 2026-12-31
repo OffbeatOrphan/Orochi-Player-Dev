@@ -28,11 +28,10 @@ class Home {
         picture(durationMs)
     }
 
-    /** The player shows its first picture. */
+    /** The player has the first picture up and could go on from it. */
     fun picture(durationMs: Long? = HALF_HOUR) {
         player.durationMs = durationMs
-        player.moving = true
-        tv.onFirstPicture()
+        tv.onReady()
     }
 
     /** The picture runs on until [ms] are left. */
@@ -94,27 +93,28 @@ class FakePlayer : Player {
     var subtitle: TextTrack? = null
     var subtitleShown = false
 
-    /** Every address that was started, in order. All from 0:00: the player can do nothing else. */
-    val started = mutableListOf<String>()
+    /** Every address that was opened, in order. All at 0:00: the player can do nothing else. */
+    val opened = mutableListOf<String>()
 
     private fun begin(url: String?) {
         current = url
         positionMs = 0
         durationMs = null
         moving = false
-        if (url != null) started += url
+        if (url != null) opened += url
     }
 
-    override fun play(url: String) { queued = null; released = false; begin(url) }
+    override fun open(url: String) { queued = null; released = false; begin(url) }
     override fun queue(url: String) { check(current != null && queued == null); queued = url }
-    override fun goOn() { val next = checkNotNull(queued); queued = null; begin(next) }
+    override fun openQueued() { val next = checkNotNull(queued); queued = null; begin(next) }
+    override fun run() { checkNotNull(current); moving = true }
     override fun subtitles(track: TextTrack?, shown: Boolean) { subtitle = track; subtitleShown = shown }
     override fun stop() { queued = null; begin(null) }
     override fun release() { stop(); released = true }
 }
 
 class FakeServer : Server {
-    data class Asked(val after: String?, val wake: Boolean)
+    data class Asked(val after: String?, val wake: Boolean, val inMs: Long = 0)
 
     var reachable = true
 
@@ -139,8 +139,8 @@ class FakeServer : Server {
         if (quick) to(answer) else held += { to(answer) }
     }
 
-    override fun next(after: String?, wake: Boolean, answer: (Answer<Next>) -> Unit) {
-        asked += Asked(after, wake)
+    override fun next(after: String?, inMs: Long, wake: Boolean, answer: (Answer<Next>) -> Unit) {
+        asked += Asked(after, wake, inMs)
         if (reachable) calls += "next after $after"
         answer(answer) { plays.removeFirstOrNull() ?: Next.Waiting(settings.retryMs) }
     }
