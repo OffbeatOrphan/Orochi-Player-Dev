@@ -1,0 +1,91 @@
+# GramTV: how the parts fit
+
+One home server decides everything. The TV app plays what it is given and reports back. Change an agreement here first, then on both sides.
+
+## Parts
+
+| Folder | What |
+|---|---|
+| `server/` | The schedule server: Node 24, TypeScript that Node runs as it is, no packages to install. |
+| `server/web/` | The web page: plain HTML, CSS and JavaScript, no build step. |
+| `tv/` | The Android TV app: Kotlin and Media3. |
+| `check.sh` | Every test of GramTV. GitHub runs it through `tools/brain/check.sh`. |
+
+The server's modules, so that calendar work and playback work stay in different files:
+
+| Module | Holds |
+|---|---|
+| `store` | The one state file: written whole to a second file, then renamed. Lives outside the repo, readable by its owner only. |
+| `clock` | Now, today and block times in the server's own time zone. Tests set it. |
+| `hub` | Everything said to the Hub: check the link, list an episode, follow Pulse Hunt to a video. |
+| `titles` | Search a show by name; its episodes in order, without specials; its usual length. |
+| `schedule` | Blocks, copying, and which episode comes next for a show. |
+| `lockin` | The background check of a schedule. |
+| `playback` | What the TV plays now and why; failures; what the page's buttons ask for. |
+| `routes/` | One file each for the calendar, the Now Playing bar and settings, and the TV. |
+
+## Words
+
+- **Block**: a show on one date from a start to an end time. An end at or before the start is on the next day. Blocks do not overlap.
+- **Play**: one showing of one episode on the TV, with a `playId`.
+- **Fail**, **Flatline**, **Pulse Hunt**: as in the repo's `GLOSSARY.md`.
+
+## The Hub
+
+- The install link is `<base>/manifest.json`, whose `id` is `com.codenamekaiju.addon`. An episode's list is `<base>/stream/series/<imdb id>:<season>:<episode>.json`.
+- Every address the Hub returns is put on the link's own scheme, host and port, and refused when its path is not under `<base>/`.
+- An episode is available when its list is not empty and the first address does not end in `/never-plays`.
+- The first entry is Pulse Hunt. The server follows it by hand with plain `GET`, one step at a time (90 seconds a step, 600 steps), until the path ends in `/play/v`: that address goes to the TV. An entry that answers 200 itself is the video that says why nothing plays: a Fail.
+- No answer, or a 5xx: the Hub is away. That is never a Fail of the episode. 401, 403 and 404: the link is refused, which the page says.
+- Each list asked for costs indexer searches and makes the Hub fetch a copy, and it stops what the same link was preparing and nobody pressed yet. So the server asks for one list at a time, and the TV always goes first: Lock In stands still while an episode for the TV is being prepared, until that one has started playing.
+- The install link holds a key. It is never logged, and the page gets it back only shortened.
+
+## The TV's calls
+
+JSON over HTTP. Times are milliseconds. An unknown field is ignored.
+
+### `POST /api/tv/next`
+
+`{"after": "<playId>" | null, "wake": true | false}`: what to play once `after` is over, or now. `wake` is true on the first call after the app came to the front (power on, wake, app start).
+
+The same question gives the same Play until it has started, failed or been dropped, so asking again is safe. It answers at once:
+
+- `{"state": "ready", "play": {"playId", "show", "season", "episode", "title", "url"}, "settings"}`
+- `{"state": "preparing", "show", "retryMs", "settings"}`: show "Up Next: <show>" and ask again.
+- `{"state": "waiting", "retryMs", "settings"}`: the Hub is away, or nothing is set up. Show "One moment..." and ask again.
+
+An episode that fails while the server prepares it is skipped there; the TV only sees `preparing` for longer.
+
+### `POST /api/tv/event`
+
+`{"playId", "event": "started" | "ended" | "failed", "positionMs", "durationMs", "reason"}`. `reason` is a short plain text for the page. An event told twice counts once. An early end is `failed`: more than 5% of a known length was missing.
+
+### `POST /api/tv/heartbeat`
+
+`{"playId" | null, "state": "playing" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
+
+Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`. All three make the TV drop its current and its prepared Play and ask for the next one.
+
+### `settings`
+
+`{"subtitles": {"on": true, "language": "en", "preferHearingImpaired": true}, "prewarmMs": 20000, "stallMs": 20000, "retryMs": 15000, "heartbeatMs": 5000}`
+
+They come with every answer, so the TV app holds no timing or choice of its own beyond the same defaults.
+
+## What plays
+
+1. **Morning catch-up.** On the first `wake` of a date, when a Must-See block of that date is already over and nothing of it played: one episode of the earliest such block. Then the clock again.
+2. **The clock.** The block at this moment, next episode from its beginning.
+3. **No block now:** the Overnight Comfort Fallback Show.
+4. **After 3 Fails in a row** of a show in a block: the Backup Comfort Show for the rest of that block.
+5. When that show has nothing either, `waiting`; it never loops without a pause.
+
+An episode always runs to its end; a block's end only decides what comes after. Intros and end credits are never skipped. A Play that started counts its episode as used. Shows go from the first episode to the last, then start again.
+
+## Lock In
+
+- Fills each block of the chosen dates with episodes, from the show's next one on, until their usual lengths cover the block, and checks each at the Hub, soonest first.
+- Available: a green check. An empty list: the next episode of the show takes its place. A block is flagged only when no episode of its show is available. The Hub being away flags nothing; Lock In waits and goes on.
+- One check at a time with a pause between them, and a limit of checks for each day, both in the settings. At the limit it goes on the next day by itself, and the page says so.
+- An answer is kept for 14 days, so copied weeks cost little. It survives a restart, and so does a Lock In that is under way.
+- Editing a locked block unlocks that block only.
