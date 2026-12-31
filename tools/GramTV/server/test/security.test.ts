@@ -210,6 +210,105 @@ test('title site redirects are refused and never reach internal servers', async 
   assert.equal(trapHits, 0);
 });
 
+test('title site follows up to 3 https sibling redirects, and refuses other sites, http downgrades, and private IPs', async (t) => {
+  const v4 = (...octets: number[]) => octets.join('.');
+  const showBody = Buffer.from(
+    JSON.stringify({
+      meta: {
+        id: 'tt0000010',
+        name: 'Harbor Lanterns',
+        releaseInfo: '1984',
+        runtime: '30 min',
+        videos: [{ season: 1, episode: 1, name: 'Pilot', released: '1984-01-01T00:00:00.000Z' }],
+      },
+    }),
+  );
+
+  let mode: 'sibling' | 'three-hops' | 'four-hops' | 'other-site' | 'http-downgrade' | 'bad-port' | 'private-ip' | 'mixed-ip' = 'sibling';
+  const contacted: string[] = [];
+  const folder = mkdtempSync(join(tmpdir(), 'gramtv-sibling-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+
+  const app = await start({
+    folder,
+    port: 0,
+    host: '127.0.0.1',
+    titlesUrl: 'https://v3.cinemeta.example',
+    subtitlesUrl: 'http://127.0.0.1:1',
+    clock: { now: () => new Date('2026-03-02T09:00').getTime() },
+    site: {
+      resolve(host, _opts, cb) {
+        if (host === 'private.cinemeta.example') return cb(null, [{ address: v4(192, 168, 0, 1), family: 4 }]);
+        if (host === 'mixed.cinemeta.example') {
+          return cb(null, [
+            { address: '93.184.216.34', family: 4 },
+            { address: '127.0.0.1', family: 4 },
+          ]);
+        }
+        cb(null, [{ address: '93.184.216.34', family: 4 }]);
+      },
+      async send(url) {
+        contacted.push(url.href);
+        if (url.hostname === 'v3.cinemeta.example') {
+          const targets: Record<typeof mode, string> = {
+            sibling: 'https://live.cinemeta.example/meta/series/tt0000010.json',
+            'three-hops': 'https://hop1.cinemeta.example/meta/series/tt0000010.json',
+            'four-hops': 'https://hop0.cinemeta.example/meta/series/tt0000010.json',
+            'other-site': 'https://evil.example/meta/series/tt0000010.json',
+            'http-downgrade': 'http://live.cinemeta.example/meta/series/tt0000010.json',
+            'bad-port': 'https://live.cinemeta.example:8443/meta/series/tt0000010.json',
+            'private-ip': 'https://private.cinemeta.example/meta/series/tt0000010.json',
+            'mixed-ip': 'https://mixed.cinemeta.example/meta/series/tt0000010.json',
+          };
+          return { status: 307, location: targets[mode] };
+        }
+        if (url.hostname === 'hop0.cinemeta.example') return { status: 307, location: 'https://hop1.cinemeta.example/meta/series/tt0000010.json' };
+        if (url.hostname === 'hop1.cinemeta.example') return { status: 307, location: 'https://hop2.cinemeta.example/meta/series/tt0000010.json' };
+        if (url.hostname === 'hop2.cinemeta.example') return { status: 307, location: 'https://live.cinemeta.example/meta/series/tt0000010.json' };
+        if (url.hostname === 'live.cinemeta.example') return { status: 200, body: showBody };
+        return { status: 200, body: showBody };
+      },
+    },
+  });
+  t.after(() => app.stop());
+
+  // 1) One https sibling redirect works and returns episodes.
+  mode = 'sibling';
+  contacted.length = 0;
+  const ok1 = await fetch(`${app.url}/api/show?id=tt0000010`);
+  assert.equal(ok1.status, 200);
+  const body1 = await ok1.json();
+  assert.equal(body1.name, 'Harbor Lanterns');
+  assert.equal(body1.episodes.length, 1);
+  assert.deepEqual(contacted, [
+    'https://v3.cinemeta.example/meta/series/tt0000010.json',
+    'https://live.cinemeta.example/meta/series/tt0000010.json',
+  ]);
+
+  // 2) Three hops (the maximum) still work.
+  mode = 'three-hops';
+  contacted.length = 0;
+  const ok3 = await fetch(`${app.url}/api/show?id=tt0000011`);
+  assert.equal(ok3.status, 200);
+  assert.equal(contacted.length, 4);
+
+  // 3) Four hops are refused without contacting the 4th redirect target.
+  mode = 'four-hops';
+  contacted.length = 0;
+  const tooMany = await fetch(`${app.url}/api/show?id=tt0000012`);
+  assert.equal(tooMany.status, 502);
+  assert.equal(contacted.some((u) => u.includes('live.cinemeta.example')), false);
+
+  // 4) Other site, http downgrade, non-default port, and private/mixed IPs are refused and never contacted.
+  for (const [idx, badMode] of (['other-site', 'http-downgrade', 'bad-port', 'private-ip', 'mixed-ip'] as const).entries()) {
+    mode = badMode;
+    contacted.length = 0;
+    const res = await fetch(`${app.url}/api/show?id=tt000002${idx}`);
+    assert.equal(res.status, 502, `${badMode} must be refused`);
+    assert.deepEqual(contacted, [`https://v3.cinemeta.example/meta/series/tt000002${idx}.json`], `${badMode} target must never be contacted`);
+  }
+});
+
 test('Hub rejects root manifest links, encoded traversal or non-/play/v paths, and error bodies that hang', async (t) => {
   const h = await home(t);
   // Root /manifest.json (empty base path) must be rejected so own() cannot match the whole host.
@@ -316,8 +415,8 @@ test('subtitle add-on cannot reach localhost subdomains or private/home-network 
     { name: 'The.Lamp.Makers.S01E01', text: srt(), hash, more: { url: 'http://evil.localhost/file.srt' } },
   );
 
-  // Also test public-IP validator and readPublicText directly so sibling add-on hosts resolving to LAN/loopback are refused.
-  const { isPublicIp, readPublicText } = await import('../src/subtitles.ts');
+  // Also test public-IP validator and shared readSiteText directly so sibling add-on hosts resolving to LAN/loopback are refused.
+  const { isPublicIp, readSiteText } = await import('../src/site.ts');
   const v4 = (...octets: number[]) => octets.join('.');
   for (const blocked of [
     '127.0.0.1',
@@ -351,14 +450,22 @@ test('subtitle add-on cannot reach localhost subdomains or private/home-network 
   await new Promise<void>((done) => internal.listen(0, '127.0.0.1', done));
   t.after(() => new Promise<void>((done) => internal.close(() => done())));
   const internalPort = (internal.address() as AddressInfo).port;
-  const blockedText = await readPublicText(
-    `http://subs.strem.io:${internalPort}/file.srt`,
-    1024 * 1024,
-    AbortSignal.timeout(2000),
-    (_host, _opts, cb) => cb(null, [{ address: '127.0.0.1', family: 4 }]),
+  const subBase = new URL('https://opensubtitles-v3.strem.io');
+  assert.equal(
+    await readSiteText(subBase, `http://subs.strem.io:${internalPort}/file.srt`, 1024 * 1024, AbortSignal.timeout(2000)),
+    undefined,
   );
-  assert.equal(blockedText, undefined);
   assert.equal(internalHits, 0);
+
+  let resolveCalls = 0;
+  const blockedText = await readSiteText(subBase, 'https://subs.strem.io/file.srt', 1024 * 1024, AbortSignal.timeout(2000), {
+    resolve(_host, _opts, cb) {
+      resolveCalls++;
+      cb(null, [{ address: '127.0.0.1', family: 4 }]);
+    },
+  });
+  assert.equal(blockedText, undefined);
+  assert.equal(resolveCalls, 1);
 
   let play;
   for (let i = 0; i < 200; i++) {

@@ -1,8 +1,10 @@
 // Shows by name, and their episodes. They come from Cinemeta, which needs no key and counts episodes as the Hub does.
-import { field, readJson, textOf } from './ask.ts';
+import { field, textOf } from './ask.ts';
 import type { Clock } from './clock.ts';
 import { order } from './schedule.ts';
 import type { EpisodeNumber } from './schedule.ts';
+import { readSiteJson } from './site.ts';
+import type { SiteOptions } from './site.ts';
 import type { State, Store } from './store.ts';
 
 export interface Episode extends EpisodeNumber {
@@ -47,13 +49,17 @@ export class Titles {
   readonly #store: Store;
   readonly #clock: Clock;
   readonly #url: string;
+  readonly #base: URL;
+  readonly #site?: SiteOptions;
   /** When each show's list was last asked for to make it new. */
   readonly #renewedAt = new Map<string, number>();
 
-  constructor(store: Store, clock: Clock, url: string) {
+  constructor(store: Store, clock: Clock, url: string, site?: SiteOptions) {
     this.#store = store;
     this.#clock = clock;
     this.#url = url.replace(/\/+$/, '');
+    this.#base = new URL(this.#url);
+    this.#site = site;
   }
 
   async search(words: string): Promise<Found[]> {
@@ -104,14 +110,8 @@ export class Titles {
   }
 
   async #ask(path: string): Promise<unknown> {
-    let answer;
-    try {
-      answer = await fetch(this.#url + path, { redirect: 'error', signal: AbortSignal.timeout(ASK_MS) });
-    } catch {
-      throw new TitlesAway();
-    }
-    const body = await readJson(answer, LIMIT);
-    if (!answer.ok || body === undefined) throw new TitlesAway();
+    const body = await readSiteJson(this.#base, this.#url + path, LIMIT, AbortSignal.timeout(ASK_MS), this.#site);
+    if (body === undefined) throw new TitlesAway();
     return body;
   }
 }
