@@ -35,7 +35,11 @@ test('the TV gets the first episode of the block that is on, with the subtitle s
     },
     settings: {
       subtitles: { on: true, language: 'en', preferHearingImpaired: true },
+      prepareMs: 240_000,
       prewarmMs: 20_000,
+      upNextMs: 180_000,
+      welcomeMs: 60_000,
+      card: { greeting: 'Good morning!', signature: '' },
       stallMs: 20_000,
       retryMs: 15_000,
       heartbeatMs: 5_000,
@@ -98,16 +102,15 @@ test('asking for what follows a Play means that it had its turn, even when its s
   assert.equal(number(await h.play(play.playId)), '1x2');
 });
 
-test('the next block follows once its time has come, also when the TV asks a little before', async (t) => {
+test('the next block follows once its time has come, also when the TV asks well before', async (t) => {
   const h = await home(t);
   await onAir(h);
   await h.block(FERRY, MONDAY, '12:00-13:00');
   h.at(`${MONDAY} 11:50`);
   const lamps = await h.play();
   await h.event(lamps.playId, 'started');
-  h.at(`${MONDAY} 11:59`);
-  h.later(45 / 60);
-  const ferry = await h.play(lamps.playId);
+  h.at(`${MONDAY} 11:54`);
+  const ferry = await h.play(lamps.playId, false, 7 * 60_000);
   assert.equal(ferry.show, 'Ferry Lane');
   await h.event(lamps.playId, 'ended');
   await h.event(ferry.playId, 'started');
@@ -188,14 +191,13 @@ test('the Hub being away is no Fail: the same episode plays once it is back', as
   await onAir(h);
   await h.hub.stop();
   for (let count = 0; count < 5; count++) assert.equal((await h.settled()).state, 'waiting');
+  h.hub.manifest = 'away';
   await h.hub.start();
-  h.hub.episode('tt0000001:1:1', 'away');
-  await until(() => h.next().then(() => h.hub.asked.length > 1));
-  assert.equal((await h.settled()).state, 'waiting');
-  h.hub.episode('tt0000001:1:1', 'refused');
+  for (let count = 0; count < 5; count++) assert.equal((await h.settled()).state, 'waiting');
+  h.hub.manifest = 'refused';
   await until(async () => (await h.next()) && (await h.get('/api/settings')).body.hub.problem === 'refused');
   assert.equal((await h.next()).state, 'waiting');
-  h.hub.episode('tt0000001:1:1', 'plays');
+  h.hub.manifest = 'kaiju';
   assert.equal(number(await h.play()), '1x1');
 });
 

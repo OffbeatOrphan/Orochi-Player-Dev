@@ -1,45 +1,95 @@
 // What the TV plays now, and why.
 import { randomUUID } from 'node:crypto';
 
+import { addDays, dateOf } from './clock.ts';
 import type { Clock } from './clock.ts';
-import type { Hub, Hunt } from './hub.ts';
-import { blockAt, nextEpisode, pass } from './schedule.ts';
-import type { Turn } from './schedule.ts';
+import type { Hub, HubProblem, Hunt } from './hub.ts';
+import { blockAt, endsAt, nextEpisode, pass, startsAt } from './schedule.ts';
+import type { EpisodeNumber, Turn } from './schedule.ts';
 import type { Store } from './store.ts';
 import type { Episode, Titles } from './titles.ts';
 
+/** Why a show has its turn: a missed Must-See block, the clock, or as one of the two fallback shows. */
+export type Why = 'catch-up' | 'block' | 'overnight' | 'backup';
+
+interface Choice extends Turn {
+  why: Why;
+}
+
 /** One showing of one episode on the TV. */
-export interface Play extends Turn, Episode {
+export interface Play extends Choice, Episode {
   playId: string;
-  /** The Play it follows, as the TV asked. */
-  after: string | null;
   show: string;
   /**
-   * Preparing, ready and started follow each other. `ended` and `failed` are its end, and `dropped` when the TV never
-   * started it and it is not offered any more.
+   * Preparing, ready and started follow each other. `ended`, `failed` and `skipped` are its end. `dropped` is one that
+   * is not offered any more before the TV started it; the TV can still have it, and start it.
    */
-  status: 'preparing' | 'ready' | 'started' | 'ended' | 'failed' | 'dropped';
+  status: 'preparing' | 'ready' | 'started' | 'ended' | 'failed' | 'skipped' | 'dropped';
   /** Where the TV finds the video, once ready. It holds the install link's key. */
   url: string | null;
-  /** Why it failed, in plain words. */
+  /** What went wrong, in plain words. */
   reason: string | null;
   /** When its status last changed. */
   at: number;
+  /** When it was chosen, and the moment it was chosen for. */
+  chosenAt: number;
+  playsAt: number;
+  /** How often the TV got it when it had just been switched on. */
+  wakes: number;
+  /** The Fails in a row before it, once it started. */
+  before: Row | null;
+}
+
+/** The Fails in a row of one turn. */
+interface Row {
+  count: number;
+  /** There were 3, so in its own block this show stands back behind the fallback shows. */
+  broken: boolean;
+  /** When the last 3 were full. */
+  restedAt: number | null;
+}
+
+export interface Problem {
+  at: number;
+  what: string;
+  /** Which episode, `null` when it was not about one. */
+  episode: (EpisodeNumber & { show: string }) | null;
 }
 
 export interface PlaybackState {
   /** The newest Plays, oldest first. */
   plays: Play[];
-  /** The Fails in a row of one turn, and when the last one was. */
-  fails: (Turn & { count: number; at: number }) | null;
+  /** The newest rows of Fails, oldest first. */
+  rows: (Turn & Row)[];
+  /** The last date the TV was turned on. */
+  wokeOn: string | null;
+  /** The missed Must-See block that is to be made up for. */
+  owed: string | null;
+  /** The blocks of yesterday and today whose show played. */
+  shown: string[];
+  /** The episode the Hub went silent on, and how often in a row. */
+  silent: (EpisodeNumber & { showId: string; count: number }) | null;
+  /** The newest problems, oldest first. */
+  problems: Problem[];
 }
 
 export type Next = { state: 'ready'; play: Play } | { state: 'preparing'; show: string } | { state: 'waiting' };
 
 export type TvEvent = 'started' | 'ended' | 'failed';
 
+/** Whether a button could be obeyed: `same` and `nothing` say that the TV should rather go on with what it has. */
+export type Obeyed = 'heard' | 'over' | 'same' | 'nothing';
+
 const PLAYS_KEPT = 20;
-const MOST_FAILS = 3;
+const ROWS_KEPT = 20;
+const PROBLEMS_KEPT = 20;
+/** In a row, and the thing is given up: Fails of a show, silences of the Hub on an episode, falls of the TV app over it. */
+const MOST_TRIES = 3;
+
+const HUB_PROBLEMS = {
+  away: 'Codename: Kaiju did not answer.',
+  refused: 'Codename: Kaiju does not know the install link any more.',
+};
 
 export class Playback {
   readonly #store: Store;
@@ -48,6 +98,8 @@ export class Playback {
   readonly #titles: Titles;
   /** The hunt that is under way for the Play that is being prepared. */
   #hunting: { playId: string; stop: AbortController } | null = null;
+  /** The trouble with the Hub that is among the problems already. */
+  #noted: HubProblem | null = null;
 
   constructor(store: Store, clock: Clock, hub: Hub, titles: Titles) {
     this.#store = store;
@@ -56,97 +108,260 @@ export class Playback {
     this.#titles = titles;
   }
 
-  /** What to play once the Play `after` is over, or now. It answers at once and prepares in the background. */
-  next(after: string | null): Next {
+  // The TV
+
+  /**
+   * What to play in `inMs`, once the Play `after` is over, or now. It answers at once and prepares in the background.
+   * `wake`: the TV was just turned on.
+   */
+  next(after: string | null, inMs: number, wake: boolean): Next {
     // Asking for what comes after a Play means that it had its turn, even when the TV's word of it got lost.
-    if (after !== null && this.#offered()?.playId === after) this.event(after, 'started', '');
+    if (after !== null && this.offered?.playId === after) this.#started(this.offered);
+    if (wake) this.#woke();
 
-    const stale = this.#clock.now() - this.#store.state.settings.unstartedMs;
-    const offered = this.#offered();
-    if (offered && !this.#hunting && offered.at < stale) this.drop();
-    if (!this.#offered()) this.#offer(after);
+    const { prepareMs, upNextMs, welcomeMs } = this.#store.state.settings;
+    const moment = this.#clock.now() + Math.min(inMs, Math.max(prepareMs + upNextMs, welcomeMs));
+    const offered = this.offered;
+    if (offered && (this.#isStale(offered) || !this.#fits(offered, wake ? moment : null))) this.drop();
+    else if (offered?.status === 'ready' && wake) this.#given(offered);
+    if (!this.offered) this.#choose(moment);
 
-    const play = this.#offered();
+    const play = this.offered;
     if (play?.status === 'ready') return { state: 'ready', play };
     if (play && !this.#hunting) this.#hunt(play);
     return play && !this.#hub.problem ? { state: 'preparing', show: play.show } : { state: 'waiting' };
   }
 
   /** What the TV says about a Play. Told twice it counts once, and one that is not known counts for nothing. */
-  event(playId: string, event: TvEvent, reason: string): void {
-    const play = this.#store.state.playback.plays.find((play) => play.playId === playId);
-    if (!play || play.status === event || play.status === 'ended' || play.status === 'failed') return;
-    this.#record(play, event, reason);
+  async event(playId: string, event: TvEvent, reason: string): Promise<void> {
+    if (!isOpen(this.play(playId))) return;
+    const away = event === 'failed' && !(await this.#hub.answers());
+    // Meanwhile it can have been told again.
+    const play = this.play(playId);
+    if (!isOpen(play)) return;
+    if (event !== 'failed') this.#started(play);
+    if (event === 'ended') this.#store.note(({ playback }) => update(playback, playId, { status: 'ended', at: this.#clock.now() }));
+    if (event === 'failed') {
+      if (away && (play.status === 'started' || !this.#silencesHub(play))) this.#interrupted(play, reason);
+      else this.#failed(play, reason);
+    }
     // While the next one is prepared already, the Hub works for that one.
-    if (!this.#offered()) this.#hub.release();
+    if (!this.offered) this.#hub.release();
+  }
+
+  /** Looks whether what is prepared is still right, and prepares the right thing if not. */
+  refit(): void {
+    const offered = this.offered;
+    if (!offered || this.#isStale(offered) || this.#fits(offered)) return;
+    this.drop();
+    this.#prepare(offered.playsAt);
   }
 
   /** The Play that is prepared but did not start is not offered any more; its episode stays the next one of its show. */
   drop(): void {
-    this.#hunting?.stop.abort();
-    this.#hunting = null;
-    const offered = this.#offered();
-    if (offered) {
-      this.#store.note(({ playback }) => {
-        // The TV never heard of one that was not ready.
-        if (offered.status === 'preparing') playback.plays = playback.plays.filter((play) => play.playId !== offered.playId);
-        else update(playback, offered.playId, { status: 'dropped', at: this.#clock.now() });
-      });
-    }
+    this.#putAside('dropped');
     this.#hub.release();
   }
 
-  close(): void {
-    this.#hunting?.stop.abort();
-  }
+  // The page
 
   /** The Play the TV gets for its question until it started, failed or was dropped. */
-  #offered(): Play | null {
+  get offered(): Play | null {
     return this.#store.state.playback.plays.find((play) => play.status === 'preparing' || play.status === 'ready') ?? null;
   }
 
-  /** Decides what comes next, if anything. */
-  #offer(after: string | null): void {
+  play(playId: string | null): Play | null {
+    return this.#store.state.playback.plays.find((play) => play.playId === playId) ?? null;
+  }
+
+  /** Ends a Play before its time, and prepares what the clock says now. */
+  skip(playId: string): Obeyed {
+    const play = this.play(playId);
+    if (!isOpen(play)) return 'over';
+    const turn = this.#turn(this.#clock.now(), { owed: play.why !== 'catch-up' });
+    if (!turn) return 'nothing';
+    if (this.offered?.playId === playId) this.#putAside('skipped');
+    this.#store.note((state) => {
+      if (play.status !== 'started') pass(state, play, play);
+      if (play.why === 'catch-up') state.playback.owed = null;
+      update(state.playback, playId, { status: 'skipped', at: this.#clock.now() });
+    });
+    this.#prepareNow();
+    return 'heard';
+  }
+
+  /** Leaves what plays or is prepared, `playId`, for what the clock says now. */
+  switchNow(playId: string | null): Obeyed {
+    const play = this.play(playId);
+    const turn = this.#turn(this.#clock.now(), { owed: false });
+    if (!turn) return 'nothing';
+    if (isOpen(play) && play.showId === turn.showId) return 'same';
+    if (isOpen(play) && this.offered?.playId !== playId) {
+      this.#store.note(({ playback }) => update(playback, play.playId, { status: 'skipped', at: this.#clock.now() }));
+    }
+    this.#store.note(({ playback }) => (playback.owed = null));
+    this.#prepareNow();
+    return 'heard';
+  }
+
+  /** Why the TV has nothing to play, `null` when it has. */
+  get waitsFor(): HubProblem | 'resting' | 'nothing' | null {
+    if (this.#hub.problem) return this.#hub.problem;
+    const now = this.#clock.now();
+    if (this.offered || this.#turn(now)) return null;
+    return this.#inTurn(now).length ? 'resting' : 'nothing';
+  }
+
+  /** Something the TV says went wrong. Mostly it told that with its Play already. */
+  complaint(what: string): void {
+    const { plays, problems } = this.#store.state.playback;
+    if (plays.some((play) => play.reason === what) || problems.at(-1)?.what === sentence(what)) return;
+    this.#store.note(({ playback }) => this.#problem(playback, what, null));
+  }
+
+  close(): void {
+    const hunting = this.#hunting;
+    // What was being prepared stays so, and is prepared anew after the start.
+    this.#hunting = null;
+    hunting?.stop.abort();
+  }
+
+  // Whose turn it is
+
+  /** Everything that may fill the screen at a moment, the best first. */
+  #inTurn(moment: number, { owed = true } = {}): Choice[] {
+    const { state } = this.#store;
+    const fallback = (why: 'overnight' | 'backup') => {
+      const showId = state.comfort[why];
+      return showId === null ? [] : [{ showId, blockId: null, why }];
+    };
+    const catchUp = owed ? this.#catchUp() : [];
+    const block = blockAt(state, moment);
+    if (!block) return [...catchUp, ...fallback('overnight'), ...fallback('backup')];
+    const own: Choice = { showId: block.showId, blockId: block.id, why: 'block' };
+    const comfort = [...fallback('backup'), ...fallback('overnight')];
+    return [...catchUp, ...(this.#row(own)?.broken ? [...comfort, own] : [own, ...comfort])];
+  }
+
+  #catchUp(): Choice[] {
+    const { blocks, playback } = this.#store.state;
+    const missed = blocks.find((block) => block.id === playback.owed && block.date === dateOf(this.#clock.now()));
+    if (!missed) return [];
+    const choice: Choice = { showId: missed.showId, blockId: missed.id, why: 'catch-up' };
+    return this.#row(choice)?.broken ? [] : [choice];
+  }
+
+  /** Whose turn it is at a moment, as it stood when `asOf`. `null`: nobody's, or every one of them has to rest. */
+  #turn(moment: number, { asOf = this.#clock.now(), owed = true } = {}): Choice | null {
+    const { state } = this.#store;
+    return this.#inTurn(moment, { owed }).find((turn) => !this.#isResting(turn, asOf) && nextEpisode(state, turn)) ?? null;
+  }
+
+  /** After 3 Fails in a row a turn rests for a while, so that a broken show does not keep the Hub busy without a pause. */
+  #isResting(turn: Turn, asOf: number): boolean {
+    const restedAt = this.#row(turn)?.restedAt ?? null;
+    return restedAt !== null && asOf - restedAt < this.#store.state.settings.restMs;
+  }
+
+  #row(turn: Turn): Row | null {
+    return this.#store.state.playback.rows.find((row) => isSameTurn(row, turn)) ?? null;
+  }
+
+  /** The first time in a day the TV is turned on, it is owed what it missed. Before the day's first block it is still night. */
+  #woke(): void {
+    const { blocks, playback } = this.#store.state;
+    const now = this.#clock.now();
+    const today = dateOf(now);
+    const begun = blocks.filter((block) => block.date === today && startsAt(block) <= now);
+    if (playback.wokeOn === today || !begun.length) return;
+    const missed = begun
+      .filter((block) => block.mustSee && endsAt(block) <= now && !playback.shown.includes(block.id))
+      .sort((a, b) => startsAt(a) - startsAt(b));
+    this.#store.note(({ playback }) => {
+      playback.wokeOn = today;
+      playback.owed = missed[0]?.id ?? null;
+    });
+  }
+
+  // What is prepared
+
+  /** Chooses what plays at a moment, if anything. */
+  #choose(moment: number): void {
     if (this.#hub.problem === 'no-link') return;
-    const { plays } = this.#store.state.playback;
-    // Asked before the end of what plays: what counts is the time when that is over.
-    const early = plays.some((play) => play.playId === after && play.status === 'started');
-    const moment = this.#clock.now() + (early ? this.#store.state.settings.prewarmMs : 0);
     const turn = this.#turn(moment);
     if (!turn) return;
     this.#titles.renew(turn.showId);
     const episode = nextEpisode(this.#store.state, turn);
     const show = this.#store.state.shows[turn.showId];
     if (!episode || !show) return;
+    const now = this.#clock.now();
     const play: Play = {
       playId: randomUUID(),
-      after,
       ...turn,
       show: show.name,
       ...episode,
       status: 'preparing',
       url: null,
       reason: null,
-      at: this.#clock.now(),
+      at: now,
+      chosenAt: now,
+      playsAt: moment,
+      wakes: 0,
+      before: null,
     };
-    this.#store.note((state) => (state.playback.plays = [...state.playback.plays, play].slice(-PLAYS_KEPT)));
+    this.#store.note(({ playback }) => (playback.plays = [...playback.plays, play].slice(-PLAYS_KEPT)));
   }
 
-  /** Whose turn it is at a moment. `null`: nobody's. */
-  #turn(moment: number): Turn | null {
-    const block = blockAt(this.#store.state, moment);
-    if (!block) return null;
-    const turn = { showId: block.showId, blockId: block.id };
-    return this.#resting(turn) ? null : turn;
+  /** Chooses and hunts at once, for a TV that waits already or will soon. */
+  #prepare(moment: number): void {
+    this.#choose(Math.max(moment, this.#clock.now()));
+    const offered = this.offered;
+    if (offered) this.#hunt(offered);
+    else this.#hub.release();
   }
 
-  /** After 3 Fails in a row a turn rests for a while, so that a broken show does not keep the Hub busy without a pause. */
-  #resting(turn: Turn): boolean {
-    const { playback, settings } = this.#store.state;
-    const fails = playback.fails;
-    return (
-      isSameTurn(fails, turn) && fails.count % MOST_FAILS === 0 && this.#clock.now() - fails.at < settings.restMs
-    );
+  /** For a TV that lets go of what it plays: what is prepared stays when it is right for now too. */
+  #prepareNow(): void {
+    const now = this.#clock.now();
+    const offered = this.offered;
+    if (offered && this.#fits(offered, now)) {
+      this.#store.note(({ playback }) => update(playback, offered.playId, { chosenAt: now, playsAt: now }));
+    } else {
+      if (offered) this.#putAside('skipped');
+      this.#prepare(now);
+    }
+  }
+
+  /**
+   * Whether a Play that is prepared would be chosen again: the schedule can have changed, or its show failed meanwhile.
+   * It is judged for the moment it was chosen for, so that the clock alone never changes a choice, or for `moment`.
+   */
+  #fits(play: Play, moment: number | null = null): boolean {
+    const turn = moment === null ? this.#turn(play.playsAt, { asOf: play.chosenAt }) : this.#turn(moment);
+    return turn !== null && isSameTurn(turn, play);
+  }
+
+  #isStale(play: Play): boolean {
+    const waited = this.#clock.now() - Math.max(play.at, play.playsAt);
+    return !this.#hunting && waited > this.#store.state.settings.unstartedMs;
+  }
+
+  #putAside(status: 'dropped' | 'skipped'): void {
+    this.#hunting?.stop.abort();
+    this.#hunting = null;
+    const offered = this.offered;
+    if (!offered) return;
+    this.#store.note(({ playback }) => {
+      // The TV never heard of one that was not ready.
+      if (offered.status === 'preparing') playback.plays = playback.plays.filter((play) => play.playId !== offered.playId);
+      else update(playback, offered.playId, { status, at: this.#clock.now() });
+    });
+  }
+
+  /** The TV gets a Play that is ready when it was turned on. One it had before did not begin: maybe it made the app fall over. */
+  #given(play: Play): void {
+    if (play.wakes >= MOST_TRIES) this.#failed(play, 'The TV began anew each time it was to play this.');
+    else this.#store.note(({ playback }) => update(playback, play.playId, { wakes: play.wakes + 1 }));
   }
 
   #hunt(play: Play): void {
@@ -161,41 +376,122 @@ export class Playback {
 
   #found(play: Play, hunt: Hunt): void {
     if (hunt.got === 'video') {
+      this.#noted = null;
       const ready = { status: 'ready', url: hunt.url, at: this.#clock.now() } as const;
-      this.#store.note((state) => update(state.playback, play.playId, ready));
-    } else if (hunt.got === 'fail') {
-      this.#record(play, 'failed', hunt.reason);
-      // The TV waits already, so the next one follows at once.
-      this.#offer(play.after);
-      const next = this.#offered();
-      if (next) this.#hunt(next);
-      else this.#hub.release();
-    } else {
-      // The Hub is away, which says nothing about the episode. The TV asks again, and by then it can be another one's turn.
-      this.drop();
+      return this.#store.note(({ playback }) => update(playback, play.playId, ready));
     }
+    const failed = hunt.got === 'fail' ? hunt.reason : null;
+    const silenced = hunt.got === 'silent' && this.#silencesHub(play) ? 'Codename: Kaiju goes silent each time it is asked for this.' : null;
+    const reason = failed ?? silenced;
+    if (reason !== null) {
+      this.#noted = null;
+      this.#failed(play, reason);
+      return this.#prepare(play.playsAt);
+    }
+    // The Hub is away, which says nothing about the episode. The TV asks again, and by then it can be another one's turn.
+    const problem = this.#hub.problem;
+    if (problem && problem !== 'no-link' && problem !== this.#noted) {
+      this.#store.note(({ playback }) => this.#problem(playback, HUB_PROBLEMS[problem], null));
+    }
+    this.#noted = problem;
+    this.drop();
   }
 
-  #record(play: Play, event: TvEvent, reason: string): void {
-    const { showId, blockId, playId } = play;
-    const at = this.#clock.now();
+  // What became of it
+
+  #started(play: Play): void {
+    if (play.status === 'started') return;
+    const yesterday = addDays(dateOf(this.#clock.now()), -1);
     this.#store.note((state) => {
-      const { playback } = state;
-      if (play.status !== 'started') pass(state, play, play);
-      update(playback, playId, { status: event, reason: event === 'failed' ? reason : null, at });
-      if (event === 'ended') playback.fails = null;
-      if (event === 'failed') {
-        const before = isSameTurn(playback.fails, play) ? playback.fails.count : 0;
-        playback.fails = { showId, blockId, count: before + 1, at };
-      }
+      const { blocks, playback } = state;
+      pass(state, play, play);
+      playback.silent = null;
+      update(playback, play.playId, { status: 'started', at: this.#clock.now(), before: takeRow(playback, play) });
+      if (play.why === 'catch-up') playback.owed = null;
+      if (play.why === 'block') playback.shown.push(play.blockId!);
+      playback.shown = playback.shown.filter((id) => blocks.some((block) => block.id === id && block.date >= yesterday));
     });
   }
+
+  #failed(play: Play, reason: string): void {
+    const at = this.#clock.now();
+    this.#store.note((state) => {
+      const { playback, comfort, shows } = state;
+      if (play.status !== 'started') pass(state, play, play);
+      playback.silent = null;
+      update(playback, play.playId, { status: 'failed', reason, at });
+      this.#owedAgain(playback, play);
+      this.#problem(playback, reason, play);
+
+      const row = takeRow(playback, play);
+      const count = row.count + (play.before?.count ?? 0) + 1;
+      const isFull = count >= MOST_TRIES;
+      playback.rows.push({
+        showId: play.showId,
+        blockId: play.blockId,
+        count: isFull ? 0 : count,
+        broken: isFull || row.broken || (play.before?.broken ?? false),
+        restedAt: isFull ? at : (row.restedAt ?? play.before?.restedAt ?? null),
+      });
+      playback.rows = playback.rows.slice(-ROWS_KEPT);
+      if (!isFull || play.why !== 'block') return;
+      const backup = comfort.backup && shows[comfort.backup]?.name;
+      const instead = backup ? `${backup} takes the rest of its block.` : 'No Backup Comfort Show is chosen.';
+      this.#problem(playback, `${play.show} failed ${MOST_TRIES} times in a row. ${instead}`, null);
+    });
+  }
+
+  /** The TV could not play on because the Hub went away: no Fail. An episode that did not begin stays the next one. */
+  #interrupted(play: Play, reason: string): void {
+    this.#store.note(({ playback }) => {
+      update(playback, play.playId, { status: 'failed', reason, at: this.#clock.now() });
+      this.#owedAgain(playback, play);
+      this.#problem(playback, `${sentence(reason)} Codename: Kaiju was away.`, play);
+    });
+    this.#noted = 'away';
+  }
+
+  /** A catch-up that broke off is made up for with the next episode, unless something else is prepared already. */
+  #owedAgain(playback: PlaybackState, play: Play): void {
+    if (play.why === 'catch-up' && play.status === 'started' && !this.offered) playback.owed = play.blockId;
+  }
+
+  /** Counts that the Hub, which was there a moment ago, went silent on an episode. `true` once that is the episode's fault. */
+  #silencesHub({ showId, season, episode }: Play): boolean {
+    const { silent } = this.#store.state.playback;
+    const isSame = silent?.showId === showId && silent.season === season && silent.episode === episode;
+    const count = (isSame ? silent.count : 0) + 1;
+    this.#store.note(({ playback }) => (playback.silent = { showId, season, episode, count }));
+    return count >= MOST_TRIES;
+  }
+
+  #problem(playback: PlaybackState, what: string, play: Play | null): void {
+    const episode = play && { show: play.show, season: play.season, episode: play.episode };
+    playback.problems = [...playback.problems, { at: this.#clock.now(), what: sentence(what), episode }].slice(-PROBLEMS_KEPT);
+  }
+}
+
+/** Whether a Play can still get anywhere. */
+function isOpen(play: Play | null): play is Play {
+  return play !== null && !['ended', 'failed', 'skipped'].includes(play.status);
 }
 
 function update(playback: PlaybackState, playId: string, change: Partial<Play>): void {
   Object.assign(playback.plays.find((play) => play.playId === playId) ?? {}, change);
 }
 
-function isSameTurn<T extends Turn>(a: T | null, b: Turn): a is T {
-  return a !== null && a.showId === b.showId && a.blockId === b.blockId;
+function takeRow(playback: PlaybackState, turn: Turn): Row {
+  const row = playback.rows.find((row) => isSameTurn(row, turn));
+  playback.rows = playback.rows.filter((other) => other !== row);
+  return { count: row?.count ?? 0, broken: row?.broken ?? false, restedAt: row?.restedAt ?? null };
+}
+
+function isSameTurn(a: Turn, b: Turn): boolean {
+  return a.showId === b.showId && a.blockId === b.blockId;
+}
+
+/** `the picture stood still` as a sentence for the page. */
+function sentence(text: string): string {
+  const said = text || 'It did not play.';
+  return said[0]!.toUpperCase() + said.slice(1) + (/[.!?…]$/.test(said) ? '' : '.');
 }

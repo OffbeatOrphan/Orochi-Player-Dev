@@ -6,7 +6,9 @@ import type { Clock } from './clock.ts';
 import { webServer } from './http.ts';
 import { Hub } from './hub.ts';
 import { Playback } from './playback.ts';
+import { Remote } from './remote.ts';
 import { calendarRoutes } from './routes/calendar.ts';
+import { nowRoutes } from './routes/now.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { tvRoutes } from './routes/tv.ts';
 import { Store } from './store.ts';
@@ -29,6 +31,7 @@ export interface Parts {
   hub: Hub;
   titles: Titles;
   playback: Playback;
+  remote: Remote;
 }
 
 export interface App {
@@ -41,15 +44,18 @@ export async function start({ folder, port, host, titlesUrl, clock }: Options): 
   const hub = new Hub(store);
   const titles = new Titles(store, clock, titlesUrl);
   const playback = new Playback(store, clock, hub, titles);
-  const parts: Parts = { store, clock, hub, titles, playback };
+  const remote = new Remote(store, clock, playback);
+  const parts: Parts = { store, clock, hub, titles, playback, remote };
 
-  const server = webServer({ ...calendarRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts) }, join(import.meta.dirname, '../web'));
+  const routes = { ...calendarRoutes(parts), ...nowRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts) };
+  const server = webServer(routes, join(import.meta.dirname, '../web'));
   await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async stop() {
       playback.close();
+      remote.close();
       hub.close();
       const closed = new Promise((done) => server.close(done));
       server.closeAllConnections();

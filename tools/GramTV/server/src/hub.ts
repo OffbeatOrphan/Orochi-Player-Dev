@@ -10,7 +10,8 @@ export interface HubEpisode extends EpisodeNumber {
 /** Why nothing can be asked right now. It never says anything about an episode. */
 export type HubProblem = 'no-link' | 'away' | 'refused';
 
-export type Hunt = { got: 'video'; url: string } | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' };
+/** `silent`: the Hub was there a moment before and then gave no answer about this episode. */
+export type Hunt = { got: 'video'; url: string } | { got: 'fail'; reason: string } | { got: HubProblem | 'stopped' | 'silent' };
 
 const ADDON_ID = 'com.codenamekaiju.addon';
 const MANIFEST = '/manifest.json';
@@ -93,14 +94,17 @@ export class Hub {
     this.#hold();
     const found = await this.#ask<Hunt>(true, async (stop) => {
       const limit = AbortSignal.timeout(huntMs);
+      let isThere = false;
       try {
+        await this.#greet(stop);
+        isThere = true;
         return await this.#hunt(episode, AbortSignal.any([stop, dropped, limit]));
       } catch (error) {
         if (!(error instanceof NoAnswer)) throw error;
         if (error.problem === 'stopped' && limit.aborted && !dropped.aborted && !stop.aborted) {
           return { got: 'fail', reason: 'Codename: Kaiju found no copy that plays in time.' };
         }
-        return { got: error.problem };
+        return { got: isThere && error.problem !== 'stopped' ? 'silent' : error.problem };
       }
     });
     // Another hunt can have begun while a dropped one came to its end: the hold is that one's.
@@ -114,6 +118,17 @@ export class Hub {
     clearTimeout(this.#holdEnds);
     this.#held = false;
     this.#turn();
+  }
+
+  /** Whether the Hub is there at all, and takes the link. */
+  async answers(): Promise<boolean> {
+    try {
+      await this.#greet(new AbortController().signal);
+      return true;
+    } catch (error) {
+      if (!(error instanceof NoAnswer)) throw error;
+      return false;
+    }
   }
 
   /** Whether there is anything to play for an episode. It waits for its turn, and for as long as the TV needs the Hub. */
@@ -179,6 +194,12 @@ export class Hub {
   }
 
   // What is asked
+
+  /** The quickest question there is, answered whatever an episode does. */
+  async #greet(stop: AbortSignal): Promise<void> {
+    const answer = await this.#get(new URL(this.#link()), this.#store.state.settings.aliveMs, stop);
+    await answer.body?.cancel().catch(() => {});
+  }
 
   /** The address of the first entry of an episode's list, or `null` when there is nothing to play. */
   async #firstEntry(episode: HubEpisode, stop: AbortSignal): Promise<URL | null> {
