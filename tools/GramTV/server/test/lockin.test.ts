@@ -46,7 +46,7 @@ test('Lock In checks every episode of the chosen dates, the soonest first and on
   await h.block(FERRY, '2026-03-09', '09:00-10:00');
   h.hub.mostAtOnce = 0;
   await lockedIn(h);
-  assert.deepEqual(h.hub.asked, [
+  assert.deepEqual(h.hub.surveyed, [
     'tt0000001:1:1',
     'tt0000001:1:2',
     'tt0000001:1:3',
@@ -61,6 +61,7 @@ test('Lock In checks every episode of the chosen dates, the soonest first and on
   assert.deepEqual(await status(h), {
     running: false,
     standing: null,
+    isFull: false,
     checked: 8,
     total: 8,
     asks: null,
@@ -75,13 +76,13 @@ test('Lock In checks every episode of the chosen dates, the soonest first and on
 test('an episode with nothing to play makes way for the next one, also in the blocks after it', async (t) => {
   const h = await ready(t);
   h.hub.episode('tt0000001:1:2', 'empty');
-  h.hub.episode('tt0000001:2:1', 'fails');
+  h.hub.episode('tt0000001:2:1', 'never-plays');
   await h.block(LAMPS, MONDAY, '09:00-09:40');
   await h.block(LAMPS, TUESDAY, '09:00-09:40');
   await lockedIn(h);
   assert.deepEqual(await blocks(h), ['locked 1x1 1x3', 'locked 2x2 1x1']);
-  // It only follows Pulse Hunt to the address of a video.
-  assert.deepEqual(h.hub.opened, []);
+  // It asks for no list, and so presses play for none.
+  assert.deepEqual([h.hub.asked, h.hub.opened], [[], []]);
 
   h.at(`${MONDAY} 09:00`);
   const first = await h.watch();
@@ -97,7 +98,7 @@ test('a block is flagged only when its show has nothing at all to play', async (
   await h.block(FERRY, TUESDAY, '09:00-10:00');
   await lockedIn(h);
   assert.deepEqual(await blocks(h), ['nothing', 'locked 1x1', 'nothing']);
-  assert.equal(h.hub.asked.length, 3);
+  assert.equal(h.hub.surveyed.length, 3);
 
   // The TV still tries, as an answer can be days old.
   h.hub.episode('tt0000002:1:2', 'plays');
@@ -192,18 +193,18 @@ test('that there is something to play is remembered for good, so that a copied w
   h.hub.episode('tt0000002:1:4', 'empty');
   await h.block(FERRY, MONDAY, '09:00-10:00');
   await lockedIn(h);
-  assert.equal(h.hub.asked.length, 3);
+  assert.equal(h.hub.surveyed.length, 3);
   await h.post('/api/copy-week', { from: MONDAY, to: ['2026-03-09'] });
   // A copy is not locked in, but what is known shows.
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'open 1x4? 1x1 1x2']);
   await lockedIn(h, '2026-03-09', '2026-03-15');
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'locked 1x1 1x2 1x3']);
-  assert.equal(h.hub.asked.length, 4);
+  assert.equal(h.hub.surveyed.length, 4);
 
   h.at('2027-03-17 08:00');
   await h.block(FERRY, '2027-03-17', '09:00-10:00');
   await lockedIn(h, '2027-03-17', '2027-03-17');
-  assert.equal(h.hub.asked.length, 4);
+  assert.equal(h.hub.surveyed.length, 4);
 });
 
 test('that there is nothing to play is remembered for good, also in a block that is not locked and by the TV', async (t) => {
@@ -252,11 +253,11 @@ test('the TV goes first: Lock In stands still while its episode is prepared, unt
   await h.block(FERRY, TUESDAY, '09:00-10:00');
   const open = h.hub.hold('tt0000002:1:1');
   await lockIn(h, TUESDAY, TUESDAY);
-  await until(() => h.hub.asked.length === 1);
+  await until(() => h.hub.surveyed.length === 1);
   const play = await h.play();
   assert.equal((await status(h)).standing, 'tv');
   open();
-  assert.deepEqual(h.hub.asked, ['tt0000002:1:1', 'tt0000001:1:1']);
+  assert.deepEqual([h.hub.surveyed, h.hub.asked], [['tt0000002:1:1'], ['tt0000001:1:1']]);
   await h.event(play.playId, 'started');
   await until(async () => !(await status(h)).running);
   h.later(1);
@@ -299,7 +300,7 @@ function only(h: Home, { id, seasons }: { id: string; seasons: number[] }, ...pl
 }
 
 /** The episodes of Mill Road that were asked for, as `1:1 1:2`. */
-const askedOf = (h: Home) => h.hub.asked.map((episode) => episode.replace(`${MILL.id}:`, '')).join(' ');
+const askedOf = (h: Home) => h.hub.surveyed.map((episode) => episode.replace(`${MILL.id}:`, '')).join(' ');
 
 test('a season whose first episode has nothing is passed over, a good one after 2 in a row, and it comes back to them later', async (t) => {
   const h = await ready(t);
@@ -326,7 +327,7 @@ test('a show whose seasons have nothing goes behind the others, and the page say
   await h.block(FERRY, TUESDAY, '10:00-11:00');
   const open = h.hub.hold('tt0000002:1:1');
   await lockIn(h);
-  await until(() => h.hub.asked.includes('tt0000002:1:1'));
+  await until(() => h.hub.surveyed.includes('tt0000002:1:1'));
   assert.equal(askedOf(h), '1:1 tt0000002:1:1');
   const { asks, newest, tried } = await status(h);
   assert.deepEqual(asks, { showId: FERRY.id, show: FERRY.name, season: 1, episode: 1 });
@@ -399,8 +400,8 @@ test('when one flagged block turns out to have something, the search goes on as 
   await until(async () => (await blocks(h))[1] === 'locked 1x3');
 });
 
-test('a check that takes too long cannot tell: the others go on, it is asked again later, and it is never nothing', async (t) => {
-  const h = await ready(t, { checkHuntMs: 200 });
+test('a check can come to no answer: the others go on, it is asked again later, and it is never nothing', async (t) => {
+  const h = await ready(t);
   for (const episode of [1, 2]) h.hub.episode(`${LAMPS.id}:1:${episode}`, 'endless');
   await h.block(LAMPS, TUESDAY, '09:00-10:00');
   await h.block(FERRY, TUESDAY, '10:30-10:50');
@@ -409,17 +410,17 @@ test('a check that takes too long cannot tell: the others go on, it is asked aga
   await until(async () => (await status(h)).standing === 'slow');
   // Which episode the last block has hangs on those of the first one.
   assert.deepEqual(await blocks(h), ['checking 1x1? 1x2? 1x3', 'locked 1x1', 'checking 2x1']);
-  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3', 'tt0000002:1:1', 'tt0000001:2:1']);
+  assert.deepEqual(h.hub.surveyed, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3', 'tt0000002:1:1', 'tt0000001:2:1']);
 
   h.later(10);
-  await until(() => h.hub.asked.length === 7);
+  await until(() => h.hub.surveyed.length === 7);
   await until(async () => (await status(h)).standing === 'slow');
   for (const episode of [1, 2]) h.hub.episode(`${LAMPS.id}:1:${episode}`, 'plays');
   // Each time it waits twice as long. A new pace makes it look at once, and the queue is in order.
   h.later(19);
   await h.post('/api/lock-in/pace', { pauseSeconds: 0 });
   await h.post('/api/check', { showId: GARDEN.id, season: 1, episode: 1 });
-  assert.equal(h.hub.asked.length, 8);
+  assert.equal(h.hub.surveyed.length, 8);
   h.later(1);
   await until(async () => !(await status(h)).running);
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3', 'locked 1x1', 'locked 2x1']);
@@ -427,6 +428,7 @@ test('a check that takes too long cannot tell: the others go on, it is asked aga
 
 test('the TV ends a check that follows Pulse Hunt, and it is asked again once the episode plays', async (t) => {
   const h = await ready(t);
+  h.hub.survey = 'off';
   await h.block(LAMPS, MONDAY, '08:00-09:00');
   await h.block(FERRY, TUESDAY, '09:00-09:20');
   h.hub.episode('tt0000002:1:1', 'endless');
@@ -440,6 +442,62 @@ test('the TV ends a check that follows Pulse Hunt, and it is asked again once th
   assert.equal((await blocks(h))[1], 'locked 1x1');
 });
 
+// The Survey, and the full way without it
+
+test('the Hub says when to ask again: not before that, also after another click on Lock In', async (t) => {
+  const h = await ready(t);
+  h.hub.episode('tt0000002:1:1', 'endless');
+  h.hub.retryAfterS = 22 * 60;
+  await h.block(FERRY, TUESDAY, '09:00-09:20');
+  await lockIn(h);
+  await until(async () => (await status(h)).standing === 'slow');
+  h.hub.episode('tt0000002:1:1', 'plays');
+  h.later(21);
+  await lockIn(h);
+  // The queue is in order, so a check of Lock In would come before this one.
+  await h.post('/api/check', { showId: GARDEN.id, season: 1, episode: 1 });
+  assert.deepEqual(h.hub.surveyed, ['tt0000002:1:1', 'tt0000004:1:1']);
+  assert.deepEqual(await blocks(h), ['checking 1x1?']);
+  h.later(1);
+  await until(async () => !(await status(h)).running);
+  assert.deepEqual(await blocks(h), ['locked 1x1']);
+});
+
+test('with the Survey switched off in the Hub a check presses play, and says so, until it is on again', async (t) => {
+  const h = await ready(t);
+  h.hub.survey = 'off';
+  h.hub.episode('tt0000001:1:1', 'fails');
+  await h.block(LAMPS, TUESDAY, '09:00-09:40');
+  const open = h.hub.hold('tt0000001:2:1');
+  await lockIn(h);
+  await until(() => h.hub.asked.length === 2);
+  assert.equal((await status(h)).isFull, true);
+  h.hub.survey = 'on';
+  open();
+  await until(async () => !(await status(h)).running);
+  // The first season has nothing at its beginning, so the second one has its turn, and then what is left of the first.
+  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:2:1']);
+  assert.deepEqual(h.hub.surveyed, ['tt0000001:2:2', 'tt0000001:1:2', 'tt0000001:1:3']);
+});
+
+test('a Hub without the Survey needs an update: Lock In stands still, presses play for nothing, and goes on after it', async (t) => {
+  const h = await ready(t);
+  h.hub.survey = 'missing';
+  await h.block(LAMPS, TUESDAY, '09:00-09:20');
+  await lockIn(h);
+  await until(async () => (await status(h)).standing === 'outdated');
+  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 1 })).body.state, 'outdated');
+  assert.deepEqual([h.hub.asked, await blocks(h)], [[], ['checking 1x1?']]);
+  // The install link itself is a good one.
+  assert.equal((await h.get('/api/settings')).body.hub.problem, null);
+  h.hub.manifest = 'refused';
+  await until(async () => (await status(h)).standing === 'refused');
+  h.hub.manifest = 'kaiju';
+  h.hub.survey = 'on';
+  await until(async () => !(await status(h)).running);
+  assert.deepEqual(await blocks(h), ['locked 1x1']);
+});
+
 // How it goes on
 
 test('a Lock In that is under way goes on after a restart', async (t) => {
@@ -447,13 +505,13 @@ test('a Lock In that is under way goes on after a restart', async (t) => {
   await h.block(LAMPS, TUESDAY, '09:00-10:00');
   const open = h.hub.hold('tt0000001:1:2');
   await lockIn(h);
-  await until(() => h.hub.asked.length === 2);
+  await until(() => h.hub.surveyed.length === 2);
   await h.restartServer();
-  await until(() => h.hub.asked.length === 3);
+  await until(() => h.hub.surveyed.length === 3);
   open();
   await until(async () => !(await status(h)).running);
   assert.deepEqual(await blocks(h), ['locked 1x1 1x2 1x3']);
-  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:2', 'tt0000001:1:3']);
+  assert.deepEqual(h.hub.surveyed, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:2', 'tt0000001:1:3']);
 });
 
 test('Lock In can be stopped: the check under way still counts, and what is not checked yet stays open', async (t) => {
@@ -462,14 +520,14 @@ test('Lock In can be stopped: the check under way still counts, and what is not 
   await h.block(FERRY, TUESDAY, '09:00-10:00');
   const open = h.hub.hold('tt0000002:1:2');
   await lockIn(h);
-  await until(() => h.hub.asked.length === 4);
+  await until(() => h.hub.surveyed.length === 4);
   await h.post('/api/lock-in/stop', {});
   assert.equal((await status(h)).running, false);
   open();
   await until(async () => (await blocks(h)).join() === 'locked 1x1 1x2,open 1x1 1x2 1x3?');
   // The queue is in order, so another check of Lock In would come before this one.
   await h.post('/api/check', { showId: GARDEN.id, season: 1, episode: 1 });
-  assert.deepEqual(h.hub.asked.slice(3), ['tt0000002:1:2', 'tt0000004:1:1']);
+  assert.deepEqual(h.hub.surveyed.slice(3), ['tt0000002:1:2', 'tt0000004:1:1']);
 });
 
 test('after every check there is a rest, and one twice as long when it found nothing', async (t) => {
@@ -477,7 +535,7 @@ test('after every check there is a rest, and one twice as long when it found not
   h.hub.episode(`${HARBOR.id}:1:2`, 'empty');
   await h.block(HARBOR, TUESDAY, '09:00-10:00');
   await lockedIn(h);
-  const [first, second, third] = h.hub.askedAt as [number, number, number, number];
+  const [first, second, third] = h.hub.surveyedAt as [number, number, number, number];
   assert.ok(second - first >= 299, `${second - first} ms after a video`);
   assert.ok(third - second >= 599, `${third - second} ms after nothing`);
 });
@@ -495,7 +553,7 @@ test('the time that is left counts how long the checks took and the rests betwee
     await h.block(HARBOR, TUESDAY, '09:00-10:20');
     const open = h.hub.hold(`${HARBOR.id}:1:1`);
     await lockIn(h);
-    await until(() => h.hub.asked.length === 1);
+    await until(() => h.hub.surveyed.length === 1);
     const before = await status(h);
     assert.deepEqual([before.pauseSeconds, before.leftMs], [5, null]);
     h.later(1);
@@ -515,7 +573,7 @@ test('a new pace counts at once, also during a rest or a check', async (t) => {
   await until(async () => (await status(h)).checked === 1);
   const open = h.hub.hold('tt0000001:1:2');
   await h.post('/api/lock-in/pace', { pauseSeconds: 0 });
-  await until(() => h.hub.asked.length === 2);
+  await until(() => h.hub.surveyed.length === 2);
   open();
   await until(async () => !(await status(h)).running);
 
@@ -523,7 +581,7 @@ test('a new pace counts at once, also during a rest or a check', async (t) => {
   await h.block(FERRY, WEDNESDAY, '09:00-09:40');
   const openFerry = h.hub.hold('tt0000002:1:1');
   await lockIn(h);
-  await until(() => h.hub.asked.length === 3);
+  await until(() => h.hub.surveyed.length === 3);
   await h.post('/api/lock-in/pace', { pauseSeconds: 0 });
   openFerry();
   await until(async () => !(await status(h)).running);

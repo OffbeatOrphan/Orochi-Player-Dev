@@ -1,10 +1,10 @@
-// Lock In: checks in the background that Codename: Kaiju has something to play for a schedule, like somebody who presses
-// play on one episode after the other. With a rest after each, as a check costs searches at the indexers, and those
-// refuse when they are asked too fast. The Hub then says that there is nothing, so a show without anything is looked at again.
+// Lock In: checks in the background that Codename: Kaiju has something to play for a schedule, one episode after the
+// other. With a rest after each, as a check can cost searches at the indexers, and those refuse when they are asked too
+// fast. What was not there can turn up later, so a show without anything is looked at again.
 import { isDeepStrictEqual } from 'node:util';
 
 import type { Clock } from './clock.ts';
-import type { Hub, HubEpisode, HubProblem } from './hub.ts';
+import type { Checked, Hub, HubEpisode, HubProblem } from './hub.ts';
 import { ahead, checkKey, endsAt, episodesOf, hasNothing } from './schedule.ts';
 import type { Ahead, Block, Check } from './schedule.ts';
 import type { State, Store } from './store.ts';
@@ -33,8 +33,13 @@ interface Asked extends HubEpisode {
 
 export interface Progress {
   running: boolean;
-  /** Why it stands still for now: `slow` when all that is left took too long the last time. It goes on by itself. */
-  standing: 'tv' | HubProblem | 'slow' | null;
+  /**
+   * Why it stands still for now: `slow` when nobody could tell about all that is left, `outdated` when the Hub has no
+   * Survey yet. It goes on by itself.
+   */
+  standing: 'tv' | HubProblem | 'outdated' | 'slow' | null;
+  /** The Survey is switched off in the Hub, so that each check presses play. */
+  isFull: boolean;
   /** Episodes, of all blocks that were asked for. */
   checked: number;
   total: number;
@@ -52,7 +57,7 @@ const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 /** The episodes of one look at a show that had nothing. */
 const LOOKS_AT = 10;
-/** When an episode that took too long is asked for again. After that it waits twice as long each time. */
+/** When an episode nobody could tell about is asked for again, unless the Hub says it. After that it waits twice as long each time. */
 const LATER = 10 * 60_000;
 /** The newest checks that say how long one takes. */
 const TIMED = 9;
@@ -64,8 +69,8 @@ export class LockIn {
   #working = false;
   #closed = false;
   #pause: NodeJS.Timeout | undefined;
-  /** The episodes that took too long, by their key: until when they wait, and for how long. */
-  readonly #slow = new Map<string, { until: number; wait: number }>();
+  /** The episodes nobody could tell about, by their key: until when they wait, for how long, and whether the Hub said so. */
+  readonly #slow = new Map<string, { until: number; wait: number; isNamed: boolean }>();
   /** How long the newest checks took, and how often the rest was that came after each. */
   #took: { ms: number; rests: number }[] = [];
   #asks: HubEpisode | null = null;
@@ -83,7 +88,8 @@ export class LockIn {
     const { running } = this.progress();
     if (!running) [this.#newest, this.#tried] = [null, 0];
     this.#store.change((state) => open(state, ids, running, this.#clock.now(), HOUR));
-    this.#slow.clear();
+    // Asking before the time the Hub named would only cost searches.
+    for (const [key, { isNamed }] of this.#slow) if (!isNamed) this.#slow.delete(key);
     this.goOn();
   }
 
@@ -112,13 +118,13 @@ export class LockIn {
   }
 
   /** One check that somebody asked for. What it finds counts for Lock In too. */
-  async check(episode: HubEpisode): Promise<boolean | 'unknown' | HubProblem> {
-    const available = await this.#hub.available(episode);
+  async check(episode: HubEpisode): Promise<Checked['got']> {
+    const { got: available, againMs } = await this.#hub.available(episode);
     const key = checkKey(episode.showId, episode);
     const now = this.#clock.now();
     if (available === 'unknown') {
-      const wait = (this.#slow.get(key)?.wait ?? LATER / 2) * 2;
-      this.#slow.set(key, { until: now + wait, wait });
+      const wait = (this.#slow.get(key)?.wait ?? LATER / 2) * (againMs === null ? 2 : 1);
+      this.#slow.set(key, { until: now + (againMs ?? wait), wait, isNamed: againMs !== null });
     } else if (typeof available === 'boolean') {
       this.#slow.delete(key);
       this.#store.note((state) => record(state, episode, available, now));
@@ -130,7 +136,7 @@ export class LockIn {
     const { state } = this.#store;
     const now = this.#clock.now();
     const plan = ahead(state, now);
-    const progress: Progress = { running: false, standing: null, checked: 0, total: 0, asks: null, newest: null, tried: 0, leftMs: null };
+    const progress: Progress = { running: false, standing: null, isFull: false, checked: 0, total: 0, asks: null, newest: null, tried: 0, leftMs: null };
     let isSlow = true;
     for (const block of state.blocks.filter(({ id }) => state.lockIn.asked.includes(id))) {
       const episodes = plan.get(block.id) ?? [];
@@ -145,7 +151,8 @@ export class LockIn {
       progress.asks = this.#asks && named(this.#asks);
       progress.newest = this.#newest && named(this.#newest);
       progress.tried = this.#tried;
-      progress.standing = this.#hub.busyForTv ? 'tv' : (this.#hub.problem ?? (isSlow ? 'slow' : null));
+      progress.standing = this.#hub.busyForTv ? 'tv' : (this.#hub.problem ?? (this.#hub.survey === 'missing' ? 'outdated' : isSlow ? 'slow' : null));
+      progress.isFull = this.#hub.survey === 'off';
       const count = this.#took.length;
       // The one in the middle, as a check that waited for the TV says nothing.
       const usual = this.#took.map(({ ms }) => ms).sort((a, b) => a - b)[Math.floor(count / 2)];
@@ -169,7 +176,7 @@ export class LockIn {
       this.#asks = episode;
       const available = await this.check(episode).finally(() => (this.#asks = null));
       const { retryMs, checkPauseMs } = this.#store.state.settings;
-      // The Hub is away, which says nothing about the episode.
+      // The Hub is away or outdated, which says nothing about the episode.
       if (typeof available !== 'boolean' && available !== 'unknown') return Math.max(checkPauseMs, retryMs);
       this.#newest = { ...episode, found: available === 'unknown' ? null : available };
       this.#tried++;
@@ -177,13 +184,13 @@ export class LockIn {
       this.#took = [...this.#took, { ms: this.#clock.now() - began, rests }].slice(-TIMED);
       if (this.#settle()) return rests * checkPauseMs;
     }
-    // What took too long, and a show that had nothing, have their next turn by the clock.
+    // What nobody could tell about, and a show that had nothing, have their next turn by the clock.
     const { state } = this.#store;
     const isOpen = state.blocks.some((block) => isWaiting(state, block, this.#clock.now()));
     return isOpen || Object.keys(state.lockIn.looks).length ? state.settings.retryMs : null;
   }
 
-  /** Whether an episode took too long and has to wait for its next turn. */
+  /** Whether nobody could tell about an episode, so that it has to wait for its next turn. */
   #waits({ showId }: Block, episode: Ahead, now: number): boolean {
     return (this.#slow.get(checkKey(showId, episode))?.until ?? 0) > now;
   }
@@ -207,7 +214,7 @@ export class LockIn {
     const candidates: HubEpisode[] = [];
     /** The shows with an episode to ask for. What comes after it in its show hangs on the answer. */
     const asking = new Set<string>();
-    /** Those, and the ones with an episode that took too long: their later blocks can be checked, but not locked. */
+    /** Those, and the ones with an episode nobody could tell about: their later blocks can be checked, but not locked. */
     const undecided = new Set<string>();
     for (const [id, episodes] of ahead(state, now)) {
       const block = state.blocks.find((block) => block.id === id)!;

@@ -7,7 +7,8 @@ const STANDING = {
   away: 'Codename: Kaiju does not answer. It goes on by itself.',
   refused: 'Codename: Kaiju does not know the install link any more. Put in a new one in the settings.',
   'no-link': 'There is no install link any more. Put in a new one in the settings.',
-  slow: 'What is left took more than a minute each. It is tried again later.',
+  outdated: 'Codename: Kaiju needs an update before episodes can be checked. It goes on by itself after that.',
+  slow: 'Codename: Kaiju cannot tell yet about what is left. It is tried again later.',
 };
 
 /** `changed` runs after something was changed here, and `dates` gives the first and the last date to lock in. */
@@ -39,7 +40,7 @@ export function lockInBar(changed, dates) {
   return Object.assign(make('div', { className: 'lock-in' }, start, stop, make('div', {}, line, count, bar)), {
     start: begin,
     update({ lockIn, blocks }) {
-      const { running, standing, checked, total, asks, newest, tried, leftMs } = lockIn;
+      const { running, standing, isFull, checked, total, asks, newest, tried, leftMs } = lockIn;
       start.hidden = running;
       stop.hidden = bar.hidden = count.hidden = !running;
       Object.assign(bar, { max: Math.max(1, total), value: checked });
@@ -50,8 +51,11 @@ export function lockInBar(changed, dates) {
 
       function words() {
         if (problem) return [problem, 'bad'];
-        if (running && standing) return [STANDING[standing], ['refused', 'no-link'].includes(standing) ? 'bad' : 'quiet'];
-        if (running) return [asks ? `Looking for ${nameOf(asks)}…` : newest ? cameOf(newest) : 'It begins…', asks ? 'busy' : 'quiet'];
+        if (running && standing) return [STANDING[standing], ['refused', 'no-link', 'outdated'].includes(standing) ? 'bad' : 'quiet'];
+        if (running) {
+          const now = asks ? `Looking for ${nameOf(asks)}…` : newest ? cameOf(newest) : 'It begins…';
+          return [isFull ? `Full check: Survey is off in the Hub. ${now}` : now, asks ? 'busy' : 'quiet'];
+        }
         const open = blocks.filter(({ over }) => !over);
         const nothing = open.filter(({ lock }) => lock === 'nothing');
         if (nothing.length) {

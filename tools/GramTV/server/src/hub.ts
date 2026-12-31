@@ -24,11 +24,20 @@ export type Hunt =
   | { got: 'fail'; reason: string }
   | { got: HubProblem | 'stopped' | 'silent' };
 
+/** What a check found out. */
+export interface Checked {
+  /** `unknown`: nobody can tell for now. `outdated`: this Codename: Kaiju has no Survey yet, which says nothing about the episode. */
+  got: boolean | 'unknown' | 'outdated' | HubProblem;
+  /** With `unknown`: when it makes sense to ask again, when the Hub said it. */
+  againMs: number | null;
+}
+
 const ADDON_ID = 'com.codenamekaiju.addon';
 const MANIFEST = '/manifest.json';
 const MOST_STEPS = 600;
 const CHECK_MS = 15_000;
 const LIST_LIMIT = 16 * 1024 * 1024;
+const SURVEY_LIMIT = 64 * 1024;
 
 /** One thing to ask the Hub. `work` ends soon after its signal says stop. */
 interface Job {
@@ -54,6 +63,7 @@ export class Hub {
   #held = false;
   #holdEnds: NodeJS.Timeout | undefined;
   #problem: 'away' | 'refused' | null = null;
+  #survey: 'on' | 'off' | 'missing' | null = null;
   #closed = false;
 
   constructor(store: Store) {
@@ -63,6 +73,11 @@ export class Hub {
   /** What the last answer of the Hub was, `null` when it was a good one. */
   get problem(): HubProblem | null {
     return this.#store.state.hub.link === null ? 'no-link' : this.#problem;
+  }
+
+  /** What the Hub's Survey was when it was asked last: there, switched off, or not in it yet. `null` before that. */
+  get survey(): 'on' | 'off' | 'missing' | null {
+    return this.#survey;
   }
 
   /** Where it runs, safe to show. */
@@ -109,6 +124,7 @@ export class Hub {
     if (field(manifest, 'id') !== ADDON_ID) return 'not-kaiju';
     this.#store.change((state) => (state.hub.link = link));
     this.#problem = null;
+    this.#survey = null;
     return 'connected';
   }
 
@@ -168,18 +184,22 @@ export class Hub {
   }
 
   /**
-   * Whether the Hub comes up with a video for an episode, as for somebody who presses play. The video itself is not
-   * opened. It waits for its turn, and for as long as the TV needs the Hub. `unknown`: it took too long to tell.
+   * Whether there is something to play for an episode. The Hub's Survey says it, without a list or a press of play. Only
+   * while that is switched off, it is the full way: whether the Hub comes up with a video, as for somebody who presses
+   * play, and the video itself is not opened. It waits for its turn, and for as long as the TV needs the Hub.
    */
-  async available(episode: HubEpisode): Promise<boolean | 'unknown' | HubProblem> {
+  async available(episode: HubEpisode): Promise<Checked> {
     return this.#ask(false, async (stop) => {
       const limit = AbortSignal.timeout(this.#store.state.settings.checkHuntMs);
       try {
-        return (await this.#hunt(episode, AbortSignal.any([stop, limit]))).got === 'video';
+        const until = AbortSignal.any([stop, limit]);
+        const said = await this.#askSurvey(episode, until);
+        if (said !== 'off') return said;
+        return { got: (await this.#hunt(episode, until)).got === 'video', againMs: null };
       } catch (error) {
         if (!(error instanceof NoAnswer)) throw error;
         // One that made way for the TV is asked again, whatever it gives here.
-        return error.problem === 'stopped' ? 'unknown' : error.problem;
+        return { got: error.problem === 'stopped' ? 'unknown' : error.problem, againMs: null };
       }
     });
   }
@@ -237,6 +257,36 @@ export class Hub {
     await answer.body?.cancel().catch(() => {});
   }
 
+  /** What the Survey says about one episode, or that it is switched off. */
+  async #askSurvey({ showId, season, episode }: HubEpisode, stop: AbortSignal): Promise<Checked | 'off'> {
+    const link = this.#link();
+    const url = new URL(`${base(link)}/survey/series/${showId}:${season}.json?episodes=${episode}`, link);
+    const answer = await this.#fetch(url, this.#store.state.settings.listMs, stop);
+    if (answer.status === 404) {
+      await answer.body?.cancel().catch(() => {});
+      // A link that is not known any more gives the same. Then this throws.
+      await this.#greet(stop);
+      this.#survey = 'missing';
+      return { got: 'outdated', againMs: null };
+    }
+    if (answer.status !== 409) await this.#mind(answer);
+    const body = await readJson(answer, SURVEY_LIMIT);
+    if (stop.aborted) throw new NoAnswer('stopped');
+    if (answer.status === 409 && field(body, 'survey') === 'off') {
+      this.#problem = null;
+      this.#survey = 'off';
+      return 'off';
+    }
+    const episodes = field(body, 'episodes');
+    if (answer.status !== 200 || typeof episodes !== 'object' || episodes === null) throw this.#silent();
+    this.#survey = 'on';
+    const says = field(episodes, String(episode));
+    if (says === 'yes' || says === 'no') return { got: says === 'yes', againMs: null };
+    const seconds = field(body, 'retryAfterS');
+    const isTime = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0;
+    return { got: 'unknown', againMs: isTime ? seconds * 1000 : null };
+  }
+
   /** An episode's list: the address of its first entry, or `null` when there is nothing to play, and its releases. */
   async #list(episode: HubEpisode, stop: AbortSignal): Promise<{ first: URL | null; listed: Listed[] }> {
     const link = this.#link();
@@ -276,15 +326,24 @@ export class Hub {
   }
 
   async #get(url: URL, ms: number, stop: AbortSignal): Promise<Response> {
-    let answer;
+    const answer = await this.#fetch(url, ms, stop);
+    await this.#mind(answer);
+    return answer;
+  }
+
+  async #fetch(url: URL, ms: number, stop: AbortSignal): Promise<Response> {
     try {
-      answer = await fetch(url, { redirect: 'manual', signal: AbortSignal.any([stop, AbortSignal.timeout(ms)]) });
+      return await fetch(url, { redirect: 'manual', signal: AbortSignal.any([stop, AbortSignal.timeout(ms)]) });
     } catch {
       if (stop.aborted) throw new NoAnswer('stopped');
       throw this.#silent();
     }
+  }
+
+  /** Remembers how the Hub does by its answer, and throws when it is no good one. */
+  async #mind(answer: Response): Promise<void> {
     this.#problem = problemOf(answer);
-    if (!this.#problem) return answer;
+    if (!this.#problem) return;
     await answer.body?.cancel().catch(() => {});
     throw new NoAnswer(this.#problem);
   }

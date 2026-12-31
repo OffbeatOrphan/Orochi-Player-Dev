@@ -142,15 +142,21 @@ test('a check says whether Codename: Kaiju has anything to play for an episode',
   await h.connect();
   h.hub.episode('tt0000001:1:2', 'empty');
   h.hub.episode('tt0000001:1:3', 'never-plays');
-  h.hub.episode('tt0000001:2:1', 'fails');
   assert.equal(await check(1), 'available');
   assert.equal(await check(2), 'nothing');
   assert.equal(await check(3), 'nothing');
-  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 2, episode: 1 })).body.state, 'nothing');
-  assert.deepEqual(h.hub.opened, []);
+  assert.deepEqual([h.hub.surveyed.length, h.hub.asked, h.hub.opened], [3, [], []]);
+  h.hub.survey = 'off';
+  h.hub.episode('tt0000001:1:4', 'fails');
+  assert.equal(await check(4), 'nothing');
+  assert.equal(await check(3), 'nothing');
+  assert.equal(await check(1), 'available');
+  assert.deepEqual([h.hub.surveyed.length, h.hub.asked.length, h.hub.opened], [3, 3, []]);
+  h.hub.survey = 'on';
   h.hub.episode('tt0000001:1:1', 'away');
   assert.equal(await check(1), 'away');
   assert.equal((await h.get('/api/settings')).body.hub.problem, 'away');
+  h.hub.manifest = 'refused';
   h.hub.episode('tt0000001:1:1', 'refused');
   assert.equal(await check(1), 'refused');
   assert.equal((await h.get('/api/settings')).body.hub.problem, 'refused');
@@ -165,20 +171,25 @@ test('a check that takes too long cannot tell', async (t) => {
   const h = await home(t, { checkHuntMs: 200 });
   await h.connect();
   h.hub.episode('tt0000001:1:1', 'endless');
-  assert.equal((await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 1 })).body.state, 'unknown');
+  const check = async () => (await h.post('/api/check', { showId: LAMPS.id, season: 1, episode: 1 })).body.state;
+  h.hub.survey = 'off';
+  assert.equal(await check(), 'unknown');
+  h.hub.survey = 'on';
+  t.after(h.hub.hold('tt0000001:1:1'));
+  assert.equal(await check(), 'unknown');
   assert.equal((await h.get('/api/settings')).body.hub.problem, null);
 });
 
-test('the Hub is asked for one list at a time', async (t) => {
+test('the Hub is asked about one episode at a time', async (t) => {
   const h = await home(t);
   await h.connect();
   h.hub.mostAtOnce = 0;
   const open = h.hub.hold('tt0000001:1:1');
   const checks = [1, 2, 3].map((episode) => h.post('/api/check', { showId: LAMPS.id, season: 1, episode }));
-  await until(() => h.hub.asked.length === 1);
+  await until(() => h.hub.surveyed.length === 1);
   open();
   await Promise.all(checks);
-  assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3']);
+  assert.deepEqual(h.hub.surveyed, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3']);
   assert.equal(h.hub.mostAtOnce, 1);
 });
 

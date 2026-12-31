@@ -115,7 +115,7 @@ test('Lock In stands still from the moment the TV asks for its next episode, 9 m
   await new Promise((done) => setTimeout(done, 200));
   const { running, standing, checked } = await status(h);
   assert.deepEqual({ running, standing, checked }, { running: true, standing: 'tv', checked: 0 });
-  assert.equal(h.hub.asked.length, asked);
+  assert.deepEqual([h.hub.asked.length, h.hub.surveyed], [asked, []]);
 
   await h.event(next.playId, 'started');
   await until(async () => !(await status(h)).running);
@@ -137,7 +137,7 @@ test('a restart of the server changes nothing about that: Lock In waits for the 
     await h.restartServer();
     await new Promise((done) => setTimeout(done, 200));
     assert.equal((await status(h)).standing, 'tv');
-    assert.ok(!h.hub.asked.includes(`${HARBOR.id}:1:1`));
+    assert.deepEqual(h.hub.surveyed, []);
     open();
     const next = await h.play(first.playId);
     assert.equal(named(next), 'The Lamp Makers 1x2');

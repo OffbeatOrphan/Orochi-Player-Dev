@@ -641,6 +641,24 @@ test('while Lock In works, it is seen what it looks for, which block that is for
   assert.deepEqual(page.errors, []);
 });
 
+test('the page says that the Hub needs an update for the Survey, and when a check is a full one', { skip }, async (t) => {
+  const h = await home(t, { checkPauseMs: 0, retryMs: 20 });
+  await h.connect();
+  h.hub.survey = 'missing';
+  await h.block(LAMPS, TUESDAY, '09:00-09:20');
+  const open = h.hub.hold('tt0000001:1:1');
+  t.after(open);
+  const page = await browse(t, h.url);
+  await page.shows('Makes sure every episode can play.');
+  await page.click('Lock In');
+  await page.shows('Codename: Kaiju needs an update before episodes can be checked.');
+  h.hub.survey = 'off';
+  await page.shows('Full check: Survey is off in the Hub. Looking for The Lamp Makers, season 1, episode 1…');
+  open();
+  await page.shows('Everything here is ready to play.');
+  assert.deepEqual(page.errors, []);
+});
+
 test('Lock In on the page tells how far it is, and marks what is there and what is not', { skip }, async (t) => {
   const h = await home(t, { checkPauseMs: 600_000, retryMs: 20 });
   await h.connect();

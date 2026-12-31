@@ -19,7 +19,7 @@ The server's modules, so that calendar work and playback work stay in different 
 |---|---|
 | `store` | The one state file: written whole to a second file, then renamed. Lives outside the repo, readable by its owner only. |
 | `clock` | Now, today and block times in the server's own time zone. Tests set it. |
-| `hub` | Everything said to the Hub: check the link, list an episode, follow Pulse Hunt to a video. |
+| `hub` | Everything said to the Hub: check the link, ask the Survey, list an episode, follow Pulse Hunt to a video. |
 | `titles` | Search a show by name; its episodes in order, without specials; its usual length. |
 | `schedule` | Blocks, copying, and which episode comes next for a show. |
 | `subtitles` | Finds and serves a subtitle for a video that has none. |
@@ -42,6 +42,10 @@ The server's modules, so that calendar work and playback work stay in different 
 - There is nothing for an episode when its list is empty or the first address ends in `/never-plays`. Otherwise Pulse Hunt says whether there is.
 - The first entry is Pulse Hunt. The server follows it by hand with plain `GET`, one step at a time (90 seconds a step, 600 steps), until the path ends in `/play/v`: that address goes to the TV. An entry that answers 200 itself is the video that says why nothing plays: a Fail.
 - No answer, or a 5xx: the Hub is away. That is never a Fail of the episode. 401, 403 and 404: the link is refused, which the page says.
+- The **Survey** is the Hub's answer to whether an episode has a sure Source, without a list, a download or a press of play: `GET <base>/survey/series/<imdb id>:<season>.json?episodes=<episode>`. The server asks for one episode at a time, and only for checks, never for the TV.
+  - 200: `{"episodes": {"5": "yes" | "no" | "unknown"}, "searches": 2, "retryAfterS": 1320}`. `unknown`: an indexer could not be asked. `retryAfterS` can be missing.
+  - 409 with `{"survey": "off"}`: it is switched off in the Hub. Only then does a check go the full way, as in Lock In below.
+  - 404, while the manifest still answers: a Hub from before the Survey. The page says that it needs an update, and nothing is checked until then.
 - Each list asked for costs indexer searches and makes the Hub fetch a copy, and it stops what the same link was preparing and nobody pressed yet. So the server asks for one list at a time, and the TV always goes first: Lock In stands still while an episode for the TV is being prepared, until that one has started playing.
 - The install link holds a key. It is never logged, and the page gets it back only shortened.
 
@@ -120,16 +124,18 @@ An episode always runs to its end; a block's end only decides what comes after. 
 ## Lock In
 
 - Fills each block of the chosen dates with episodes, from the show's next one on, until their usual lengths cover the block, and checks each at the Hub, soonest first.
-- A check is like somebody who presses play: it asks for the episode's list and follows Pulse Hunt until the Hub hands over the address of a video. It never opens that video. The Hub begins this work by itself for every list, so a check costs hardly more than the list and proves far more.
-  - **Available**: there is an address. That is the green check.
-  - **Nothing**: an empty list, `/never-plays`, or a Fail at the end of the hunt. The next episode of the show takes its place.
-  - **Cannot tell**: no end after `checkHuntMs` (60 seconds, the list included). The checks go on with other episodes, and this one is asked again after 10 minutes, then after 20, and so on. It never counts as nothing.
+- A check asks the Hub's Survey about one episode. It asks for no list and presses play for nothing.
+  - **Available**: `yes`. That is the green check.
+  - **Nothing**: `no`. The next episode of the show takes its place.
+  - **Cannot tell**: `unknown`, or no answer after `checkHuntMs` (60 seconds). The checks go on with other episodes. This one is asked again after `retryAfterS`, and not before, also when somebody clicks Lock In. Without it, after 10 minutes, then after 20, and so on. It never counts as nothing.
+  - **The Survey is switched off in the Hub**: a full check, like somebody who presses play. It asks for the episode's list and follows Pulse Hunt until the Hub hands over the address of a video, which it never opens. An empty list, `/never-plays` and a Fail at the end of the hunt are nothing, and no end after `checkHuntMs` cannot tell. The page says "Full check: Survey is off in the Hub". Each check asks the Survey first, so the next one uses it once it is on again.
+  - The Hub has no Survey yet: Lock In stands still until it was updated, and never presses play instead.
   - The Hub is away or refuses the link: that says nothing about the episode. Lock In waits and goes on.
 - **A season whose first episode has nothing** is passed over at once, and one that had something, or is the only one, after 2 in a row with nothing: the show goes on with the next season's first episode that was not asked yet, and after the last season with the first one's. A round through the seasons that found nothing ends the search.
 - **The shows take turns by their luck**: the more episodes in a row a show had nothing for, the further it goes behind the others, so that a long search holds nobody up. The page says which episode is asked for (`asks`). What was found fills the block, again from the first when needed. A block is flagged when nothing was found at all. What was found keeps its order, first to last.. The TV and a block that is not locked go by the same rule (`onOffer` in `schedule`).
 - One check at a time. After each there is a rest, `checkPauseMs`: 5 seconds, a setting on the page. After nothing and after cannot tell it is twice that. There is no limit for a day: a whole month can be locked in at once. The page says how far it is and about how long it still takes, from how long the newest checks and their rests took.
 - The TV goes first: what it asks for ends a check that is under way, which is asked again later, and Lock In stands still until the TV's episode plays.
-- "Nothing" can also mean that the indexers refuse because they were asked too fast; the Hub does not say which it is. So a flagged block is looked at again by itself: after an hour, then once a day until the block is over. A look asks for at most 10 episodes of the show, first those that were passed over, then those whose answer is the oldest. Lock In on a flagged block does that at once.
+- "Nothing" can change: something can turn up later, and in a full check it can also mean that the indexers refuse because they were asked too fast. So a flagged block is looked at again by itself: after an hour, then once a day until the block is over. A look asks for at most 10 episodes of the show, first those that were passed over, then those whose answer is the oldest. Lock In on a flagged block does that at once.
 - Every answer is remembered for good, for blocks that are not locked too: nothing is searched twice, and copied weeks cost little. Only the looks at a flagged block ask again. A Fail while an episode is prepared for the TV is not kept at all. All of this survives a restart, and so does a Lock In that is under way.
 - Editing a locked block unlocks that block only.
 

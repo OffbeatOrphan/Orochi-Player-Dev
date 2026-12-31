@@ -12,6 +12,7 @@ const CHECK_MESSAGES = {
   'no-link': 'Add the install link of Codename: Kaiju in Settings first.',
   refused: 'Codename: Kaiju refused the install link. Update it in Settings.',
   away: 'Codename: Kaiju did not answer. Try again in a minute.',
+  outdated: 'Codename: Kaiju needs an update before episodes can be checked.',
   busy: 'The TV is using Codename: Kaiju right now. Try again in a moment.',
   unknown: 'Could not tell right now. Try again in a bit.',
 };
@@ -213,9 +214,10 @@ export function makeShowPage(place, on) {
           say(`Nothing found for ${current.info.name}, Season ${season}, episode ${episode}.`, null, 'bad');
         } else {
           const msg = CHECK_MESSAGES[result] ?? CHECK_MESSAGES.unknown;
-          const kind = result === 'refused' ? 'bad' : 'quiet';
+          const isBad = ['refused', 'outdated'].includes(result);
+          const kind = isBad ? 'bad' : 'quiet';
           status.say(msg, kind);
-          say(msg, null, result === 'refused' ? 'bad' : '');
+          say(msg, null, isBad ? 'bad' : '');
         }
       }
       await on.changed();

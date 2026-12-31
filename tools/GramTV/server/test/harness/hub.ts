@@ -7,11 +7,11 @@ import type { AddressInfo } from 'node:net';
  * - `plays`: Pulse Hunt finds a copy (what every episode does until a test says otherwise)
  * - `empty`: nothing was found; the list is empty
  * - `never-plays`: the one entry of a list whose every copy the Biome rules out
- * - `fails`: Pulse Hunt serves the video that says why nothing plays
+ * - `fails`: Pulse Hunt serves the video that says why nothing plays. The Survey cannot know that and says `yes`
  * - `elsewhere`: Pulse Hunt sends one to an address outside the install link
  * - `away`: 503, as while the Hub starts
  * - `refused`: 404, as for a replaced key
- * - `endless`: Pulse Hunt never comes to an end
+ * - `endless`: Pulse Hunt never comes to an end, and the Survey cannot tell
  */
 export type Does = 'plays' | 'empty' | 'never-plays' | 'fails' | 'elsewhere' | 'away' | 'refused' | 'endless';
 
@@ -48,8 +48,14 @@ export const KEY = 'k3y-of-the-stand-in';
 export class StandInHub {
   /** The episodes whose list was asked for, in order, as `tt0000001:1:2`. */
   readonly asked: string[] = [];
-  /** When each of them was asked for, by the computer's own clock. */
-  readonly askedAt: number[] = [];
+  /** What the Survey was asked, in order, as `tt0000001:1:2`, with the episodes as they were written. */
+  readonly surveyed: string[] = [];
+  /** When each of them was asked, by the computer's own clock. */
+  readonly surveyedAt: number[] = [];
+  /** Its switch. `missing`: a Hub from before there was a Survey. */
+  survey: 'on' | 'off' | 'missing' = 'on';
+  /** What it says beside `unknown`, when it says it. */
+  retryAfterS: number | null = null;
   /** The videos that were opened, in order. */
   readonly opened: string[] = [];
   /** The most requests that were open at the same time. */
@@ -100,7 +106,7 @@ export class StandInHub {
     this.#copies.set(episode, copy);
   }
 
-  /** Holds back the list of an episode until the function it gives is called. Only that one lets it go. */
+  /** Holds back the list of an episode, and the Survey's answer about it, until the function it gives is called. Only that one lets it go. */
   hold(episode: string): () => void {
     if (this.#gates.has(episode)) throw new Error(`${episode} is held back already.`);
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -134,11 +140,26 @@ export class StandInHub {
       return json({ id: this.manifest === 'kaiju' ? 'com.codenamekaiju.addon' : 'org.example.other' });
     }
 
+    const season = /^\/survey\/series\/([^:]+:\d+)\.json$/.exec(path)?.[1];
+    if (season && this.survey !== 'missing') {
+      if (this.survey === 'off') return json({ survey: 'off' }, 409);
+      const number = url.searchParams.get('episodes') ?? '';
+      const episode = `${season}:${number}`;
+      this.surveyed.push(episode);
+      this.surveyedAt.push(performance.now());
+      await this.#gates.get(episode);
+      const does = this.#does.get(episode) ?? 'plays';
+      if (does === 'away') return json({}, 503);
+      if (does === 'refused') return json({}, 404);
+      const says = { empty: 'no', 'never-plays': 'no', endless: 'unknown', plays: 'yes', fails: 'yes', elsewhere: 'yes' }[does];
+      const again = says === 'unknown' && this.retryAfterS !== null && { retryAfterS: this.retryAfterS };
+      return json({ episodes: { [number]: says }, searches: 1, ...again });
+    }
+
     const list = /^\/stream\/series\/(.+)\.json$/.exec(path);
     if (list) {
       const episode = decodeURIComponent(list[1]!);
       this.asked.push(episode);
-      this.askedAt.push(performance.now());
       await this.#gates.get(episode);
       const does = this.#does.get(episode) ?? 'plays';
       if (does === 'away') return json({}, 503);

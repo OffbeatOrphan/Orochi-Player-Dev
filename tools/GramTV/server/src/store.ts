@@ -58,7 +58,7 @@ export interface Settings {
   restMs: number;
   /** Lock In: the rest after a check. It is twice as long after one that found nothing or could not tell. */
   checkPauseMs: number;
-  /** The longest a check follows Pulse Hunt. At its end it cannot tell. */
+  /** The longest a check waits for the Survey, or follows Pulse Hunt. At its end it cannot tell. */
   checkHuntMs: number;
 }
 
