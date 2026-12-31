@@ -71,7 +71,7 @@ A Play that is prepared is thrown away and chosen anew when it is no longer righ
 
 `{"playId" | null, "state": "playing" | "upNext" | "loading" | "waiting" | "menu", "positionMs", "durationMs", "error" | null, "version"}`, every `heartbeatMs`.
 
-Answer: `{"commands": [{"id", "do": "skip" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`, or the TV was asleep, or it went on by itself to the right Play. What a button leaves is what the TV has: the Play it told of last, or the one it got last and counts down to, also when that one was dropped here meanwhile. All three make the TV drop its current and its prepared Play and ask for the next one.
+Answer: `{"commands": [{"id", "do": "skip" | "skip-break" | "switch" | "reload"}], "settings"}`. A command is given until a later heartbeat carries `"done": ["<id>"]`, or the TV was asleep, or it went on by itself to the right Play. What a button leaves is what the TV has: the Play it told of last, or the one it got last and counts down to, also when that one was dropped here meanwhile. All four make the TV drop its current and its prepared Play and ask for the next one; `skip-break` starts the Up Next countdown first.
 
 ### `settings`
 

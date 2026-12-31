@@ -122,6 +122,15 @@ test('Skip Episode: the TV hears it with its next heartbeat until it says it did
   assert.deepEqual((await h.now()).problems, []);
 });
 
+test('Skip Episode with Up Next break sends skip-break and schedules next episode after upNextMs', async (t) => {
+  const { h, play } = await playing(t);
+  assert.equal((await h.post('/api/skip', { playId: play.playId, withBreak: true })).status, 200);
+  const commands = await h.beat(play.playId);
+  assert.deepEqual(commands.map((command: Json) => command.do), ['skip-break']);
+  assert.equal((await h.now()).play?.startsAt?.time, '09:13');
+  assert.equal((await h.post('/api/skip', { playId: play.playId, withBreak: 'yes' })).status, 400);
+});
+
 test('Skip Episode clicked twice skips one episode, and the next one is prepared at once', async (t) => {
   const { h, play } = await playing(t);
   await h.post('/api/skip', { playId: play.playId });

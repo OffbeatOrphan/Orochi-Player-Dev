@@ -51,9 +51,10 @@ export function nowRoutes({ store, clock, playback, remote }: Parts): Routes {
   return {
     'GET /api/now': now,
 
-    'POST /api/skip': async ({ body: { playId } }) => {
+    'POST /api/skip': async ({ body: { playId, withBreak = false } }) => {
       if (typeof playId !== 'string') throw new Refusal(400, 'Say which episode to skip.');
-      const obeyed = await remote.skip(playId);
+      if (typeof withBreak !== 'boolean') throw new Refusal(400, 'withBreak is true or false.');
+      const obeyed = await remote.skip(playId, withBreak);
       if (obeyed !== 'heard') throw new Refusal(409, WHY_NOT[obeyed]);
       return now();
     },

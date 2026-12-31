@@ -21,13 +21,13 @@ export interface Beat {
 
 export interface Command {
   id: string;
-  do: 'skip' | 'switch';
+  do: 'skip' | 'skip-break' | 'switch';
 }
 
 /** Whether a click could be obeyed, or why not. */
 export type Answered = Obeyed | 'asleep' | 'away';
 
-export type Button = Command['do'] | 'subtitles';
+export type Button = 'skip' | 'switch' | 'subtitles';
 
 /** The last click on a button. */
 export interface Press {
@@ -37,6 +37,8 @@ export interface Press {
   doneAt: number | null;
   /** The TV went to sleep before it did it, and will not do it any more. */
   missed: boolean;
+  /** For `skip`: show the Up Next break countdown before the next episode. */
+  withBreak?: boolean;
 }
 
 export interface RemoteState {
@@ -89,7 +91,12 @@ export class Remote {
     this.#playback.refit();
     this.#settle(beat);
     const { presses } = this.#store.state.remote;
-    return COMMANDS.flatMap((button) => (isPending(presses[button]) ? [{ id: presses[button].id, do: button }] : []));
+    return COMMANDS.flatMap((button) => {
+      const press = presses[button];
+      if (!isPending(press)) return [];
+      const action: Command['do'] = button === 'skip' && press.withBreak ? 'skip-break' : button;
+      return [{ id: press.id, do: action }];
+    });
   }
 
   /** Notes which clicks are done by now. */
@@ -139,8 +146,8 @@ export class Remote {
   }
 
   /** `playId` is what the page showed when somebody clicked: that one, and never the one after it. */
-  skip(playId: string): Promise<Answered> {
-    return this.#pressed('skip', () => this.#playback.skip(playId));
+  skip(playId: string, withBreak = false): Promise<Answered> {
+    return this.#pressed('skip', () => this.#playback.skip(playId, withBreak), withBreak);
   }
 
   switchNow(): Promise<Answered> {
@@ -159,16 +166,16 @@ export class Remote {
   }
 
   /** Without the Hub nothing could follow, and she would lose what plays. */
-  async #pressed(button: Command['do'], obey: () => Obeyed): Promise<Answered> {
+  async #pressed(button: 'skip' | 'switch', obey: () => Obeyed, withBreak = false): Promise<Answered> {
     if (!this.isOn) return 'asleep';
     if (!(await this.#hub.answers())) return 'away';
     const obeyed = obey();
-    if (obeyed === 'heard') this.#store.note(({ remote }) => (remote.presses[button] = this.#press()));
+    if (obeyed === 'heard') this.#store.note(({ remote }) => (remote.presses[button] = this.#press(withBreak)));
     return obeyed;
   }
 
-  #press(): Press {
-    return { id: randomUUID(), at: this.#clock.now(), doneAt: null, missed: false };
+  #press(withBreak = false): Press {
+    return { id: randomUUID(), at: this.#clock.now(), doneAt: null, missed: false, ...(withBreak && { withBreak: true }) };
   }
 
   #saveSeen(): void {

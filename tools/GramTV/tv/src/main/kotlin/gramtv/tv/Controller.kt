@@ -454,14 +454,16 @@ class Controller(
         }
     }
 
-    /** Skip, switch and reload are the same here: drop everything, and ask the server, which knows what each of them means. */
+    /** Skip, switch and reload drop everything and ask the server; `skip-break` starts the Up Next countdown first. */
     private fun obey(commands: List<Command>) {
         val fresh = commands.filter { obeyed.add(it.id) }
         while (obeyed.size > MAX_MEMORY) obeyed.remove(obeyed.first())
         if (fresh.isEmpty()) return
         done += fresh.map { it.id }
         while (done.size > MAX_MEMORY) done.remove(done.first())
+        val withBreak = fresh.any { it.what == "skip-break" }
         drop()
+        if (withBreak) zero = clock.now() + settings.upNextMs
         player.stop()
         cover()
         val mine = question

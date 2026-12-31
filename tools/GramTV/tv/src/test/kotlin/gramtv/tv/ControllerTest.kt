@@ -499,6 +499,23 @@ class ControllerTest {
     }
 
     @Test
+    fun `skip-break shows the Up Next countdown before playing the next episode`() {
+        val home = Home()
+        home.playing(episode("a"))
+        home.server.settings = Settings(upNextMs = 60_000, prewarmMs = 20_000, welcomeMs = 0)
+        home.server.commands += Command("c1", "skip-break")
+        home.server.plays += Next.Ready(episode("b"))
+        home.pass(5_000)
+        assertEquals("upNext", home.server.beats.last().state)
+        val card = home.screen.card as Card.UpNext
+        assertEquals("The Lamp Makers", card.show)
+        assertEquals(60, card.seconds)
+        assertEquals(listOf("http://192.0.2.1/a"), home.player.opened)
+        home.pass(60_000)
+        assertEquals(listOf("http://192.0.2.1/a", "http://192.0.2.1/b"), home.player.opened)
+    }
+
+    @Test
     fun `a command given twice is done once`() {
         home.playing(episode("a"))
         val command = Command("c1", "skip")

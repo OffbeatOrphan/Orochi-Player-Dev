@@ -203,11 +203,12 @@ export class Playback {
     return this.#store.state.playback.plays.find((play) => play.playId === playId) ?? null;
   }
 
-  /** Ends a Play before its time, and prepares what the clock says now. */
-  skip(playId: string): Obeyed {
+  /** Ends a Play before its time, and prepares what the clock says now (or after the Up Next break when `withBreak` is true). */
+  skip(playId: string, withBreak = false): Obeyed {
     const play = this.play(playId);
     if (!isOpen(play)) return 'over';
-    const turn = this.#turn(this.#clock.now(), { owed: play.why !== 'catch-up' });
+    const target = withBreak ? this.#clock.now() + this.#store.state.settings.upNextMs : this.#clock.now();
+    const turn = this.#turn(target, { owed: play.why !== 'catch-up' });
     if (!turn) return 'nothing';
     if (this.offered?.playId === playId) this.#putAside('skipped');
     this.#store.note((state) => {
@@ -215,7 +216,12 @@ export class Playback {
       if (play.why === 'catch-up') state.playback.owed = null;
       update(state.playback, playId, { status: 'skipped', at: this.#clock.now() });
     });
-    this.#prepareNow();
+    if (withBreak) {
+      if (this.offered) this.#putAside('skipped');
+      this.#prepare(target);
+    } else {
+      this.#prepareNow();
+    }
     return 'heard';
   }
 

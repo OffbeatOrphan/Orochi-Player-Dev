@@ -29,7 +29,8 @@ const art = make('div', { className: 'now-poster' });
 const title = make('p', { id: 'now-title' });
 const about = make('p', { id: 'now-about', className: 'quiet' });
 const length = make('progress', { hidden: true, ariaLabel: 'How far the episode is' });
-const skip = button('Skip this episode', 'Ends this episode. The next one of the schedule plays instead.', () => post('/api/skip', { playId: last.play.playId }));
+const skip = button('Skip this episode', 'Ends this episode and plays the next one right away.', () => post('/api/skip', { playId: last.play.playId }));
+const skipBreak = button('Skip with Up Next', 'Ends this episode and shows the Up Next break countdown before the next one.', () => post('/api/skip', { playId: last.play.playId, withBreak: true }));
 const change = button('Go to what is on now', 'Leaves this episode and plays what the schedule has for this moment.', () => post('/api/switch', {}));
 const subtitles = button('', 'Turns the words at the bottom of the TV’s picture on or off.', () => post('/api/subtitles', { on: !last.subtitlesOn }));
 const list = make('ul', {});
@@ -42,7 +43,7 @@ const problems = make(
 );
 const open = make('button', { type: 'button', className: 'link', id: 'show-problems', onclick: show });
 
-document.querySelector('#now').append(length, art, make('div', { className: 'now-words' }, title, about), open, skip, change, subtitles, problems);
+document.querySelector('#now').append(length, art, make('div', { className: 'now-words' }, title, about), open, skip, skipBreak, change, subtitles, problems);
 
 /** What the server said last. */
 let last = null;
@@ -116,6 +117,7 @@ function draw(now) {
   if (picture !== shownPoster) art.replaceChildren(...((shownPoster = picture) ? [poster({ id: picture, name: play.show })] : []));
 
   skip.hidden = !isOn || !play;
+  skipBreak.hidden = !isOn || !play;
   change.hidden = !isOn;
   subtitles.hidden = false;
   subtitles.textContent = now.subtitlesOn ? 'Turn subtitles off' : 'Turn subtitles on';
