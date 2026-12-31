@@ -201,12 +201,17 @@ export function makeShowPage(place, on) {
     current.checking.add(key);
     status.say('');
     draw();
+    say(`Checking ${current.info.name}, Season ${season}, episode ${episode} with Codename: Kaiju…`);
     try {
       const { state: result } = await post('/api/check', { showId, season, episode });
       if (state === current && current.info) {
-        if (result === 'available') current.info.checks[key] = true;
-        else if (result === 'nothing') current.info.checks[key] = false;
-        else {
+        if (result === 'available') {
+          current.info.checks[key] = true;
+          say(`✓ Ready: ${current.info.name}, Season ${season}, episode ${episode}.`);
+        } else if (result === 'nothing') {
+          current.info.checks[key] = false;
+          say(`Nothing found for ${current.info.name}, Season ${season}, episode ${episode}.`, null, 'bad');
+        } else {
           const msg = CHECK_MESSAGES[result] ?? CHECK_MESSAGES.unknown;
           const kind = result === 'refused' ? 'bad' : 'quiet';
           status.say(msg, kind);
@@ -216,6 +221,7 @@ export function makeShowPage(place, on) {
       await on.changed();
     } catch (error) {
       if (state === current) status.say(error.message, 'bad');
+      say(error.message, null, 'bad');
     } finally {
       current.checking.delete(key);
       if (state === current) draw();
@@ -466,7 +472,7 @@ export function makeShowPage(place, on) {
         actions.push(
           make(
             'button',
-            { type: 'button', className: 'link', disabled: isChecking, onclick: () => checkOne(ep.season, ep.episode) },
+            { type: 'button', className: isChecking ? 'link ep-checking' : 'link', disabled: isChecking, onclick: () => checkOne(ep.season, ep.episode) },
             isChecking ? 'Checking…' : check === undefined ? 'Check' : 'Check again',
           ),
         );

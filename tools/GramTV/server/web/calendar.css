@@ -932,7 +932,8 @@ dialog small {
 }
 
 .block .state.busy::before,
-.lock-in .busy::before {
+.lock-in .busy::before,
+.ep-checking::before {
   content: '';
   display: inline-block;
   flex: none;
@@ -945,7 +946,8 @@ dialog small {
 
 @media (prefers-reduced-motion: no-preference) {
   .block .state.busy::before,
-  .lock-in .busy::before {
+  .lock-in .busy::before,
+  .ep-checking::before {
     animation: pulse 1.4s ease-in-out infinite;
   }
 }
