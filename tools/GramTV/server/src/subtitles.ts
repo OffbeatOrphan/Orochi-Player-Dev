@@ -1,16 +1,12 @@
 // Finds a subtitle for a video that has none. It never makes a Fail.
-import { lookup } from 'node:dns';
-import type { LookupAddress, LookupOptions } from 'node:dns';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
-import { isIP } from 'node:net';
-
-import { field, readBytes, readJson, textOf } from './ask.ts';
+import { field, textOf } from './ask.ts';
 import { isOfAnother, isSameRelease, readFile, releaseOf, releasesOf } from './copy.ts';
 import type { FileFacts, Release } from './copy.ts';
 import { choose } from './fit.ts';
 import type { Candidate, Claim } from './fit.ts';
 import type { HubEpisode, HubVideo } from './hub.ts';
+import { readSiteJson, readSiteText, sameSiteUrl } from './site.ts';
+import type { SiteOptions } from './site.ts';
 import { readSrt, writeSrt } from './srt.ts';
 import type { Store } from './store.ts';
 
@@ -40,17 +36,20 @@ const LIST_LIMIT = 4 * 1024 * 1024;
 const TEXT_LIMIT = 1024 * 1024;
 const MOST_READ = 6;
 const MOST_CLAIMING = 4;
-const LOCAL_TLDS = new Set(['local', 'localhost', 'arpa', 'internal', 'lan', 'home']);
 
 export class Subtitles {
   readonly #store: Store;
   readonly #url: string;
+  readonly #base: URL;
+  readonly #site?: SiteOptions;
   /** Those of the newest Plays, by `playId`. The TV loads one as it loads the episode, so they are only in memory. */
   readonly #found = new Map<string, FoundSubtitle>();
 
-  constructor(store: Store, url: string) {
+  constructor(store: Store, url: string, site?: SiteOptions) {
     this.#store = store;
     this.#url = url.replace(/\/+$/, '');
+    this.#base = new URL(this.#url);
+    this.#site = site;
   }
 
   /** Looks for one that fits the video of a Play. It gives up when that takes too long and when anything goes wrong. */
@@ -90,7 +89,7 @@ export class Subtitles {
   async #offers(episode: HubEpisode, file: FileFacts | null, releases: Release[], stop: AbortSignal): Promise<Offer[]> {
     const of = file ? `/videoHash=${file.hash}&videoSize=${file.bytes}` : '';
     const path = `/subtitles/series/${episode.showId}:${episode.season}:${episode.episode}${of}.json`;
-    const list = field(await readJson(await fetch(this.#url + path, { redirect: 'error', signal: stop }), LIST_LIMIT), 'subtitles');
+    const list = field(await readSiteJson(this.#base, this.#url + path, LIST_LIMIT, stop, this.#site), 'subtitles');
     if (!Array.isArray(list)) return [];
     return list.flatMap((from): Offer[] => {
       // Of the release it was made for, and of its own file.
@@ -100,23 +99,10 @@ export class Subtitles {
       const isSame = releases.length > 0 && releases.every((release) => made.some((one) => isSameRelease(release, one)));
       const claim = field(from, 'm') === 'h' ? 'file' : isSame ? 'release' : null;
       const release = made.find(({ kind, group }) => kind && group) ?? made.find(({ kind }) => kind) ?? made[0]!;
-      const url = this.#own(textOf(field(from, 'url'), 500));
+      const url = sameSiteUrl(this.#base, textOf(field(from, 'url'), 500));
       const saysHearingImpaired = names.some((name) => /\b(hi|sdh|cc)\b/.test(name) && !/\b(nhi|non-?hi|non-?sdh)\b/.test(name));
       return url === null ? [] : [{ url, claim, release, saysHearingImpaired }];
     });
-  }
-
-  /** An address the add-on named, when it leads to the add-on's own site: nothing else is asked on its word. */
-  #own(named: string): string | null {
-    const url = URL.parse(named);
-    const addon = new URL(this.#url);
-    if (!url || url.protocol !== addon.protocol || url.username || url.password) return null;
-    if (url.host === addon.host) return url.href;
-    if (isIP(addon.hostname) || url.port) return null;
-    const parts = addon.hostname.split('.');
-    if (parts.length < 2 || LOCAL_TLDS.has(parts.at(-1)!)) return null;
-    const site = parts.slice(-2).join('.');
-    return url.hostname.endsWith(`.${site}`) ? url.href : null;
   }
 
   /** For one step of the search, so that a step that gets no answer leaves time for the next. */
@@ -126,17 +112,10 @@ export class Subtitles {
 
   async #read(offers: Offer[], stop: AbortSignal): Promise<Candidate[]> {
     const signal = this.#shortly(stop);
-    const addonHost = new URL(this.#url).host;
     const read = await Promise.all(
       offers.map(async ({ url, claim, release }) => {
         try {
-          let text: string | undefined;
-          if (new URL(url).host === addonHost) {
-            const answer = await fetch(url, { redirect: 'error', signal });
-            text = answer.ok ? (await readBytes(answer, TEXT_LIMIT))?.toString('utf8') : undefined;
-          } else {
-            text = await readPublicText(url, TEXT_LIMIT, signal);
-          }
+          const text = await readSiteText(this.#base, url, TEXT_LIMIT, signal, this.#site);
           const subtitle = text === undefined ? null : readSrt(text);
           return subtitle && { subtitle, claim, release };
         } catch {
@@ -146,110 +125,6 @@ export class Subtitles {
     );
     return read.filter((candidate) => candidate !== null);
   }
-}
-
-/** Whether an IP literal is globally routable (never loopback, home-network private, link-local, CGNAT, or multicast). */
-export function isPublicIp(ip: string): boolean {
-  const bare = ip.split('%')[0]!.toLowerCase();
-  const kind = isIP(bare);
-  if (kind === 4) {
-    const [a, b, c] = bare.split('.').map(Number) as [number, number, number, number];
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && (b === 168 || (b === 0 && c === 0))) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    return true;
-  }
-  if (kind === 6) {
-    const groups = parseIpv6(bare);
-    if (!groups) return false;
-    const allZeroPrefix = groups.slice(0, 7).every((g) => g === 0);
-    if (allZeroPrefix && (groups[7] === 0 || groups[7] === 1)) return false;
-    if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-      const v4 = `${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`;
-      return isPublicIp(v4);
-    }
-    if (groups[0] === 0x0064 && groups[1] === 0xff9b) return false;
-    if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return false;
-    if ((groups[0]! & 0xfe00) === 0xfc00 || (groups[0]! & 0xffc0) === 0xfe80 || (groups[0]! & 0xff00) === 0xff00) return false;
-    return true;
-  }
-  return false;
-}
-
-function parseIpv6(text: string): number[] | null {
-  let normalized = text;
-  const v4Tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(normalized);
-  if (v4Tail) {
-    if (isIP(v4Tail[1]!) !== 4) return null;
-    const [a, b, c, d] = v4Tail[1]!.split('.').map(Number) as [number, number, number, number];
-    normalized = `${normalized.slice(0, v4Tail.index)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-  }
-  const halves = normalized.split('::');
-  if (halves.length > 2) return null;
-  const left = halves[0] ? halves[0].split(':') : [];
-  const right = halves[1] ? halves[1].split(':') : [];
-  const missing = 8 - left.length - right.length;
-  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
-  const full = [...left, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...right];
-  if (full.length !== 8) return null;
-  return full.map((part) => parseInt(part, 16));
-}
-
-type Resolver = (
-  hostname: string,
-  options: LookupOptions & { all: true },
-  callback: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void,
-) => void;
-
-/** Fetches UTF-8 text from a sibling add-on host only if every resolved IP is public, refusing redirects and oversized bodies. */
-export function readPublicText(
-  href: string,
-  limit: number,
-  signal: AbortSignal,
-  resolve: Resolver = lookup as Resolver,
-): Promise<string | undefined> {
-  const url = new URL(href);
-  const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
-  const checkedLookup = (
-    host: string,
-    options: LookupOptions,
-    done: (error: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
-  ) => {
-    resolve(host, { ...options, all: true }, (error, addresses) => {
-      if (error) return done(error, '');
-      const list = Array.isArray(addresses) ? addresses : [];
-      if (!list.length || list.some(({ address }) => !isPublicIp(address))) {
-        return done(new Error('Subtitle address resolved to a non-public IP.'), '');
-      }
-      if (options.all) done(null, list);
-      else done(null, list[0]!.address, list[0]!.family);
-    });
-  };
-  return new Promise((finish) => {
-    const req = send(url, { method: 'GET', lookup: checkedLookup as typeof lookup, signal }, (res) => {
-      if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-        res.resume();
-        return finish(undefined);
-      }
-      const parts: Buffer[] = [];
-      let size = 0;
-      res.on('data', (part: Buffer) => {
-        size += part.length;
-        if (size > limit) {
-          req.destroy();
-          return finish(undefined);
-        }
-        parts.push(part);
-      });
-      res.on('end', () => finish(Buffer.concat(parts).toString('utf8')));
-      res.on('error', () => finish(undefined));
-    });
-    req.on('error', () => finish(undefined));
-    req.end();
-  });
 }
 
 /** The few that are worth reading: those with a claim, and others to hold them against, each from another group first. */
