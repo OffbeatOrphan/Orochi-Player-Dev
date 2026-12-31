@@ -19,7 +19,7 @@ It starts now, and with the computer from then on. Then open `http://<that compu
 1. Under **Codename: Kaiju**, paste the install link of a Biome that only this TV uses. The TV gets its videos from the address in this link, so it has to be the one on the home network, not `localhost`.
 2. In the week, click a free time, choose a show, and give it its times. An end before the start is on the next day. A click on a block changes it or takes it off.
 3. **Copy** at a day and **Copy Week** repeat what is there on as many days or weeks as you tick. When something is in the way, the page says what goes before anything changes.
-4. **Lock In** checks in the background that Codename: Kaiju has something to play for every episode of the week, day or month that is shown. A block with a green check is ready; one with a red frame needs another show. Its pace and its limit for each day are on the page.
+4. **Lock In** checks in the background that Codename: Kaiju has something to play for every episode of the week, day or month that is shown. A block with a green check is ready; one with a red frame has nothing to play for now, and is looked at again by itself after an hour and then once a day. The page says how long it still takes, and holds the pause between two checks.
 5. Under **Fallback shows**, choose what plays outside scheduled hours, and what stands in for a show that fails again and again. Without them the TV can have nothing to play.
 
 **Now playing** at the top shows what the TV does and its last problems, and has three buttons: Skip Episode, Switch Now (to what the schedule says at this moment) and the subtitles. Under **Cards on the TV** are the greetings, the signature and the break between episodes.

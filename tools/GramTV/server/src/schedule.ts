@@ -41,7 +41,12 @@ export interface Check {
   at: number;
 }
 
-export const CHECK_LASTS = 14 * 24 * 60 * 60_000;
+const DAY = 24 * 60 * 60_000;
+
+/** Whether an answer still counts. An empty one can also mean that the indexers were asked too fast. */
+export function isFresh({ available, at }: Check, now: number): boolean {
+  return now - at < (available ? 14 * DAY : DAY);
+}
 
 /** What fills the screen for now: a show, in its block or outside of any. */
 export interface Turn {
@@ -238,7 +243,7 @@ export function checkKey(showId: string, { season, episode }: EpisodeNumber): st
 /** Whether there is something to play for an episode, as far as a check of the last days found out. */
 function known(state: State, showId: string, episode: EpisodeNumber, now: number): boolean | undefined {
   const check = state.lockIn.checks[checkKey(showId, episode)];
-  return check && now - check.at < CHECK_LASTS ? check.available : undefined;
+  return check && isFresh(check, now) ? check.available : undefined;
 }
 
 /** Whether every episode of a show was checked and has nothing to play. */

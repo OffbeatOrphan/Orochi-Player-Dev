@@ -1,5 +1,5 @@
 // The form for one block, new or on the schedule already.
-import { episodeMark, lockWords } from './block-words.js';
+import { episodeMark, lockWords, looksAgain } from './block-words.js';
 import { dayName, get, make, messageLine, onTheClock, post, run, showName } from './page.js';
 import { showPicker } from './show-picker.js';
 
@@ -143,10 +143,11 @@ export function openBlockForm(block, shows, done) {
 
 function episodesOf(block) {
   const [words, kind] = lockWords(block);
+  const again = block.looksAgain ? ` It is looked at again by itself ${looksAgain(block.looksAgain)}.` : '';
   return make(
     'div',
     { className: 'its-episodes' },
-    make('p', { className: kind }, block.lock === 'nothing' ? 'Codename: Kaiju has nothing to play for any episode of this show. Choose another show.' : words),
+    make('p', { className: kind }, block.lock === 'nothing' ? `Codename: Kaiju had nothing to play for any episode of this show.${again} You can also choose another show.` : words),
     make('ul', {}, ...block.episodes.map((episode) => make('li', {}, episodeMark(episode, true)))),
     block.lock === 'locked' ? make('p', { className: 'quiet' }, 'Saving a change unlocks this block. The others stay locked in.') : '',
   );

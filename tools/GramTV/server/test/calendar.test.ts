@@ -70,6 +70,7 @@ test('a block stands on the schedule, also after a restart', async (t) => {
     mustSee: true,
     over: false,
     lock: 'open',
+    looksAgain: null,
     episodes: [1, 2, 3, 4].map((episode) => ({
       season: 1,
       episode,
