@@ -228,8 +228,12 @@ test('one fits without a word of the release when several made for the same kind
   assert.match(await text(good.h, good.play), /^1\n00:00:02,300 /);
   assert.equal(good.play.subtitle.hearingImpaired, true);
 
+  // A clear majority (3 agreeing vs 1 outlier) still wins.
+  const majority = await offered(t, ...agreed, web('BAY', { late: 5 }));
+  assert.match(await text(majority.h, majority.play), /^1\n00:00:02,300 /);
+
   const cases: Record<string, MadeUpSubtitle[]> = {
-    'one of them does not agree': [...agreed, web('BAY', { late: 5 })],
+    'two others do not agree (split, not a clear majority)': [...agreed, web('BAY', { late: 5 }), web('OAK', { late: 5.1 })],
     'they agree, but one text under three names is one': [web('FIR', {}), web('ASH', {}), web('YEW', {})],
     'they all come from one group': [web('FIR', { late: 0.1 }), web('FIR', { late: 0.3 }), web('FIR', {})],
     'they are for another kind of copy': agreed.map(({ name, text }) => ({ name: name.replace('WEB-DL', 'BluRay'), text })),

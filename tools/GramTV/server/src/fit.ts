@@ -71,12 +71,13 @@ function best(claiming: Candidate[], all: Candidate[]): Subtitle | null {
   return isDivided ? null : preferred([top.one, ...friends(top.one, claiming)]);
 }
 
-/** Those no group's copy speaks against: every kind the copy can be is among them, and all have the same times. */
+/** A clear majority (at least 3 independent groups and at least 3-to-1 over any other timing) covering the file's kinds. */
 function agreed(alike: Candidate[], kinds: Set<Release['kind']>): Subtitle | null {
-  const isDivided = alike.some((one) => alike.some((other) => compare(one.subtitle, other.subtitle) === 'other times'));
-  if (isDivided) return null;
+  if (!kinds.size) return null;
   for (const one of alike) {
     const together = [one, ...friends(one, alike)];
+    const dissenting = alike.filter((other) => !together.includes(other) && compare(one.subtitle, other.subtitle) === 'other times');
+    if (together.length < dissenting.length * 3) continue;
     const makers = new Map<string, Candidate>();
     for (const each of together) {
       const { group } = each.release;

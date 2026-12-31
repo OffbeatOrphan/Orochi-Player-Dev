@@ -44,6 +44,8 @@ const AFTER_GROUP =
 
 export function releaseOf(name: string): Release {
   let bare = name.trim();
+  // Keep a trailing bracketed release group like `-[MULVAcoded]` when it is a single group word.
+  bare = bare.replace(/-\[([a-z\d]{2,})\]$/i, '-$1');
   while (AFTER_GROUP.test(bare)) bare = bare.replace(AFTER_GROUP, '');
   const words = wordsOf(bare);
   const kind = KINDS.find(([, pattern]) => pattern.test(words))?.[0] ?? null;
