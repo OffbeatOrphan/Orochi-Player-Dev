@@ -208,6 +208,66 @@ test('Switch Now during the hunt for the next episode goes to the edited block, 
   assert.equal(named(await h.play(ferry.playId)), 'Ferry Lane 1x2');
 });
 
+test('Switch Now right after an episode began leaves it, though no heartbeat told of it yet', async (t) => {
+  const { h, play } = await playing(t);
+  await h.block(FERRY, MONDAY, '12:00-13:00');
+  h.at(`${MONDAY} 11:59`);
+  await h.event(play.playId, 'ended');
+  const second = await h.play(play.playId);
+  h.later(50 / 60);
+  await h.beat(null, { state: 'loading' });
+  h.later(2 / 60);
+  await h.event(second.playId, 'started');
+  h.later(9 / 60); // 12:00:01
+  assert.equal((await h.post('/api/switch', {})).status, 200);
+  const commands = await h.beat(second.playId);
+  assert.deepEqual(commands.map((command: Json) => command.do), ['switch']);
+  assert.equal((await h.now()).presses.switch.doneAt, null);
+  assert.equal(named(await h.play(second.playId)), 'Ferry Lane 1x1');
+});
+
+test('Switch Now after an edit ends the countdown to the old show, also when the TV has that one loaded', async (t) => {
+  for (const isLoaded of [false, true]) {
+    const { h, play } = await playing(t);
+    const { id } = (await h.get('/api/blocks')).body.blocks[0];
+    const old = await h.play(play.playId, false, 3 * MINUTE);
+    await h.event(play.playId, 'ended');
+    const upNext = () => h.beat(isLoaded ? old.playId : null, { state: 'upNext' });
+    await upNext();
+    await h.post('/api/blocks', { id, showId: FERRY.id, date: MONDAY, start: '09:00', end: '12:00' });
+    await upNext();
+    // That is still what the card says.
+    let now = await h.now();
+    assert.equal(named(now.play), 'The Lamp Makers 1x2');
+    assert.equal(now.next.show, 'Ferry Lane');
+    assert.equal((await h.post('/api/switch', {})).status, 200);
+    const [command] = await upNext();
+    assert.equal(command.do, 'switch');
+    await h.beat(null, { state: 'loading', done: [command.id] });
+    assert.equal(named(await h.play(play.playId)), 'Ferry Lane 1x1');
+    now = await h.now();
+    assert.equal(named(now.play), 'Ferry Lane 1x1');
+    assert.equal((await h.post('/api/switch', {})).status, 409);
+  }
+});
+
+test('after a restart the bar and Skip Episode still mean the episode that plays, not the one prepared after it', async (t) => {
+  const { h, play } = await playing(t);
+  const second = await h.play(play.playId, false, 7 * MINUTE);
+  // It broke off, so the last heartbeat it wrote down is an old one.
+  await h.stopServer();
+  h.later(50 / 60);
+  await h.startServer();
+  const now = await h.now();
+  assert.equal(now.tv.state, 'on');
+  assert.equal(now.play.playId, play.playId);
+  assert.equal(now.next.playId, second.playId);
+  assert.equal((await h.post('/api/skip', { playId: now.play.playId })).status, 200);
+  assert.equal((await h.beat(play.playId))[0].do, 'skip');
+  assert.equal((await h.now()).presses.skip.missed, false);
+  assert.equal((await h.play(play.playId)).playId, second.playId);
+});
+
 test('Switch Now ends a catch-up for the day', async (t) => {
   const h = await home(t);
   h.at(`${MONDAY} 06:00`);

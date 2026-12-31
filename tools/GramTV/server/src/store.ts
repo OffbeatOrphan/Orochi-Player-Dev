@@ -124,7 +124,7 @@ const FRESH: State = {
   lockIn: { asked: [], checks: {}, again: {} },
   comfort: { overnight: null, backup: null },
   words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
-  playback: { plays: [], rows: [], wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
+  playback: { plays: [], rows: [], given: null, wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
   remote: { onSince: null, seenAt: null, presses: {} },
 };
 

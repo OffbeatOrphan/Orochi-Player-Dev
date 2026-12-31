@@ -112,7 +112,9 @@ export class Remote {
 
   get isOn(): boolean {
     const { heartbeatMs, missedBeats } = this.#store.state.settings;
-    return this.#seenAt !== null && this.#clock.now() - this.#seenAt <= heartbeatMs * missedBeats;
+    // Before the first heartbeat after a start of the server, all there is can be an old one.
+    const unsure = this.#beat ? 0 : SEEN_KEPT_MS;
+    return this.#seenAt !== null && this.#clock.now() - this.#seenAt <= heartbeatMs * missedBeats + unsure;
   }
 
   /** The last heartbeat, `null` while the TV is asleep. */
@@ -124,11 +126,16 @@ export class Remote {
     return this.#seenAt;
   }
 
-  /** What the TV plays, or else what it gets next. */
+  /** What the TV has: the Play on its screen, or the one its card counts down to, or else what it gets next. */
   get current(): Play | null {
     if (!this.isOn) return null;
-    const playing = this.#playback.play(this.#beat?.playId ?? null);
-    return playing?.status === 'started' || playing?.status === 'ready' ? playing : this.#playback.offered;
+    const { started, given, offered } = this.#playback;
+    // The TV tells at once what it starts, before a heartbeat says so. And a server that just started heard none yet.
+    const { onSince } = this.#store.state.remote;
+    if (started && (this.#beat ? started.at > this.#seenAt! : started.at >= (onSince ?? 0))) return started;
+    const told = this.#playback.play(this.#beat?.playId ?? null);
+    const isThere = told?.status === 'started' || told?.status === 'ready' || told?.status === 'dropped';
+    return isThere ? told : (given ?? offered);
   }
 
   /** `playId` is what the page showed when somebody clicked: that one, and never the one after it. */

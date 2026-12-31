@@ -62,6 +62,8 @@ export interface PlaybackState {
   plays: Play[];
   /** The newest rows of Fails, oldest first. */
   rows: (Turn & Row)[];
+  /** The Play the TV got the last time it asked. It counts down to that one until it asks again, also when it is dropped here. */
+  given: string | null;
   /** The last date the TV was turned on. */
   wokeOn: string | null;
   /** The missed Must-See block that is to be made up for. */
@@ -130,6 +132,8 @@ export class Playback {
     if (!this.offered) this.#choose(moment);
 
     const play = this.offered;
+    const given = play?.status === 'ready' ? play.playId : null;
+    if (given !== this.#store.state.playback.given) this.#store.note(({ playback }) => (playback.given = given));
     if (play?.status === 'ready') return { state: 'ready', play };
     if (play && !this.#hunting) this.#hunt(play);
     return play && !this.#hub.problem ? { state: 'preparing', show: play.show } : { state: 'waiting' };
@@ -173,6 +177,17 @@ export class Playback {
     return this.#store.state.playback.plays.find((play) => play.status === 'preparing' || play.status === 'ready') ?? null;
   }
 
+  /** The last one the TV started, unless that came to its end. */
+  get started(): Play | null {
+    return this.#store.state.playback.plays.findLast((play) => play.status === 'started') ?? null;
+  }
+
+  /** What the TV counts down to, as far as it told. */
+  get given(): Play | null {
+    const play = this.play(this.#store.state.playback.given);
+    return play?.status === 'ready' || play?.status === 'dropped' ? play : null;
+  }
+
   play(playId: string | null): Play | null {
     return this.#store.state.playback.plays.find((play) => play.playId === playId) ?? null;
   }
@@ -193,12 +208,12 @@ export class Playback {
     return 'heard';
   }
 
-  /** Leaves what plays or is prepared, `playId`, for what the clock says now. */
+  /** Leaves what the TV has, `playId`, for what the clock says now. */
   switchNow(playId: string | null): Obeyed {
     const play = this.play(playId);
     const turn = this.#turn(this.#clock.now(), { owed: false });
     if (!turn) return 'nothing';
-    if (isOpen(play) && play.showId === turn.showId) return 'same';
+    if (isOpen(play) && play.status !== 'dropped' && play.showId === turn.showId) return 'same';
     if (isOpen(play) && this.offered?.playId !== playId) {
       this.#store.note(({ playback }) => update(playback, play.playId, { status: 'skipped', at: this.#clock.now() }));
     }
