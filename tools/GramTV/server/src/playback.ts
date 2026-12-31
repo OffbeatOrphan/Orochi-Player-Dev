@@ -115,7 +115,7 @@ export class Playback {
     const turn = this.#turn(moment);
     if (!turn) return;
     this.#titles.renew(turn.showId);
-    const episode = nextEpisode(this.#store.state, turn);
+    const episode = nextEpisode(this.#store.state, turn, this.#clock.now());
     const show = this.#store.state.shows[turn.showId];
     if (!episode || !show) return;
     const play: Play = {
@@ -181,7 +181,7 @@ export class Playback {
     const at = this.#clock.now();
     this.#store.note((state) => {
       const { playback } = state;
-      if (play.status !== 'started') pass(state, play, play);
+      if (play.status !== 'started') pass(state, play, play, at);
       update(playback, playId, { status: event, reason: event === 'failed' ? reason : null, at });
       if (event === 'ended') playback.fails = null;
       if (event === 'failed') {

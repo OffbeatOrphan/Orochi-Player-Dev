@@ -6,6 +6,7 @@ import { textOf } from '../ask.ts';
 import { addDays, dateOf, isDate, isTime, mondayOf } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
+import { isWaiting } from '../lockin.ts';
 import { ahead, blocksBetween, copy, endsAt, nextEpisode, overlap } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
@@ -17,7 +18,7 @@ const GONE = 'That block is not on the schedule any more.';
 
 const MOST_COPIES = 60;
 
-export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
+export function calendarRoutes({ store, clock, hub, titles, lockIn }: Parts): Routes {
   async function showOf(id: unknown): Promise<{ id: string; show: Show }> {
     if (!isShowId(id)) throw new Refusal(400, 'Choose a show first.');
     const show = await titles.show(id).catch(siteAway);
@@ -70,7 +71,7 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       const { id, show } = await showOf(query.get('id'));
       const { name, year, minutes, episodes } = show;
       const state = { ...store.state, shows: { [id]: show } };
-      const next = nextEpisode(state, { showId: id, blockId: null })!;
+      const next = nextEpisode(state, { showId: id, blockId: null }, clock.now())!;
       return { id, name, year, minutes, episodes, next: { season: next.season, episode: next.episode } };
     },
 
@@ -79,7 +80,13 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       const from = query.get('from') ?? today;
       const to = query.get('to') ?? '2999-12-31';
       if (!isDate(from) || !isDate(to)) throw new Refusal(400, 'Those are no dates.');
-      return { today, blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()) };
+      const { checksPerDay: perDay, checkPauseMs } = store.state.settings;
+      return {
+        today,
+        blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()),
+        shows: showsOf(store.state),
+        lockIn: { ...lockIn.progress(), perDay, pauseSeconds: checkPauseMs / 1000 },
+      };
     },
 
     /** A new block, or with the `id` of one that is there, a change of it. */
@@ -102,6 +109,8 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
         }
         state.shows[showId] ??= show;
         state.blocks.push(block);
+        state.recentShows = [showId, ...state.recentShows.filter((id) => id !== showId)];
+        state.lockIn.asked = state.lockIn.asked.filter((id) => id !== block.id);
         return { block: shown(state, [block], clock.now())[0] };
       });
     },
@@ -128,7 +137,7 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       if (!isShowId(showId) || !isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
       // It would wait until the TV's episode plays, which can take minutes.
       if (hub.busyForTv) return { state: 'busy' };
-      const available = await hub.available({ showId, season, episode });
+      const available = await lockIn.check({ showId, season, episode });
       return { state: available === true ? 'available' : available === false ? 'nothing' : available };
     },
   };
@@ -137,10 +146,29 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
 /** Blocks as the page gets them. */
 function shown(state: State, blocks: Block[], now: number) {
   const episodes = ahead(state, now);
-  return blocks.map(({ id, showId, date, start, end, mustSee }) => {
+  return blocks.map((block) => {
+    const { id, showId, date, start, end, mustSee, lock } = block;
     const { name, year } = state.shows[showId]!;
-    return { id, showId, show: name, year, date, start, end, mustSee, episodes: episodes.get(id) ?? [] };
+    return {
+      id,
+      showId,
+      show: name,
+      year,
+      date,
+      start,
+      end,
+      mustSee,
+      over: endsAt(block) <= now,
+      lock: lock?.nothing ? 'nothing' : lock ? 'locked' : isWaiting(state, block, now) ? 'checking' : 'open',
+      episodes: episodes.get(id) ?? lock?.episodes.map((episode) => ({ ...episode, checked: true })) ?? [],
+    };
   });
+}
+
+/** The shows of this home, the one that was last put on the schedule first. */
+function showsOf({ shows, recentShows }: State) {
+  const ids = new Set([...recentShows, ...Object.keys(shows)]);
+  return [...ids].map((id) => ({ id, name: shows[id]!.name, year: shows[id]!.year }));
 }
 
 /** `9:30 PM` from `21:30`. */

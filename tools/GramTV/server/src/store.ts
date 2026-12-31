@@ -2,6 +2,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { LockInState } from './lockin.ts';
 import type { PlaybackState } from './playback.ts';
 import type { Block, EpisodeNumber } from './schedule.ts';
 import type { Show } from './titles.ts';
@@ -28,6 +29,9 @@ export interface Settings {
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
   restMs: number;
+  /** Lock In: the pause between two checks, and the most checks on one date. */
+  checkPauseMs: number;
+  checksPerDay: number;
 }
 
 export interface State {
@@ -38,6 +42,9 @@ export interface State {
   /** The episode each show goes on with. A show without one starts with its first. */
   pointers: Record<string, EpisodeNumber>;
   blocks: Block[];
+  /** Shows by IMDb number, the one that was last put on the schedule first. */
+  recentShows: string[];
+  lockIn: LockInState;
   playback: PlaybackState;
 }
 
@@ -58,11 +65,15 @@ const FRESH: State = {
     stepMs: 90 * SECOND,
     unstartedMs: 10 * MINUTE,
     restMs: 10 * MINUTE,
+    checkPauseMs: 20 * SECOND,
+    checksPerDay: 300,
   },
   hub: { link: null },
   shows: {},
   pointers: {},
   blocks: [],
+  recentShows: [],
+  lockIn: { asked: [], checks: {}, spent: { date: '', count: 0 } },
   playback: { plays: [], fails: null },
 };
 

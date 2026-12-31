@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import type { Clock } from './clock.ts';
 import { webServer } from './http.ts';
 import { Hub } from './hub.ts';
+import { LockIn } from './lockin.ts';
 import { Playback } from './playback.ts';
 import { calendarRoutes } from './routes/calendar.ts';
+import { lockInRoutes } from './routes/lockin.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { tvRoutes } from './routes/tv.ts';
 import { Store } from './store.ts';
@@ -29,6 +31,7 @@ export interface Parts {
   hub: Hub;
   titles: Titles;
   playback: Playback;
+  lockIn: LockIn;
 }
 
 export interface App {
@@ -41,14 +44,21 @@ export async function start({ folder, port, host, titlesUrl, clock }: Options): 
   const hub = new Hub(store);
   const titles = new Titles(store, clock, titlesUrl);
   const playback = new Playback(store, clock, hub, titles);
-  const parts: Parts = { store, clock, hub, titles, playback };
+  const lockIn = new LockIn(store, clock, hub);
+  const parts: Parts = { store, clock, hub, titles, playback, lockIn };
 
-  const server = webServer({ ...calendarRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts) }, join(import.meta.dirname, '../web'));
+  const server = webServer(
+    { ...calendarRoutes(parts), ...lockInRoutes(parts), ...settingsRoutes(parts), ...tvRoutes(parts) },
+    join(import.meta.dirname, '../web'),
+  );
   await new Promise<void>((done, failed) => server.once('error', failed).listen(port, host, done));
+  // One that was under way when the server went off.
+  lockIn.goOn();
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async stop() {
+      lockIn.close();
       playback.close();
       hub.close();
       const closed = new Promise((done) => server.close(done));
