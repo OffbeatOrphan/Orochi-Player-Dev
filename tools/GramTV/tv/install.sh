@@ -4,7 +4,7 @@
 #   install.sh --home        and makes it the TV's home screen: what the TV shows when it starts, and for the Home button
 #   install.sh --undo-home   installs nothing, and gives the home screen back to the app that had it before
 # Everything about this home comes from ~/.config/gramtv, never from this repo:
-#   tv.conf          server=http://<the server>:1350, tv=<the TV's address>:5555, serial=<the TV's serial>
+#   tv.conf          server=http://<the server>:1941, tv=<the TV's address>:5555, serial=<the TV's serial>
 #   home-before      written by --home: the home screens the TV had before, the first one first
 #   signing.p12      the app's key, and signing.password. Made on first use. A copy belongs on every computer that installs:
 #                    Android takes an update only with the key of the app that is there.
@@ -21,10 +21,10 @@ conf() { sed -n "s/^$1=//p" "$CONF" | tr -d '\r' | tail -1; }
 valid_component() { [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._\$-]+$ ]]; }
 
 [ $# -le 1 ] && [[ "$WANTED" =~ ^(--home|--undo-home)?$ ]] || stop 'Use install.sh alone, with --home, or with --undo-home.'
-[ -f "$CONF" ] || stop "Write $CONF first, with three lines: server=http://<the server>:1350, tv=<the TV's address>:5555 and serial=<the TV's serial>."
+[ -f "$CONF" ] || stop "Write $CONF first, with three lines: server=http://<the server>:1941, tv=<the TV's address>:5555 and serial=<the TV's serial>."
 SERVER="$(conf server)" TV="$(conf tv)" SERIAL="$(conf serial)"
 [ -n "$SERVER" ] && [ -n "$TV" ] && [ -n "$SERIAL" ] || stop "In $CONF, server=, tv= and serial= all need something behind them."
-[[ "$SERVER" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || stop "server= in $CONF has to look like http://192.0.2.1:1350, with nothing after it."
+[[ "$SERVER" =~ ^https?://[A-Za-z0-9.:-]+$ ]] || stop "server= in $CONF has to look like http://192.0.2.1:1941, with nothing after it."
 [[ "$TV" =~ ^[A-Za-z0-9][A-Za-z0-9.:_-]*$ ]] || stop "tv= in $CONF has to be an address or device name, with no spaces."
 [[ "$SERIAL" =~ ^[A-Za-z0-9._-]+$ ]] || stop "serial= in $CONF has to be a plain device serial."
 

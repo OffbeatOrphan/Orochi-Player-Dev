@@ -13,7 +13,7 @@ Once, on the computer that installs:
 3. `~/.config/gramtv/tv.conf`:
 
    ```
-   server=http://192.0.2.1:1350
+   server=http://192.0.2.1:1941
    tv=192.0.2.2:5555
    serial=<what `adb shell getprop ro.serialno` says on this TV>
    ```
@@ -117,4 +117,4 @@ try/videos.sh /tmp/videos
 python3 try/standin.py /tmp/videos --break 10 harbor.mkv bakery.mkv:stall oldtown.avi::sdh.srt
 ```
 
-In an emulator with Android TV 11 (`system-images;android-30;android-tv;x86`), `adb reverse tcp:1350 tcp:1350` lets the app reach it. Build for it with `. ./env.sh; GRAMTV_ABI=x86 GRAMTV_SERVER=http://127.0.0.1:1350 ./gradlew assembleRelease`. `python3 try/remote.py emulator-5554 back:5.5 up ok` is a remote control for it, whose buttons can be held and pressed together, which `adb shell input` cannot do. The emulator's sound card is a poor clock: on a busy computer, episodes there run too fast.
+In an emulator with Android TV 11 (`system-images;android-30;android-tv;x86`), `adb reverse tcp:1941 tcp:1941` lets the app reach it. Build for it with `. ./env.sh; GRAMTV_ABI=x86 GRAMTV_SERVER=http://127.0.0.1:1941 ./gradlew assembleRelease`. `python3 try/remote.py emulator-5554 back:5.5 up ok` is a remote control for it, whose buttons can be held and pressed together, which `adb shell input` cannot do. The emulator's sound card is a poor clock: on a busy computer, episodes there run too fast.

@@ -52,7 +52,7 @@ export class Page {
 
   async open(url: string): Promise<void> {
     await this.send('Page.navigate', { url });
-    await this.shows('GramTV');
+    await this.shows('GramTVServer');
   }
 
   /** Runs JavaScript in the page and gives what it gives. */

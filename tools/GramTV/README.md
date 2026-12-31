@@ -14,7 +14,7 @@ On the computer that is always on, in a checkout of this repo:
 tools/GramTV/server/gramtv.sh install
 ```
 
-It starts now, and with the computer from then on. Then open `http://<that computer>:1350` and:
+It starts now, and with the computer from then on. Then open `http://gramtv.local:1941` (or `http://<that computer>:1941`) and:
 
 1. Under **Settings**, paste the install link of a Biome that only this TV uses. The TV gets its videos from the address in this link, so it has to be the one on the home network, not `localhost`.
 2. Click **Build my week** and pick the shows. A star makes one a favorite, for the peak hours and more often. A clock makes it must-watch, on at a time you set. Choose from when to when the TV is watched, and the whole week stands there as a proposal: a click on a show swaps it, **Shuffle** makes another one. Then put it on the schedule. With **Repeat every week** on, the weeks to come fill themselves, four ahead, and are locked in.
@@ -30,13 +30,13 @@ The bar at the bottom shows what the TV does. It can skip the episode, go to wha
 | `gramtv.sh update` | Gets the newest version and restarts. |
 | `gramtv.sh status`, `log` | How it does, and what it wrote down. |
 
-`GRAMTV_TRY=1` before any of these is a second one beside the real one, on port 1351 with a state of its own.
+`GRAMTV_TRY=1` before any of these is a second one beside the real one, on port 1942 with a state of its own.
 
 ### Settings from outside
 
 | Variable | Without it |
 |---|---|
-| `GRAMTV_PORT` | 1350 |
+| `GRAMTV_PORT` | 1941 |
 | `GRAMTV_STATE`: the folder of the state file | `~/.local/state/gramtv` |
 | `GRAMTV_TITLES`: the site with the shows | Cinemeta |
 | `GRAMTV_SUBTITLES`: the add-on with the subtitles | OpenSubtitles, as Stremio asks it |

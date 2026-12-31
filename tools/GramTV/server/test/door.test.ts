@@ -31,10 +31,10 @@ function raw(h: Home, { method = 'GET', path = '/api/settings', headers = {}, bo
 test('only the name or an address of this computer is answered', async (t) => {
   const h = await home(t);
   const status = async (host: string) => (await raw(h, { headers: { host } })).status;
-  for (const host of ['localhost', '127.0.0.1:1350', '192.0.2.1:1350', '[::1]:1350', hostname(), `${hostname().toUpperCase()}.local:1350`]) {
+  for (const host of ['localhost', 'gramtv.local', 'gramtv.local:1941', 'GRAMTV.LOCAL:1941', '127.0.0.1:1941', '192.0.2.1:1941', '[::1]:1941', hostname(), `${hostname().toUpperCase()}.local:1941`]) {
     assert.equal(await status(host), 200, host);
   }
-  for (const host of ['tv.example', `${hostname()}.example`, 'localhost.example:1350', '192.0.2.1.example', 'me@127.0.0.1']) {
+  for (const host of ['tv.example', `${hostname()}.example`, 'gramtv.local.example:1941', 'localhost.example:1941', '192.0.2.1.example', 'me@127.0.0.1']) {
     assert.equal(await status(host), 403, host);
   }
   assert.equal((await raw(h, { path: '/', headers: { host: 'tv.example' } })).status, 403);
