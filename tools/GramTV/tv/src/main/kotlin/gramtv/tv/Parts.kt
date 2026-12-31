@@ -1,0 +1,120 @@
+package gramtv.tv
+
+/** What the controller knows of the world: plain Kotlin, so its rules run in tests without a TV. Times are milliseconds. */
+
+data class Settings(
+    val subtitles: Boolean = true,
+    val language: String = "en",
+    val preferHearingImpaired: Boolean = true,
+    val prewarmMs: Long = 20_000,
+    val stallMs: Long = 20_000,
+    val retryMs: Long = 15_000,
+    val heartbeatMs: Long = 5_000,
+)
+
+/** One showing of one episode. */
+data class Play(val id: String, val show: String, val url: String, val subtitle: ServerSubtitle? = null)
+
+/** A subtitle file the server found for this very video. */
+data class ServerSubtitle(val url: String, val hearingImpaired: Boolean)
+
+data class PlayEvent(val playId: String, val what: String, val positionMs: Long, val durationMs: Long?, val reason: String? = null)
+
+data class Heartbeat(
+    val playId: String?,
+    val state: String,
+    val positionMs: Long,
+    val durationMs: Long?,
+    val error: String?,
+    val done: List<String>,
+)
+
+data class Command(val id: String, val what: String)
+
+/** The schedule server's answers. */
+sealed interface Answer<out T> {
+    data class Given<T>(val value: T, val settings: Settings?) : Answer<T>
+
+    /** The server is there and does not take this. Asking the same again changes nothing. */
+    data object Refused : Answer<Nothing>
+
+    data object Unreachable : Answer<Nothing>
+}
+
+sealed interface Next {
+    data class Ready(val play: Play) : Next
+    data class Preparing(val show: String, val retryMs: Long) : Next
+    data class Waiting(val retryMs: Long) : Next
+}
+
+/** The calls of API.md. Each answer comes later, on the controller's own thread. */
+interface Server {
+    fun next(after: String?, wake: Boolean, answer: (Answer<Next>) -> Unit)
+    fun event(event: PlayEvent, answer: (Answer<Unit>) -> Unit)
+    fun heartbeat(beat: Heartbeat, answer: (Answer<List<Command>>) -> Unit)
+}
+
+/** A subtitle: a track of the video, whose [id] means something to the player only, or the server's, which has a [url]. */
+data class TextTrack(
+    val id: Int,
+    val language: String?,
+    val label: String?,
+    val forced: Boolean = false,
+    val picture: Boolean = false,
+    val url: String? = null,
+)
+
+/** What is in the video: its subtitles, and whether this TV can show its picture and sound its sound. */
+data class Tracks(val text: List<TextTrack>, val picture: Boolean = true, val sound: Boolean = true)
+
+/** One video now and at most one behind it, each from 0:00. */
+interface Player {
+    /** How far the picture got: the time of the last one shown, not of a clock that runs on without a picture. */
+    val positionMs: Long
+
+    /** Null while unknown. */
+    val durationMs: Long?
+
+    /** Drops everything and starts this one. */
+    fun play(url: String)
+
+    /** Loads this one behind the current one. It starts with [goOn], never by itself. */
+    fun queue(url: String)
+
+    /** From the end of the current one into the queued one. */
+    fun goOn()
+
+    fun subtitles(track: TextTrack?, shown: Boolean)
+
+    /** Drops everything. */
+    fun stop()
+
+    /** Drops everything and gives the TV's decoders back. */
+    fun release()
+
+    interface Listener {
+        fun onFirstPicture()
+        fun onTracks(tracks: Tracks)
+        fun onEnd()
+        fun onError(reason: String)
+    }
+}
+
+/** What covers the picture. */
+sealed interface Card {
+    data class UpNext(val show: String) : Card
+    data object OneMoment : Card
+}
+
+interface Screen {
+    /** Null: no card, only the picture. */
+    fun show(card: Card?)
+}
+
+interface Clock {
+    /** Never jumps, whatever the time of day does. */
+    fun now(): Long
+
+    /** The answer calls it off. */
+    fun after(ms: Long, then: () -> Unit): () -> Unit
+}
