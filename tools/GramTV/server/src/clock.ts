@@ -34,8 +34,22 @@ export function dateOf(moment: number): string {
   return new Date(wallAt(moment)).toISOString().slice(0, 10);
 }
 
+/** `21:30`, as the clock on the wall shows a moment. */
+export function timeOf(moment: number): string {
+  return new Date(wallAt(moment)).toISOString().slice(11, 16);
+}
+
 export function addDays(date: string, days: number): string {
   return new Date(wall(date, '00:00') + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
+}
+
+export function daysBetween(from: string, to: string): number {
+  return (wall(to, '00:00') - wall(from, '00:00')) / (24 * 60 * MINUTE);
+}
+
+/** The Monday of the week a date is in. */
+export function mondayOf(date: string): string {
+  return addDays(date, -((new Date(wall(date, '00:00')).getUTCDay() + 6) % 7));
 }
 
 /** A date that is on the calendar: 30 February is none. */

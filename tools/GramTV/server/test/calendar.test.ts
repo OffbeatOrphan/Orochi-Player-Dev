@@ -68,6 +68,15 @@ test('a block stands on the schedule, also after a restart', async (t) => {
     start: '09:00',
     end: '10:30',
     mustSee: true,
+    over: false,
+    lock: 'open',
+    episodes: [1, 2, 3, 4].map((episode) => ({
+      season: 1,
+      episode,
+      title: `Ferry Lane 1x${episode}`,
+      checked: false,
+      used: false,
+    })),
   });
   assert.equal(evening.mustSee, false);
 });
@@ -159,4 +168,19 @@ test('the Hub is asked for one list at a time', async (t) => {
   await Promise.all(checks);
   assert.deepEqual(h.hub.asked, ['tt0000001:1:1', 'tt0000001:1:2', 'tt0000001:1:3']);
   assert.equal(h.hub.mostAtOnce, 1);
+});
+
+test('the page gets the shows of this home, the one that was last used first', async (t) => {
+  const h = await home(t);
+  const shows = async () => (await h.get('/api/blocks')).body.shows.map((show: { name: string }) => show.name);
+  assert.deepEqual(await shows(), []);
+  await h.block(FERRY, '2026-03-03', '09:00-10:00');
+  await h.block(LAMPS, '2026-03-03', '10:00-11:00');
+  assert.deepEqual(await shows(), ['The Lamp Makers', 'Ferry Lane']);
+  await h.block(FERRY, '2026-03-04', '09:00-10:00');
+  await h.restartServer();
+  assert.deepEqual((await h.get('/api/blocks')).body.shows, [
+    { id: FERRY.id, name: 'Ferry Lane', year: '1988' },
+    { id: LAMPS.id, name: 'The Lamp Makers', year: '1974' },
+  ]);
 });

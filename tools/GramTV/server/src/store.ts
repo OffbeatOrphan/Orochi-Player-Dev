@@ -2,14 +2,22 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { LockInState } from './lockin.ts';
 import type { PlaybackState } from './playback.ts';
+import type { RemoteState } from './remote.ts';
 import type { Block, EpisodeNumber } from './schedule.ts';
 import type { Show } from './titles.ts';
 
 export interface Settings {
   subtitlesOn: boolean;
   /** How long before the end of an episode the TV asks for the next one. */
+  prepareMs: number;
+  /** How long before it starts the TV loads its beginning. */
   prewarmMs: number;
+  /** The break between two episodes, with the Up Next card. */
+  upNextMs: number;
+  /** How long the greeting stays when the TV is turned on. */
+  welcomeMs: number;
   /** How long the TV waits for a video that stands still. */
   stallMs: number;
   /** When the TV asks again while the Hub is away or nothing is scheduled. */
@@ -17,15 +25,24 @@ export interface Settings {
   /** When the TV asks again while an episode is being prepared. */
   preparingMs: number;
   heartbeatMs: number;
+  /** The TV is asleep once it missed more heartbeats than this. */
+  missedBeats: number;
   /** One episode's whole hunt for a copy that plays. */
   huntMs: number;
   /** One answer of the Hub: a list, and a step of the way to a video. */
   listMs: number;
   stepMs: number;
-  /** How long an episode that is ready waits for the TV to start it. */
+  /** Whether it is there at all. Shorter than the TV waits for an answer of ours. */
+  aliveMs: number;
+  /** The longest a video that is ready is held up by the search for its subtitle. */
+  subtitleMs: number;
+  /** How long an episode that is ready waits for the TV to start it. Longer than `prepareMs` and `upNextMs` together. */
   unstartedMs: number;
   /** The rest after 3 Fails in a row. */
   restMs: number;
+  /** Lock In: the pause between two checks, and the most checks on one date. */
+  checkPauseMs: number;
+  checksPerDay: number;
 }
 
 export interface State {
@@ -36,7 +53,31 @@ export interface State {
   /** The episode each show goes on with. A show without one starts with its first. */
   pointers: Record<string, EpisodeNumber>;
   blocks: Block[];
+  /** Shows by IMDb number, the one that was last put on the schedule first. */
+  recentShows: string[];
+  lockIn: LockInState;
+  comfort: Comfort;
+  words: Words;
   playback: PlaybackState;
+
+  remote: RemoteState;
+}
+
+/** The shows that fill the screen when the schedule cannot, `null` while none is chosen. */
+export interface Comfort {
+  /** Outside scheduled hours. */
+  overnight: string | null;
+  /** For the rest of a block whose show failed again and again. */
+  backup: string | null;
+}
+
+/** What the TV's cards say, as it was typed on the page. */
+export interface Words {
+  morning: string;
+  afternoon: string;
+  evening: string;
+  /** Under every card. Empty for none. */
+  signature: string;
 }
 
 const SECOND = 1000;
@@ -45,22 +86,35 @@ const MINUTE = 60 * SECOND;
 const FRESH: State = {
   settings: {
     subtitlesOn: true,
+    prepareMs: 4 * MINUTE,
     prewarmMs: 20 * SECOND,
+    upNextMs: 3 * MINUTE,
+    welcomeMs: MINUTE,
     stallMs: 20 * SECOND,
     retryMs: 15 * SECOND,
     preparingMs: 2 * SECOND,
     heartbeatMs: 5 * SECOND,
+    missedBeats: 3,
     huntMs: 3 * MINUTE,
     listMs: 2 * MINUTE,
     stepMs: 90 * SECOND,
-    unstartedMs: 10 * MINUTE,
+    aliveMs: 5 * SECOND,
+    subtitleMs: 3 * SECOND,
+    unstartedMs: 15 * MINUTE,
     restMs: 10 * MINUTE,
+    checkPauseMs: 20 * SECOND,
+    checksPerDay: 300,
   },
   hub: { link: null },
   shows: {},
   pointers: {},
   blocks: [],
-  playback: { plays: [], fails: null },
+  recentShows: [],
+  lockIn: { asked: [], checks: {}, spent: { date: '', count: 0 } },
+  comfort: { overnight: null, backup: null },
+  words: { morning: 'Good morning!', afternoon: 'Good afternoon!', evening: 'Good evening!', signature: '' },
+  playback: { plays: [], rows: [], wokeOn: null, owed: null, shown: [], silent: null, problems: [] },
+  remote: { onSince: null, seenAt: null, presses: {} },
 };
 
 export class Store {
@@ -133,5 +187,8 @@ function read(file: string): State {
     ...saved,
     settings: { ...FRESH.settings, ...saved.settings },
     playback: { ...FRESH.playback, ...saved.playback },
+    remote: { ...FRESH.remote, ...saved.remote },
+    words: { ...FRESH.words, ...saved.words },
+    comfort: { ...FRESH.comfort, ...saved.comfort },
   });
 }
