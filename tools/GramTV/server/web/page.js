@@ -64,11 +64,6 @@ export function dayName(date) {
   return new Date(`${date}T12:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-/** Many old shows share a name, so the year stands beside it. */
-export function showName({ name, year }) {
-  return year ? `${name} (${year})` : name;
-}
-
 const DRAWN = {
   before: 'M15 5l-7 7 7 7',
   after: 'M9 5l7 7-7 7',
