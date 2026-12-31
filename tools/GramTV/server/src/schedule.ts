@@ -281,24 +281,27 @@ export function hasNothing(state: State, showId: string, now: number): boolean {
 /**
  * The episodes a show goes on with, as far as is known: those that have something to play, and those to be asked for next.
  *
- * After 2 in a row with nothing, the rest of a season is passed over, and the next season has its turn. Once each season
- * was, a second round goes on in each behind that place, and so on. A round that found nothing ends the search. While a
+ * A season whose first episode has nothing is passed over at once, and one that had something after 2 in a row with nothing:
+ * the next season has its turn. Once each season
+ * was, a second round goes on in each behind that place, and so on. From the second on, a round that found nothing ends the search. While a
  * show has nothing at all, only the episodes of its newest look are asked for.
  */
 function onOffer(state: State, showId: string, now: number): Set<Episode> {
   /** Each with the round that comes to it: how often its season was passed over before it. */
   const there: { episode: Episode; round: number }[] = [];
   const open: { episode: Episode; round: number }[] = [];
-  let [season, round, nothing] = [0, 0, 0];
+  let [season, round, nothing, isGood] = [0, 0, 0, false];
   for (const episode of state.shows[showId]?.episodes ?? []) {
-    if (episode.season !== season) [season, round, nothing] = [episode.season, 0, 0];
+    if (episode.season !== season) [season, round, nothing, isGood] = [episode.season, 0, 0, false];
     const answer = known(state, showId, episode, now);
     nothing = answer === false ? nothing + 1 : 0;
     if (answer !== false) (answer ? there : open).push({ episode, round });
-    if (nothing === MOST_NOTHING) [round, nothing] = [round + 1, 0];
+    isGood ||= answer === true;
+    if (nothing === (isGood ? MOST_NOTHING : 1)) [round, nothing] = [round + 1, 0];
   }
   const current = Math.min(...open.map(({ round }) => round));
-  const goesOn = current === 0 || there.some(({ round }) => round >= current - 1);
+  // Without any luck yet, a second round goes on all the same.
+  const goesOn = current <= 1 || there.some(({ round }) => round >= current - 1);
   const look = there.length ? undefined : state.lockIn.looks[showId];
   const asked = open.filter(({ episode, round }) =>
     look ? look.asks.includes(checkKey(showId, episode)) : goesOn && round === current,

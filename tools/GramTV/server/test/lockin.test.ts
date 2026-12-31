@@ -63,6 +63,7 @@ test('Lock In checks every episode of the chosen dates, the soonest first and on
     standing: null,
     checked: 8,
     total: 8,
+    asks: null,
     leftMs: null,
     pauseSeconds: 0,
     mostPauseSeconds: 3600,
@@ -210,10 +211,10 @@ test('that there is nothing to play is believed for 1 day, also in a block that 
   const open = await h.block(LAMPS, WEDNESDAY, '09:00-09:20');
   await lockedIn(h, MONDAY, MONDAY);
   await h.post('/api/blocks/remove', { id: (await h.get('/api/blocks')).body.blocks[0].id });
-  assert.deepEqual(await blocks(h), ['open 1x2']);
+  assert.deepEqual(await blocks(h), ['open 2x1']);
   h.hub.episode('tt0000001:1:1', 'plays');
   h.at(`${TUESDAY} 07:59`);
-  assert.deepEqual(await blocks(h), ['open 1x2']);
+  assert.deepEqual(await blocks(h), ['open 2x1']);
   h.at(`${TUESDAY} 08:00`);
   assert.deepEqual(await blocks(h), ['open 1x1?']);
   h.at(`${WEDNESDAY} 09:00`);
@@ -299,14 +300,14 @@ function only(h: Home, { id, seasons }: { id: string; seasons: number[] }, ...pl
 /** The episodes of Mill Road that were asked for, as `1:1 1:2`. */
 const askedOf = (h: Home) => h.hub.asked.map((episode) => episode.replace(`${MILL.id}:`, '')).join(' ');
 
-test('after 2 episodes in a row with nothing it goes on in the next season, and comes back to what it passed over', async (t) => {
+test('a season whose first episode has nothing is passed over, a good one after 2 in a row, and it comes back to them later', async (t) => {
   const h = await ready(t);
   h.titles.show(MILL);
   only(h, MILL, '2:1', '3:1', '3:2', '3:3', '3:4');
   await h.block(MILL, TUESDAY, '09:00-11:55');
   await lockedIn(h);
   // In the second round nothing was found any more: that ends the search, and what was found is shown again.
-  assert.equal(askedOf(h), '1:1 1:2 2:1 2:2 2:3 3:1 3:2 3:3 3:4 1:3 1:4');
+  assert.equal(askedOf(h), '1:1 2:1 2:2 2:3 3:1 3:2 3:3 3:4 1:2');
   assert.deepEqual(await blocks(h), ['locked 2x1 3x1 3x2 3x3 3x4 2x1 3x1']);
 
   // A block after it goes on with what was found. A day later, what had nothing has its turn again.
@@ -314,6 +315,22 @@ test('after 2 episodes in a row with nothing it goes on in the next season, and 
   assert.equal((await blocks(h))[1], 'open 3x2 3x3 3x4');
   h.at(`${TUESDAY} 12:00`);
   assert.equal((await blocks(h))[1], 'open 1x1? 1x2? 1x3?');
+});
+
+test('a show whose seasons have nothing goes behind the others, and the page says what is looked for', async (t) => {
+  const h = await ready(t);
+  h.titles.show(MILL);
+  only(h, MILL);
+  await h.block(MILL, TUESDAY, '09:00-10:00');
+  await h.block(FERRY, TUESDAY, '10:00-11:00');
+  const open = h.hub.hold('tt0000002:1:1');
+  await lockIn(h);
+  await until(() => h.hub.asked.includes('tt0000002:1:1'));
+  assert.equal(askedOf(h), '1:1 tt0000002:1:1');
+  assert.deepEqual((await status(h)).asks, { show: FERRY.name, season: 1, episode: 1 });
+  open();
+  await until(async () => (await blocks(h))[1]!.startsWith('locked'));
+  assert.ok(!askedOf(h).split(' tt0000002')[0]!.includes('2:1'), askedOf(h));
 });
 
 test('a block that is not locked jumps over the same episodes, on the page and on the TV', async (t) => {
@@ -343,7 +360,7 @@ test('a flagged block is looked at again by itself, after an hour and then once 
     assert.equal(askedOf(h), asked, when);
   };
   await lockedIn(h);
-  let asked = '1:1 1:2 2:1 2:2';
+  let asked = '1:1 2:1 1:2 2:2';
   await looked(`${MONDAY} 08:59`, { date: MONDAY, time: '09:00' }, asked);
   await h.restartServer();
   // First those it passed over.

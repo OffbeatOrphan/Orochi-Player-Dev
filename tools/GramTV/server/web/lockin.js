@@ -38,7 +38,7 @@ export function lockInBar(changed, dates) {
   return Object.assign(make('div', { className: 'lock-in' }, start, stop, make('div', {}, line, bar)), {
     start: begin,
     update({ lockIn, blocks }) {
-      const { running, standing, checked, total, leftMs } = lockIn;
+      const { running, standing, checked, total, asks, leftMs } = lockIn;
       start.hidden = running;
       stop.hidden = bar.hidden = !running;
       Object.assign(bar, { max: Math.max(1, total), value: checked });
@@ -49,7 +49,10 @@ export function lockInBar(changed, dates) {
         if (problem) return [problem, 'bad'];
         if (running && standing) return [STANDING[standing], ['refused', 'no-link'].includes(standing) ? 'bad' : 'quiet'];
         // While nothing shows it yet, nobody knows how long.
-        if (running) return [`${checked} of ${total} episodes are ready.${leftMs === null ? '' : ` ${timeLeft(leftMs)}`}`, 'quiet'];
+        if (running) {
+          const looking = asks ? `Looking for ${asks.show}, season ${asks.season}, episode ${asks.episode}. ` : '';
+          return [`${looking}${checked} of ${total} episodes are ready.${leftMs === null ? '' : ` ${timeLeft(leftMs)}`}`, 'quiet'];
+        }
         const open = blocks.filter(({ over }) => !over);
         const nothing = open.filter(({ lock }) => lock === 'nothing');
         if (nothing.length) {
