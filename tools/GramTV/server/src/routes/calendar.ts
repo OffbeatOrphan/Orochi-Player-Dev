@@ -6,11 +6,13 @@ import { textOf } from '../ask.ts';
 import { dateOf, isDate, isTime } from '../clock.ts';
 import { Refusal } from '../http.ts';
 import type { Routes } from '../http.ts';
-import { blocksBetween, endsAt, nextEpisode, overlapping } from '../schedule.ts';
+import { ahead, blocksBetween, endsAt, nextEpisode, overlap } from '../schedule.ts';
 import type { Block } from '../schedule.ts';
 import type { State } from '../store.ts';
 import { isCount, isShowId, TitlesAway } from '../titles.ts';
 import type { Show } from '../titles.ts';
+
+const GONE = 'That block is not on the schedule any more.';
 
 export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
   async function showOf(id: unknown): Promise<{ id: string; show: Show }> {
@@ -40,28 +42,40 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
       const from = query.get('from') ?? today;
       const to = query.get('to') ?? '2999-12-31';
       if (!isDate(from) || !isDate(to)) throw new Refusal(400, 'Those are no dates.');
-      return { today, blocks: blocksBetween(store.state, from, to).map((block) => shown(store.state, block)) };
+      return { today, blocks: shown(store.state, blocksBetween(store.state, from, to), clock.now()) };
     },
 
+    /** A new block, or with the `id` of one that is there, a change of it. */
     'POST /api/blocks': async ({ body }) => {
-      const { date, start, end, mustSee = false } = body;
+      const { id = randomUUID(), date, start, end, mustSee = false } = body;
       if (!isDate(date)) throw new Refusal(400, 'Choose a date.');
       if (!isTime(start) || !isTime(end)) throw new Refusal(400, 'Choose a start and an end time.');
       if (typeof mustSee !== 'boolean') throw new Refusal(400, 'Must-See is on or off.');
       const { id: showId, show } = await showOf(body.showId);
-      const block: Block = { id: randomUUID(), showId, date, start, end, mustSee };
+      const old = store.state.blocks.find((block) => block.id === id);
+      if (body.id !== undefined && !old) throw new Refusal(404, GONE);
+      const block: Block = { id: id as string, showId, date, start, end, mustSee };
       if (endsAt(block) <= clock.now()) throw new Refusal(400, 'That time is over already.');
       return store.change((state) => {
-        const other = overlapping(state, block);
+        state.blocks = state.blocks.filter((other) => other.id !== block.id);
+        const other = state.blocks.find((other) => overlap(other, block));
         if (other) {
-          const { show, start, end } = shown(state, other);
-          throw new Refusal(409, `${show} is on from ${onTheClock(start)} to ${onTheClock(end)} already.`);
+          const { showId, start, end } = other;
+          throw new Refusal(409, `${state.shows[showId]!.name} is on from ${onTheClock(start)} to ${onTheClock(end)} already.`);
         }
         state.shows[showId] ??= show;
         state.blocks.push(block);
-        return { block: shown(state, block) };
+        return { block: shown(state, [block], clock.now())[0] };
       });
     },
+
+    'POST /api/blocks/remove': ({ body: { id } }) =>
+      store.change((state) => {
+        const kept = state.blocks.filter((block) => block.id !== id);
+        if (kept.length === state.blocks.length) throw new Refusal(404, GONE);
+        state.blocks = kept;
+        return {};
+      }),
 
     'POST /api/check': async ({ body: { showId, season, episode } }) => {
       if (!isShowId(showId) || !isCount(season) || !isCount(episode)) throw new Refusal(400, 'Choose an episode first.');
@@ -73,11 +87,13 @@ export function calendarRoutes({ store, clock, hub, titles }: Parts): Routes {
   };
 }
 
-/** A block as the page gets it. */
-function shown(state: State, block: Block) {
-  const { id, showId, date, start, end, mustSee } = block;
-  const { name, year } = state.shows[showId]!;
-  return { id, showId, show: name, year, date, start, end, mustSee };
+/** Blocks as the page gets them. */
+function shown(state: State, blocks: Block[], now: number) {
+  const episodes = ahead(state, now);
+  return blocks.map(({ id, showId, date, start, end, mustSee }) => {
+    const { name, year } = state.shows[showId]!;
+    return { id, showId, show: name, year, date, start, end, mustSee, episodes: episodes.get(id) ?? [] };
+  });
 }
 
 /** `9:30 PM` from `21:30`. */

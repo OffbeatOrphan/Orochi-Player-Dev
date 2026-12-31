@@ -68,6 +68,13 @@ test('a block stands on the schedule, also after a restart', async (t) => {
     start: '09:00',
     end: '10:30',
     mustSee: true,
+    episodes: [1, 2, 3, 4, 1].map((episode) => ({
+      season: 1,
+      episode,
+      title: `Ferry Lane 1x${episode}`,
+      checked: false,
+      used: false,
+    })),
   });
   assert.equal(evening.mustSee, false);
 });
