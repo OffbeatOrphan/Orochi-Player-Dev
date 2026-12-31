@@ -19,6 +19,8 @@ export type Does = 'plays' | 'empty' | 'never-plays' | 'fails' | 'elsewhere' | '
 export interface Copy {
   /** The file itself, `film()` for one. Without it, the address of the video answers with an error. */
   file?: Buffer;
+  /** The address of the video takes a question and never answers. */
+  silent?: boolean;
   /** The releases on the list, with their sizes as the Hub shows them. */
   releases?: { name: string; size?: string }[];
 }
@@ -162,6 +164,7 @@ export class StandInHub {
       }
       return goTo(`${base}/play/v?path=${encodeURIComponent(episode)}`);
     }
+    if (path === '/play/v' && this.#copies.get(url.searchParams.get('path') ?? '')?.silent) return;
     const file = path === '/play/v' ? this.#copies.get(url.searchParams.get('path') ?? '')?.file : undefined;
     if (file) {
       const range = request.headers.range ?? '';

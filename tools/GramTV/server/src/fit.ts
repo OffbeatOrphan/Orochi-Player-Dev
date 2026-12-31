@@ -28,7 +28,7 @@ const NEARLY_MS = 1000;
 export function choose(all: Candidate[], length: number | null, kinds: Set<Release['kind']>): Fit | null {
   const usable = all.filter(({ subtitle }) => fitsLength(subtitle, length, 0.7));
   for (const claim of ['file', 'release'] as const) {
-    const claiming = usable.filter((one) => one.claim === claim && !isAlone(one, usable));
+    const claiming = usable.filter((one) => one.claim === claim && !isAlone(one, usable) && !isContradicted(one, usable));
     const subtitle = best(claiming, usable);
     if (subtitle) return { subtitle, because: claim };
   }
@@ -48,6 +48,16 @@ function fitsLength({ lines }: Subtitle, length: number | null, least: number): 
 function isAlone(one: Candidate, all: Candidate[]): boolean {
   const others = all.filter((other) => other !== one);
   return others.length >= 2 && others.every((other) => compare(one.subtitle, other.subtitle) === 'other words');
+}
+
+/** Whether 2 other groups agree on how this kind of copy runs, and a name alone says that this one is right. */
+function isContradicted(one: Candidate, all: Candidate[]): boolean {
+  if (one.claim !== 'release') return false;
+  const against = all.filter(
+    ({ subtitle, claim, release }) =>
+      !claim && release.kind === one.release.kind && release.group && compare(one.subtitle, subtitle) === 'other times',
+  );
+  return against.some((a) => friends(a, against).some((b) => a.release.group !== b.release.group && !hasSameTimes(a.subtitle, b.subtitle)));
 }
 
 /** Of those with the same claim: the times most of them have, then most of all. `null` when they stay divided. */

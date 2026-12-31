@@ -4,7 +4,7 @@ import type { TestContext } from 'node:test';
 
 import type { Settings } from '../src/store.ts';
 import { film } from './harness/hub.ts';
-import { home, LAMPS } from './harness/index.ts';
+import { home, LAMPS, until } from './harness/index.ts';
 import type { Home, Json } from './harness/index.ts';
 import { srt } from './harness/subtitles.ts';
 import type { MadeUpSubtitle, Spoken } from './harness/subtitles.ts';
@@ -186,6 +186,12 @@ test('one that names the right release but holds another episode, or another cut
     h.subtitles.episode(EPISODE, { name: OAK, text: wrong }, ...others);
     assert.equal((await h.play()).subtitle, null, what);
   }
+  // Two other groups agree on how that kind of copy runs, and it does not.
+  const h2 = await withList(t, [{ name: OAK, size: '210 KB' }]);
+  const web = ['FIR', 'ASH'].map((group, n) => ({ name: at(`WEB-DL-${group}`), text: srt({ late: n / 10 }) }));
+  h2.subtitles.episode(EPISODE, { name: OAK, text: srt({ late: 4 }) }, ...web);
+  assert.equal((await h2.play()).subtitle, null, 'at odds with two others of its kind');
+
   const h = await withList(t, [{ name: OAK, size: '210 KB' }]);
   h.subtitles.episode(EPISODE, { name: OAK, text: srt() }, ...others);
   assert.match(await text(h, await h.play()), /^1\n00:00:02,000 /);
@@ -224,4 +230,106 @@ test('one fits without a word of the release when several made for the same kind
   for (const [what, subtitles] of Object.entries(cases)) {
     assert.equal((await offered(t, ...subtitles)).play.subtitle, null, what);
   }
+});
+
+test('the add-on being slow, away or out of its mind changes nothing about playing', async (t) => {
+  for (const does of ['silent', 'away', 'talks nonsense'] as const) {
+    const h = await onAir(t, { subtitleMs: 300 });
+    h.hub.copy(EPISODE, { file: plainFile() });
+    h.subtitles.does = does;
+    const began = Date.now();
+    const play = await h.play();
+    assert.equal(play.subtitle, null, does);
+    assert.equal(play.url, h.hub.video(EPISODE));
+    assert.ok(Date.now() - began < 1500, does);
+    await h.event(play.playId, 'started');
+    assert.equal((await h.play(play.playId)).episode, 2);
+  }
+});
+
+test('one answer that never comes, or is an error, does not cost the others', async (t) => {
+  const h = await onAir(t, { subtitleMs: 1500 });
+  h.hub.copy(EPISODE, { silent: true, releases: [{ name: OAK, size: '210 KB' }] });
+  h.subtitles.episode(
+    EPISODE,
+    ...['/silent', '/file/none/1'].map((path) => ({ name: OAK, text: '', more: { url: h.subtitles.url + path } })),
+    { name: OAK, text: srt() },
+  );
+  assert.ok((await h.play()).subtitle);
+});
+
+test('a video that does not give its two ends still gets one for its release', async (t) => {
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, { releases: [{ name: OAK, size: '210 KB' }] });
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt() });
+  assert.ok((await h.play()).subtitle);
+  assert.equal(h.subtitles.asked[0], `/subtitles/series/${EPISODE}.json`);
+});
+
+test('a subtitle comes only from where the add-on is, and of what surrounds it only its text', async (t) => {
+  const h = await onAir(t);
+  h.hub.copy(EPISODE, { file: plainFile() });
+  const elsewhere = [`http://localhost:${new URL(h.titles.url).port}/x`, `${h.hub.video(EPISODE)}`, 'file:///etc/passwd', 'no address'];
+  const asked = h.titles.asked.length;
+  h.subtitles.episode(
+    EPISODE,
+    ...elsewhere.map((url) => ({ name: '../../x', text: '', hash: PLAIN_HASH, more: { url } })),
+    { name: '../../x', text: srt(), hash: PLAIN_HASH },
+  );
+  const parts = h.hub.parts.length;
+  assert.ok((await h.play()).subtitle);
+  assert.equal(h.titles.asked.length, asked);
+  // The two ends of the file, and nothing on behalf of the add-on.
+  assert.equal(h.hub.parts.length - parts, 2);
+});
+
+test('the same file again asks nothing again', async (t) => {
+  const h = await onAir(t);
+  await h.block(LAMPS, '2026-03-03', '00:00-23:00');
+  h.hub.copy(EPISODE, { file: plainFile() });
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt(), hash: PLAIN_HASH });
+  const first = await h.play();
+  const asked = h.subtitles.asked.length;
+  // It was never started, so it is prepared anew the next day.
+  h.at('2026-03-03 00:10');
+  const again = await h.play();
+  assert.notEqual(again.playId, first.playId);
+  assert.equal(await text(h, again), await text(h, first));
+  assert.equal(h.subtitles.asked.length, asked);
+});
+
+test('the 10 newest are kept, and after a restart what was ready plays without', async (t) => {
+  const h = await onAir(t);
+  h.titles.show({ ...LAMPS, seasons: [12] });
+  await h.block(LAMPS, '2026-03-20', '09:00-23:00');
+  h.at('2026-03-20 09:00');
+  await h.watch();
+  await until(async () => (await h.get(`/api/show?id=${LAMPS.id}`)).body.episodes.length === 12);
+  const plays: Json[] = [];
+  for (let episode = 2; episode <= 12; episode++) {
+    const name = OAK.replace('E01', `E${String(episode).padStart(2, '0')}`);
+    h.hub.copy(`tt0000001:1:${episode}`, { file: film({ minutes: 20.5, title: name }) });
+    h.subtitles.episode(`tt0000001:1:${episode}`, { name, text: srt({ episode }) });
+    plays.push(await h.watch(plays.at(-1)?.playId));
+  }
+  const status = async (play: Json) => (await fetch(new URL(play.subtitle.url, h.url))).status;
+  assert.equal(await status(plays[0]), 404);
+  for (const play of plays.slice(1)) assert.equal(await status(play), 200);
+
+  h.hub.copy(EPISODE, { file: plainFile() });
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt(), hash: PLAIN_HASH });
+  const ready = await h.play(plays.at(-1).playId);
+  assert.ok(ready.subtitle);
+  await h.restartServer();
+  assert.deepEqual((await h.next(plays.at(-1).playId)).play, { ...ready, subtitle: null });
+});
+
+test('switched off, the TV hears so, and the subtitle is there for when it is on again', async (t) => {
+  const h = await onAir(t, { subtitlesOn: false });
+  h.hub.copy(EPISODE, { file: plainFile() });
+  h.subtitles.episode(EPISODE, { name: OAK, text: srt(), hash: PLAIN_HASH });
+  await h.play();
+  const answer = await h.next();
+  assert.equal(answer.settings.subtitles.on, false);
+  assert.ok(answer.play.subtitle);
 });

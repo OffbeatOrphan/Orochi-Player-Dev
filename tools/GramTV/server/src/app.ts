@@ -44,7 +44,7 @@ export async function start({ folder, port, host, titlesUrl, subtitlesUrl, clock
   const store = new Store(folder);
   const hub = new Hub(store);
   const titles = new Titles(store, clock, titlesUrl);
-  const subtitles = new Subtitles(store, folder, subtitlesUrl);
+  const subtitles = new Subtitles(store, subtitlesUrl);
   const playback = new Playback(store, clock, hub, titles, subtitles);
   const parts: Parts = { store, clock, hub, titles, subtitles, playback };
 

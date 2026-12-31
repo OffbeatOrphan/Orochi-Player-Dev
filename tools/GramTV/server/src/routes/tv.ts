@@ -8,7 +8,7 @@ import { subtitlePath } from './subtitles.ts';
 
 const EVENTS: readonly unknown[] = ['started', 'ended', 'failed'] satisfies TvEvent[];
 
-export function tvRoutes({ store, playback }: Parts): Routes {
+export function tvRoutes({ store, subtitles, playback }: Parts): Routes {
   const settings = () => {
     const { subtitlesOn, prewarmMs, stallMs, retryMs, heartbeatMs } = store.state.settings;
     const subtitles = { on: subtitlesOn, language: 'en', preferHearingImpaired: true };
@@ -22,9 +22,9 @@ export function tvRoutes({ store, playback }: Parts): Routes {
       const { retryMs, preparingMs } = store.state.settings;
       if (next.state === 'waiting') return { state: 'waiting', retryMs, settings: settings() };
       if (next.state === 'preparing') return { ...next, retryMs: preparingMs, settings: settings() };
-      const { playId, show, season, episode, title, url, subtitle: kept } = next.play;
-      // One that was made ready by an older version has no word of it.
-      const subtitle = kept ? { url: subtitlePath(playId), hearingImpaired: kept.hearingImpaired } : null;
+      const { playId, show, season, episode, title, url } = next.play;
+      const found = subtitles.of(playId);
+      const subtitle = found && { url: subtitlePath(playId), hearingImpaired: found.hearingImpaired };
       return { state: 'ready', play: { playId, show, season, episode, title, url, subtitle }, settings: settings() };
     },
 

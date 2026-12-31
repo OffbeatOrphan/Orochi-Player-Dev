@@ -22,7 +22,7 @@ export class StandInSubtitles {
   readonly #server = createServer((request, response) => {
     const path = decodeURIComponent(request.url ?? '');
     this.asked.push(path);
-    if (this.does === 'silent') return;
+    if (this.does === 'silent' || path === '/silent') return;
     if (this.does === 'away') return void response.writeHead(503).end();
     if (this.does === 'talks nonsense') return void response.end('{"subtitles": [{"lang": "eng", "url": 7}, null, "x"]}');
 
