@@ -25,6 +25,7 @@ import android.widget.FrameLayout
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /** The one screen: the video, its subtitles, and a card that covers both. It holds no rules; see [Controller]. */
@@ -34,6 +35,9 @@ class MainActivity : Activity() {
 
     /** Something else stands in front: Android's settings, or another app. */
     private var covered = false
+
+    /** True while GramTV owns the screen; background crashes exit without stealing focus from Settings. */
+    @Volatile private var inFront = true
 
     /**
      * She never wakes the TV to anything but this app: whatever covers it when the TV goes off, it comes back in front meanwhile. Android
@@ -47,7 +51,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        startAgainAfterACrash(applicationContext)
+        inFront = true
+        startAgainAfterACrash(applicationContext) { inFront }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val surface = SurfaceView(this)
@@ -106,6 +111,7 @@ class MainActivity : Activity() {
     // Not onResume and onPause: a window that only passes in front must disturb nothing.
     override fun onStart() {
         super.onStart()
+        inFront = true
         tv.start()
     }
 
@@ -113,16 +119,19 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         covered = false
+        inFront = true
         tv.back()
     }
 
     override fun onPause() {
         // When the TV goes off this comes too, but then the screen is off already.
         covered = getSystemService(PowerManager::class.java).isInteractive
+        if (covered) inFront = false
         super.onPause()
     }
 
     override fun onStop() {
+        inFront = false
         tv.stop()
         super.onStop()
     }
@@ -147,12 +156,18 @@ class MainActivity : Activity() {
 private fun itself(context: Context) =
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-/** In place of the system's error window. The app is still in front here, so Android 11 lets it open its own screen again. */
-private fun startAgainAfterACrash(app: Context) = Thread.setDefaultUncaughtExceptionHandler { _, crash ->
-    Log.e("GramTV", "crashed", crash)
-    // One that crashes right away must not flicker.
-    if (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < 10_000) SystemClock.sleep(5_000)
-    app.startActivity(itself(app).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
-    Process.killProcess(Process.myPid())
-    exitProcess(1)
+/** In place of the system's error window. Restarts only when GramTV is in front, with URL paths redacted from logs. */
+private fun startAgainAfterACrash(app: Context, isFront: () -> Boolean) {
+    val crashed = AtomicBoolean(false)
+    Thread.setDefaultUncaughtExceptionHandler { _, crash ->
+        if (!crashed.compareAndSet(false, true)) return@setDefaultUncaughtExceptionHandler
+        Log.e("GramTV", "crashed: ${redactError(crash)}")
+        if (isFront()) {
+            // One that crashes right away must not flicker.
+            if (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < 10_000) SystemClock.sleep(5_000)
+            app.startActivity(itself(app).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+        Process.killProcess(Process.myPid())
+        exitProcess(1)
+    }
 }

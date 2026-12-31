@@ -15,6 +15,7 @@ import androidx.media3.common.Player.STATE_READY
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.Log as MediaLog
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -114,6 +115,17 @@ class TvPlayer(
         .createMediaSource(MediaItem.fromUri(url))
 
     private fun make(): ExoPlayer {
+        // Strip video URL paths/keys from Media3's own logs before they reach logcat.
+        MediaLog.setLogger(
+            safeMedia3Logger { level, tag, message ->
+                when (level) {
+                    MediaLog.LOG_LEVEL_ERROR -> Log.e(tag, message)
+                    MediaLog.LOG_LEVEL_WARNING -> Log.w(tag, message)
+                    MediaLog.LOG_LEVEL_INFO -> Log.i(tag, message)
+                    else -> Log.d(tag, message)
+                }
+            },
+        )
         // The TV's own decoders first; FFmpeg for the sound they do not know (DTS, TrueHD).
         val renderers = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -181,7 +193,7 @@ class TvPlayer(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            Log.w("GramTV", "failed", error)
+            Log.w("GramTV", "failed: ${redactError(error)}")
             val lost = generateSequence<Throwable>(error) { it.cause }.firstNotNullOfOrNull { it as? HubStream.Lost }
             listener.onError(lost?.message ?: trouble(error.errorCode, (error as? ExoPlaybackException)?.rendererFormat?.let(::nameOf)))
         }

@@ -14,6 +14,9 @@ private const val CALM_MS = 1_500L
 /** The server's subtitle is no track of the video. */
 private const val SERVER = -1
 
+/** Bounds in-memory history if a server sends many commands or stays unreachable. */
+private const val MAX_MEMORY = 256
+
 /**
  * What plays, what covers the picture, and what the schedule server hears. Every rule of the app is here; the player, the server, the
  * screen and the clock around it do as they are told. All calls come on one thread.
@@ -79,8 +82,8 @@ class Controller(
     private val untold = ArrayDeque<PlayEvent>()
 
     /** The page's buttons: those already pressed here since the TV was turned on, and those the server does not know of yet. */
-    private val obeyed = mutableSetOf<String>()
-    private val done = mutableSetOf<String>()
+    private val obeyed = LinkedHashSet<String>()
+    private val done = LinkedHashSet<String>()
 
     private var misses = 0
 
@@ -454,8 +457,10 @@ class Controller(
     /** Skip, switch and reload are the same here: drop everything, and ask the server, which knows what each of them means. */
     private fun obey(commands: List<Command>) {
         val fresh = commands.filter { obeyed.add(it.id) }
+        while (obeyed.size > MAX_MEMORY) obeyed.remove(obeyed.first())
         if (fresh.isEmpty()) return
         done += fresh.map { it.id }
+        while (done.size > MAX_MEMORY) done.remove(done.first())
         drop()
         player.stop()
         cover()
@@ -464,6 +469,7 @@ class Controller(
     }
 
     private fun tell(play: Play, what: String, reason: String? = null) {
+        if (untold.size >= MAX_MEMORY) untold.removeFirst()
         untold += PlayEvent(play.id, what, player.positionMs, player.durationMs, reason)
         tellAll {}
     }
