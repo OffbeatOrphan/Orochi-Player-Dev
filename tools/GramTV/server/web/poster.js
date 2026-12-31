@@ -11,23 +11,21 @@ export function poster({ id, name }) {
   return place;
 }
 
-/** Shows side by side. A click on one gives it to `pick`. */
-export function posterCards(shows, pick) {
+/** Shows side by side. A click on one gives it to `pick`; `marks` gives the small buttons on its poster. */
+export function posterCards(shows, pick, marks) {
   return make(
     'ul',
     { className: 'cards' },
-    ...shows.map((show) =>
-      make(
-        'li',
-        {},
-        make(
-          'button',
-          { type: 'button', className: 'card', title: show.name, onclick: () => pick(show) },
-          poster(show),
-          make('span', { className: 'card-name' }, show.name),
-          make('span', { className: 'card-year' }, show.year),
-        ),
-      ),
-    ),
+    ...shows.map((show) => {
+      const card = make(
+        'button',
+        { type: 'button', className: 'card', title: show.name, onclick: () => pick(show) },
+        poster(show),
+        make('span', { className: 'card-name' }, show.name),
+        make('span', { className: 'card-year' }, show.year),
+      );
+      card.dataset.id = show.id;
+      return make('li', {}, card, make('span', { className: 'marks' }, ...marks(show)));
+    }),
   );
 }

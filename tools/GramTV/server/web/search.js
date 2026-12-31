@@ -1,6 +1,7 @@
 // The search by name: what was found comes while somebody types, as posters.
 import { get, make, messageLine } from './page.js';
 import { posterCards } from './poster.js';
+import { ringButton } from './safety-net.js';
 
 /** How long typing must rest before a search goes out. */
 const REST_MS = 100;
@@ -9,7 +10,7 @@ const REST_MS = 100;
  * Searches for what is typed in `box` and shows it in `place`, and gives the show that was chosen to `pick`. Enter takes
  * the first one, and the arrow keys walk the box and the posters in `around`. `changed` runs when the words do.
  */
-export function posterSearch({ box, place, around, pick, changed = () => {} }) {
+export function posterSearch({ box, place, around, pick, changed }) {
   const line = messageLine();
   const cards = make('div', {});
   place.append(line, cards);
@@ -57,7 +58,9 @@ export function posterSearch({ box, place, around, pick, changed = () => {} }) {
 
   function show(shows, text, kind) {
     line.say(text, kind);
-    cards.replaceChildren(posterCards(shows, pick));
+    line.hidden = !text;
+    cards.replaceChildren(posterCards(shows, pick, (show) => [ringButton(show)]));
+    changed();
   }
 
   function walk(event) {

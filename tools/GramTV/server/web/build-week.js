@@ -1,5 +1,5 @@
 // The proposal of "Build my week": which show is on when. It only thinks; the page draws it and puts it on.
-import { minutesOf, timeAt } from './dates.js';
+import { addDays, minutesOf, timeAt } from './dates.js';
 import { spanOn } from './times.js';
 
 const DAY = 24 * 60;
@@ -9,76 +9,151 @@ const LONG = 120;
 const LONG_EPISODE = 35;
 /** What is left of a block between two others is worth it from here on. */
 const LEAST = 30;
+/** How much more often a favorite comes. */
+const FAVORITE = 2;
 
 /**
- * Fills each date from `from` to `to` with the shows, `{ id, name, minutes, isStarred }`. The starred ones come first and
- * are Must-See there. Every show has its turn before one comes again, and none comes twice in a row. All days are the
- * same unless they are to be mixed.
+ * Fills each date of a week, which begins on a Monday, from `from` to `to`. A show is
+ * `{ id, name, minutes, isFavorite, mustWatch }`. One with `mustWatch`, `{ start, days }` with Monday as day 0, is on
+ * exactly then, and everything else is filled in around it: favorites in the peak hours and more often. None comes twice
+ * in a row. All days have the same times and shows unless they are to be mixed. `notFirst` is a show that began the last
+ * proposal, so that another one begins this one.
  */
-export function proposeWeek({ shows, dates, from, to, isMixed }) {
-  const same = proposeDay(shows, from, to);
-  return dates.flatMap((date) => (isMixed ? proposeDay(shows, from, to) : same).map((block) => ({ ...block, date })));
+export function proposeWeek({ shows, dates, from, to, peakFrom, peakTo, isMixed, notFirst }) {
+  const start = minutesOf(from);
+  const end = after(minutesOf(to), start);
+  const peak = { from: minutesOf(peakFrom), to: after(minutesOf(peakTo), minutesOf(peakFrom)) };
+  const fixed = shows
+    .filter(({ mustWatch }) => mustWatch)
+    .map((show) => {
+      const at = minutesOf(show.mustWatch.start);
+      // Past midnight it belongs to the evening before.
+      const own = at + DAY < end ? at + DAY : at;
+      return { show, from: own, to: own + usualLength(show), days: show.mustWatch.days };
+    })
+    .sort((a, b) => a.from - b.from);
+  const regions = merged(fixed);
+  const parts = partsOf(start, end, peak, regions);
+  const same = fill(parts, shows, end - start, notFirst);
+
+  return dates.flatMap((date, day) => {
+    const own = [];
+    for (const { show, from, to } of fixed.filter(({ days }) => days.includes(day))) {
+      // Two that want the same time come one after the other.
+      const begin = Math.max(from, own.at(-1)?.to ?? 0);
+      own.push({ show, from: begin, to: begin + to - from, mustSee: true });
+    }
+    const rest = isMixed ? fill(parts, shows, end - start, notFirst) : same;
+    return [...own, ...rest.flatMap((block) => without(block, own))]
+      .sort((a, b) => a.from - b.from)
+      .map(({ show, from, to, mustSee = false }) => ({ showId: show.id, show: show.name, day: date, ...timesOn(date, from, to), mustSee }));
+  });
 }
 
-function proposeDay(shows, from, to) {
-  const start = minutesOf(from);
-  const end = minutesOf(to) > start ? minutesOf(to) : minutesOf(to) + DAY;
-  const usual = ({ minutes }) => (minutes > LONG_EPISODE ? LONG : SHORT);
-  // With few shows and much time each stays longer, so that the same one does not come back all day.
-  const isRoomy = end - start >= 2 * shows.reduce((sum, show) => sum + usual(show), 0);
-  const starred = shows.filter(({ isStarred }) => isStarred);
-  let turns = [...starred, ...shuffled(shows.filter(({ isStarred }) => !isStarred))];
-  let mornings = starred.length;
+const after = (minutes, start) => (minutes > start ? minutes : minutes + DAY);
+
+const usualLength = ({ minutes }) => (minutes > LONG_EPISODE ? LONG : SHORT);
+
+const timesOn = (date, from, to) => ({ date: addDays(date, Math.floor(from / DAY)), start: timeAt(from), end: timeAt(to) });
+
+/** The times that hold a must-watch show on any day, with the shows of each. */
+function merged(fixed) {
+  const regions = [];
+  for (const { show, from, to } of fixed) {
+    const last = regions.at(-1);
+    if (last && from < last.to) {
+      last.to = Math.max(last.to, to);
+      last.shows.push(show.id);
+    } else regions.push({ from, to, shows: [show.id] });
+  }
+  return regions;
+}
+
+/** The time from `start` to `end`, cut where the peak hours and the must-watch shows begin and end. */
+function partsOf(start, end, peak, regions) {
+  const cuts = [start, end, peak.from, peak.to, ...regions.flatMap(({ from, to }) => [from, to])];
+  const times = [...new Set(cuts)].filter((at) => at >= start && at <= end).sort((a, b) => a - b);
+  const near = (from, to) => regions.filter((region) => region.from <= to && region.to >= from).flatMap(({ shows }) => shows);
+  return times.slice(1).map((to, at) => ({
+    from: times[at],
+    to,
+    isPeak: times[at] >= peak.from && times[at] < peak.to,
+    /** The must-watch shows at its beginning and at its end. */
+    before: near(times[at], times[at]),
+    behind: near(to, to),
+  }));
+}
+
+/** Fills the parts one after the other with the show that had the least of its share so far. */
+function fill(parts, shows, long, notFirst) {
+  const isRoomy = long >= 2 * shows.reduce((sum, show) => sum + usualLength(show), 0);
+  const count = new Map(shows.map(({ id }) => [id, 0]));
+  const share = ({ id, isFavorite }) => (count.get(id) + 1) / (isFavorite ? FAVORITE : 1);
   const blocks = [];
-  for (let at = start; at < end; ) {
-    if (!turns.length) turns = shuffled(shows, blocks.at(-1)?.showId);
-    const show = turns.shift();
-    let long = Math.min(isRoomy ? LONG : usual(show), end - at);
-    const left = end - at - long;
-    // Nothing shorter than an hour is left at the end of the day.
-    if (left > 0 && left < SHORT) long += left + long <= LONG ? left : left - SHORT;
-    blocks.push({ showId: show.id, show: show.name, start: timeAt(at), end: timeAt(at + long), mustSee: mornings-- > 0 });
-    at += long;
+
+  function next(isPeak, avoid) {
+    const last = blocks.at(-1)?.show.id;
+    const others = shows.filter(({ id }) => id !== last);
+    const free = others.filter(({ id }) => !avoid.includes(id));
+    const favorites = isPeak ? free.filter(({ isFavorite }) => isFavorite) : [];
+    const all = [favorites, free, others, shows].find((some) => some.length);
+    const least = Math.min(...all.map(share));
+    const lowest = all.filter((show) => share(show) === least);
+    const equal = lowest.some(({ isFavorite }) => isFavorite) ? lowest.filter(({ isFavorite }) => isFavorite) : lowest;
+    return equal[Math.floor(Math.random() * equal.length)];
+  }
+
+  for (const { from, to, isPeak, before, behind } of parts) {
+    if (to - from < LEAST) continue;
+    for (let at = from; at < to; ) {
+      const isLast = to - at <= LONG;
+      const avoid = [...(at === from ? before : []), ...(isLast ? behind : []), ...(blocks.length ? [] : [notFirst])];
+      const show = next(isPeak, avoid);
+      let own = Math.min(isRoomy ? LONG : usualLength(show), to - at);
+      const left = to - at - own;
+      // Nothing shorter than an hour is left at the end.
+      if (left > 0 && left < SHORT) own += left + own <= LONG ? left : left - SHORT;
+      blocks.push({ show, from: at, to: at + own });
+      count.set(show.id, count.get(show.id) + 1);
+      at += own;
+    }
   }
   return blocks;
 }
 
-/** In any order, but not with `last` first. */
-function shuffled(shows, last) {
-  const all = [...shows];
-  for (let at = all.length - 1; at > 0; at--) {
-    const other = Math.floor(Math.random() * (at + 1));
-    [all[at], all[other]] = [all[other], all[at]];
+/** What is left of a block beside others, in parts that are worth it. */
+function without(block, others) {
+  let parts = [block];
+  for (const { from, to } of others) {
+    parts = parts.flatMap((part) =>
+      to <= part.from || from >= part.to ? [part] : [{ ...part, to: from }, { ...part, from: to }],
+    );
   }
-  if (all.length > 1 && all[0].id === last) all.push(all.shift());
-  return all;
+  return parts.filter(({ from, to }) => to - from >= LEAST);
 }
 
-/** The proposal with the next show in the place of one, on every day at that time unless the days are mixed. */
-export function swapShow(blocks, { date, start, showId }, shows, isMixed) {
-  const day = blocks.filter((block) => block.date === date);
-  const at = day.findIndex((block) => block.start === start);
-  const beside = [day[at - 1]?.showId, day[at + 1]?.showId];
+/**
+ * The proposal with the next show in the place of one, on every day at that time unless the days are mixed. A must-watch
+ * show stays.
+ */
+export function swapShow(blocks, { day, start, showId }, shows, isMixed) {
+  const own = blocks.filter((block) => block.day === day);
+  const at = own.findIndex((block) => block.start === start);
+  const beside = [own[at - 1]?.showId, own[at + 1]?.showId];
   const from = shows.findIndex(({ id }) => id === showId);
   const next = [...shows.slice(from + 1), ...shows.slice(0, from)];
   const show = next.find(({ id }) => !beside.includes(id)) ?? next[0] ?? shows[from];
   return blocks.map((block) =>
-    block.start === start && (!isMixed || block.date === date) ? { ...block, showId: show.id, show: show.name } : block,
+    block.start === start && !block.mustSee && (!isMixed || block.day === day) ? { ...block, showId: show.id, show: show.name } : block,
   );
 }
 
 /** The parts of a proposal that are free of `blocks` and not over yet. */
 export function intoFreeTime(proposed, blocks, { today, time }) {
   return proposed.flatMap((block) => {
-    let parts = [spanOn(block, block.date)];
-    for (const other of blocks) {
-      const { from, to } = spanOn(other, block.date);
-      parts = parts.flatMap((part) =>
-        to <= part.from || from >= part.to ? [part] : [{ from: part.from, to: from }, { from: to, to: part.to }],
-      );
-    }
-    return parts
-      .filter(({ from, to }) => to - from >= LEAST && (block.date > today || (block.date === today && to > minutesOf(time))))
-      .map(({ from, to }) => ({ ...block, start: timeAt(from), end: timeAt(to) }));
+    const { date } = block;
+    return without(spanOn(block, date), blocks.map((other) => spanOn(other, date)))
+      .filter(({ to }) => date > today || (date === today && to > minutesOf(time)))
+      .map(({ from, to }) => ({ ...block, ...timesOn(date, from, to) }));
   });
 }
