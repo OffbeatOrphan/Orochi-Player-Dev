@@ -2,13 +2,16 @@ package gramtv.tv
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
@@ -28,6 +31,19 @@ import kotlin.system.exitProcess
 class MainActivity : Activity() {
     private lateinit var tv: Controller
     private lateinit var server: HttpServer
+
+    /** Something else stands in front: Android's settings, or another app. */
+    private var covered = false
+
+    /**
+     * She never wakes the TV to anything but this app: whatever covers it when the TV goes off, it comes back in front meanwhile. Android
+     * lets it do that because install.sh allows it to be shown over other apps.
+     */
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (covered) startActivity(itself(context))
+        }
+    }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -84,6 +100,7 @@ class MainActivity : Activity() {
             },
         )
         player.listener = tv
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     // Not onResume and onPause: a window that only passes in front must disturb nothing.
@@ -95,7 +112,14 @@ class MainActivity : Activity() {
     /** Back from Android's settings, or Home was pressed: that never reaches the app as a key, only as a short pause. */
     override fun onResume() {
         super.onResume()
+        covered = false
         tv.back()
+    }
+
+    override fun onPause() {
+        // When the TV goes off this comes too, but then the screen is off already.
+        covered = getSystemService(PowerManager::class.java).isInteractive
+        super.onPause()
     }
 
     override fun onStop() {
@@ -104,6 +128,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOff)
         server.close()
         super.onDestroy()
     }
@@ -118,14 +143,16 @@ class MainActivity : Activity() {
     }
 }
 
+/** Always opened as the home screen: in another way Android keeps it apart, and the Home button would open a second one. */
+private fun itself(context: Context) =
+    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
 /** In place of the system's error window. The app is still in front here, so Android 11 lets it open its own screen again. */
 private fun startAgainAfterACrash(app: Context) = Thread.setDefaultUncaughtExceptionHandler { _, crash ->
     Log.e("GramTV", "crashed", crash)
     // One that crashes right away must not flicker.
     if (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < 10_000) SystemClock.sleep(5_000)
-    // As the home screen, always: started in another way Android keeps it apart, and the Home button would open a second one.
-    val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(app.packageName)
-    app.startActivity(home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    app.startActivity(itself(app).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
     Process.killProcess(Process.myPid())
     exitProcess(1)
 }

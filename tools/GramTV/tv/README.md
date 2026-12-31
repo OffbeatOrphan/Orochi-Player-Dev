@@ -28,7 +28,7 @@ It builds the app, does nothing to a device with another serial, installs and st
 
 The first run makes the app's key, `signing.p12` with `signing.password`, in the same folder. **Keep a copy, and give it to every computer that installs.** Android takes an update only with the same key; without it the app has to be removed from the TV first.
 
-It also changes one setting of the TV, so that no "app has stopped" window ever shows. `adb shell settings delete global hide_error_dialogs` undoes that.
+It also changes two settings of the TV. No "app has stopped" window ever shows; `adb shell settings delete global hide_error_dialogs` undoes that. And GramTV may be shown over other apps, which it needs only to come back to the front when the TV is turned off; `adb shell appops set gramtv.tv SYSTEM_ALERT_WINDOW default` undoes that.
 
 ## Make it the TV's home screen
 
@@ -37,7 +37,7 @@ tools/GramTV/tv/install.sh --home         # installs, and GramTV is what the TV 
 tools/GramTV/tv/install.sh --undo-home    # gives the home screen back; GramTV stays installed
 ```
 
-Then turning the TV on leads to GramTV, and so does the Home button. The script says what was the home screen before and keeps it in `~/.config/gramtv/home-before`. Many TVs insist on their own home screen; that one is then switched off, and `--undo-home` switches it on again.
+Then turning the TV on leads to GramTV, whatever was open when it was turned off, and so does the Home button. The script says what was the home screen before and keeps it in `~/.config/gramtv/home-before`. Many TVs insist on their own home screen; that one is then switched off, and `--undo-home` switches it on again.
 
 On the remote only **Volume** and **Power** still do something. **Hold Back for 5 seconds**, and press nothing else meanwhile, to open the maintenance menu: Reload Schedule, Open Android Settings, Cancel. It closes by itself after a minute.
 
@@ -45,9 +45,9 @@ On the remote only **Volume** and **Power** still do something. **Hold Back for 
 
 `adb shell` is what these commands begin with; `adb connect <the TV's address>:5555` comes before the first one.
 
-1. **Turn it off and on, and once pull the plug.** Both times it has to come back to GramTV by itself.
+1. **Turn it off and on, once with Android's settings open, and once pull the plug.** Each time it has to come back to GramTV by itself.
 2. **Hold Back for 5 seconds.** If no menu opens, the remote does not send one steady press: `adb shell getevent -l` shows what it sends. One `DOWN` and, on letting go, one `UP` is right.
-3. **Press every button while an episode plays.** Only volume, mute and power may do anything. Android and the TV's maker keep some buttons for themselves, and no app can stop those; the app they open has to be switched off:
+3. **Press every button while an episode plays**, and hold Back and Down together, which some TVs take as the switch for reading aloud. Only volume, mute and power may do anything. Android and the TV's maker keep some buttons for themselves, and no app can stop those; the app they open has to be switched off:
 
    | | |
    |---|---|
@@ -92,7 +92,7 @@ Things that are so on purpose:
 - **It never gives up on a connection by itself.** It asks again while the buffer plays on, and the controller alone ends an episode, when its picture stood still for `stallMs`. A read waits 60 seconds, as the Hub mends breaks of up to 45.
 - **Its own position is the last picture shown**, not the player's clock: that runs on when a file is cut short.
 - **The buffer** is half of the app's memory, at most 128 MB: more than a minute and a half at 10 Mbit/s.
-- **The next episode opens paused, behind the card, on its first picture.** So there is no gap when the card goes. It is never loaded while another one still plays, as its faults would break that one off. With a break of 0 it therefore begins a second or two later.
+- **The next episode opens paused, behind the card, on its first picture.** So there is no gap when the card goes. It is never loaded while another one still plays, as its faults would break that one off. With a break of 0 there is therefore a gap of about half a second.
 - **The server's subtitle is not given to ExoPlayer.** There, a file that does not load stops the picture, and one that never ends keeps the episode from ending.
 - **English sound**, never a commentary or a description for the blind while there is another. Media3 cannot tell a Matroska track without a language from an English one, so a foreign track with neither language nor name can pass as English.
 - After three episodes in a row without a picture it waits `retryMs` before it asks for more, so a fault of the TV does not eat up a whole show.
