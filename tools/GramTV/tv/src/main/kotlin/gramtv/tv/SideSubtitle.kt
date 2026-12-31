@@ -15,6 +15,8 @@ private const val TRIES = 5
 private const val PAUSE_MS = 10_000L
 private const val LOOK_MS = 100L
 private const val MOST_BYTES = 4 * 1024 * 1024
+private const val MAX_CUES = 10_000
+private const val MAX_ACTIVE_CUES = 8
 
 /**
  * The server's subtitle, read and shown beside the player. Inside the player a file that does not load stops the picture, and one that
@@ -41,7 +43,9 @@ class SideSubtitle(val url: String, private val view: SubtitleView, private val 
             try {
                 if (tried > 0) Thread.sleep(PAUSE_MS)
                 val read = mutableListOf<CuesWithTiming>()
-                SubripParser().parse(download(url, MOST_BYTES) { !closed }, OutputOptions.allCues()) { read += it }
+                SubripParser().parse(download(url, MOST_BYTES) { !closed }, OutputOptions.allCues()) {
+                    if (read.size < MAX_CUES) read += it
+                }
                 main.post {
                     lines = read
                     if (!closed) look()
@@ -50,14 +54,18 @@ class SideSubtitle(val url: String, private val view: SubtitleView, private val 
             } catch (e: Exception) {
                 // The pause was called off, or the file is not wanted any more.
                 if (closed) return
-                Log.w("GramTV", "no subtitle from the server: $e")
+                Log.w("GramTV", "no subtitle from the server: ${redactUrls(e.toString())}")
             }
         }
     }
 
     private fun look() {
         val now = positionMs() * 1_000
-        val cues = lines.filter { it.endTimeUs != C.TIME_UNSET && now in it.startTimeUs..<it.endTimeUs }.flatMap { it.cues }
+        val cues = lines.asSequence()
+            .filter { it.endTimeUs != C.TIME_UNSET && now in it.startTimeUs..<it.endTimeUs }
+            .flatMap { it.cues.asSequence() }
+            .take(MAX_ACTIVE_CUES)
+            .toList()
         if (cues != shown) view.setCues(cues)
         shown = cues
         main.postDelayed(::look, LOOK_MS)
