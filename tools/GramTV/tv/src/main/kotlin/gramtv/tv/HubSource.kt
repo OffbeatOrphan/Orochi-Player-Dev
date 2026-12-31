@@ -7,98 +7,34 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
-import java.io.IOException
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
-private const val CONNECT_MS = 8_000
-
-/** The Hub holds a request for up to 45 seconds while it mends a break. Hanging up earlier would lose that. */
-private const val READ_MS = 60_000
-
-/**
- * Reads the video from the Hub. Media3's own reader follows every redirect. Here a redirect means that this copy is lost and another one
- * would begin from its start, so it is an end, like every other no.
- */
+/** [HubStream] for Media3, whose own reader follows every redirect. */
 class HubSource : BaseDataSource(/* isNetwork = */ true) {
-    /** Nothing more comes from this address, however often it is asked. */
-    class Lost(reason: String) : IOException(reason)
-
+    private val stream = HubStream()
     private var uri: Uri? = null
-    private var http: HttpURLConnection? = null
-    private var body: InputStream? = null
-    private var left = C.LENGTH_UNSET.toLong()
     private var started = false
 
     override fun open(spec: DataSpec): Long {
         uri = spec.uri
         transferInitializing(spec)
-        val http = URL(spec.uri.toString()).openConnection() as HttpURLConnection
-        this.http = http
-        http.connectTimeout = CONNECT_MS
-        http.readTimeout = READ_MS
-        http.instanceFollowRedirects = false
-        // No compression: it would hide the length.
-        http.setRequestProperty("Accept-Encoding", "identity")
-        val end = if (spec.length == C.LENGTH_UNSET.toLong()) "" else "${spec.position + spec.length - 1}"
-        if (spec.position > 0 || end.isNotEmpty()) http.setRequestProperty("Range", "bytes=${spec.position}-$end")
-
-        val code = http.responseCode
-        if (code in 300..399) throw Lost("the Hub lost this copy")
-        if (code == 416) throw Lost(CUT_SHORT)
-        if (code in 400..499) throw Lost("the Hub answered $code")
-        if (code !in 200..299) throw IOException("the Hub answered $code")
-
-        // 200 to a question for a part: the whole file comes, from its first byte.
-        val skip = if (code == 200) spec.position else 0
-        val length = http.contentLengthLong
-        // The Hub does the same when the part lies behind the end.
-        if (skip > 0 && length in 0..skip) throw Lost(CUT_SHORT)
-        left = when {
-            spec.length != C.LENGTH_UNSET.toLong() -> spec.length
-            length >= 0 -> length - skip
-            else -> C.LENGTH_UNSET.toLong()
-        }
-        val body = http.inputStream
-        this.body = body
-        discard(body, skip)
+        val length = stream.open(spec.uri.toString(), spec.position, spec.length.takeIf { it != C.LENGTH_UNSET.toLong() })
         started = true
         transferStarted(spec)
-        return left
+        return length ?: C.LENGTH_UNSET.toLong()
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (left == 0L) return C.RESULT_END_OF_INPUT
-        val read = body!!.read(buffer, offset, if (left > 0) minOf(length.toLong(), left).toInt() else length)
-        if (read < 0) {
-            // Without a length nobody can tell a broken connection from the end.
-            if (left > 0) throw IOException("the connection broke off")
-            return C.RESULT_END_OF_INPUT
-        }
-        if (left > 0) left -= read
+        val read = stream.read(buffer, offset, length)
+        if (read < 0) return C.RESULT_END_OF_INPUT
         bytesTransferred(read)
         return read
-    }
-
-    private fun discard(from: InputStream, bytes: Long) {
-        val bin = ByteArray(65_536)
-        var rest = bytes
-        while (rest > 0) {
-            val read = from.read(bin, 0, minOf(rest, bin.size.toLong()).toInt())
-            if (read < 0) throw IOException("the connection broke off")
-            rest -= read
-        }
     }
 
     override fun getUri() = uri
 
     override fun close() {
-        // Hangs up. Closing the stream first would read a whole film to its end.
-        http?.disconnect()
-        http = null
-        body = null
+        stream.close()
         if (started) {
             started = false
             transferEnded()
@@ -106,8 +42,6 @@ class HubSource : BaseDataSource(/* isNetwork = */ true) {
     }
 
     companion object {
-        private const val CUT_SHORT = "the video is cut short"
-
         val factory = DataSource.Factory { HubSource() }
 
         /**
@@ -116,7 +50,7 @@ class HubSource : BaseDataSource(/* isNetwork = */ true) {
          */
         val patience = object : DefaultLoadErrorHandlingPolicy(Int.MAX_VALUE) {
             override fun getRetryDelayMsFor(info: LoadErrorInfo): Long {
-                if (info.exception is Lost) return C.TIME_UNSET
+                if (info.exception is HubStream.Lost) return C.TIME_UNSET
                 val usual = super.getRetryDelayMsFor(info)
                 return if (usual == C.TIME_UNSET) usual else minOf(usual, 2_000)
             }

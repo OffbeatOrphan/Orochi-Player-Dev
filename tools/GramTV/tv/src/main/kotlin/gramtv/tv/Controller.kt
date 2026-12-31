@@ -49,9 +49,9 @@ class Controller(
 
     // The one after it.
 
-    /** What the server named, and whether the player loads it already behind the current one. */
+    /** What the server named, and whether it said so again just before its turn. */
     private var next: Play? = null
-    private var queued = false
+    private var sure = false
 
     /** The show the server is still preparing. */
     private var preparing: String? = null
@@ -78,7 +78,7 @@ class Controller(
     private var asking = false
     private val untold = ArrayDeque<PlayEvent>()
 
-    /** The page's buttons: those already pressed here, and those the server does not know of yet. */
+    /** The page's buttons: those already pressed here since the TV was turned on, and those the server does not know of yet. */
     private val obeyed = mutableSetOf<String>()
     private val done = mutableSetOf<String>()
 
@@ -122,6 +122,7 @@ class Controller(
         beating()
         menu.close()
         held = false
+        obeyed.clear()
         drop()
         player.release()
     }
@@ -181,8 +182,9 @@ class Controller(
         current = null
         ready = false
         showing = false
+        text = emptyList()
         next = null
-        queued = false
+        sure = false
         preparing = null
         zero = 0
         welcome = false
@@ -210,7 +212,7 @@ class Controller(
                 return over(if (showing) "the picture stood still" else "no picture came")
             }
         }
-        if (asking || queued || (current != null && !showing)) return
+        if (asking || sure || (current != null && !showing)) return
         val untilStart = untilStart() ?: return
         if (next == null) {
             if (untilStart - settings.upNextMs <= settings.prepareMs) ask()
@@ -239,17 +241,14 @@ class Controller(
         zero = clock.now() + settings.welcomeMs
     }
 
-    /** Loads the next episode when it is time: behind the current one, or behind the card. */
+    /** Loads the next episode when it is time, behind the card. While another one still plays, nothing may disturb that. */
     private fun load() {
         val play = next ?: return
         if ((untilStart() ?: return) > settings.prewarmMs) return
-        if (showing) {
-            queued = true
-            player.queue(play.url)
-        } else {
-            begin(play)
-            player.open(play.url)
-        }
+        sure = true
+        if (showing) return
+        begin(play)
+        player.open(play.url)
     }
 
     private fun cover() {
@@ -332,7 +331,7 @@ class Controller(
         movedAt = clock.now()
         text = emptyList()
         next = null
-        queued = false
+        sure = false
         preparing = null
         asking = false
         cover()
@@ -384,8 +383,7 @@ class Controller(
     private fun over(trouble: String?) {
         val play = current ?: return
         val length = player.durationMs
-        val ranOut = trouble == null
-        val complete = showing && if (length == null) ranOut else player.positionMs >= length * COMPLETE
+        val complete = showing && if (length == null) trouble == null else player.positionMs >= length * COMPLETE
         if (complete) {
             zero = clock.now() + settings.upNextMs
             tell(play, "ended")
@@ -398,24 +396,21 @@ class Controller(
         current = null
         ready = false
         showing = false
+        text = emptyList()
         running()
         calmUntil = clock.now() + CALM_MS
-
-        val loaded = next
-        if (loaded != null && queued && ranOut) {
-            begin(loaded)
-            return player.openQueued()
-        }
-        queued = false
         player.stop()
+
+        val follows = complete && sure
+        sure = false
         if (misses >= MISSES) {
             question++
             asking = true
             calmUntil = 0
             retry()
             retry = clock.after(settings.retryMs, ::ask)
-        } else if (loaded == null || untilZero() <= settings.prewarmMs) {
-            ask()
+        } else if (next == null || untilZero() <= settings.prewarmMs) {
+            if (follows) load() else ask()
         }
         cover()
     }
