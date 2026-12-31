@@ -123,7 +123,7 @@ function checkedUrl(request: IncomingMessage): URL {
 
 function isOwnName(name: string): boolean {
   const own = hostname().toLowerCase();
-  return isIP(name.replace(/^\[|\]$/g, '')) !== 0 || ['localhost', own, `${own}.local`].includes(name);
+  return isIP(name.replace(/^\[|\]$/g, '')) !== 0 || ['localhost', 'gramtv.local', own, `${own}.local`].includes(name);
 }
 
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {

@@ -11,12 +11,12 @@ const { GRAMTV_PORT, GRAMTV_STATE, GRAMTV_TITLES, GRAMTV_SUBTITLES } = process.e
 try {
   const app = await start({
     folder: GRAMTV_STATE || join(homedir(), '.local/state/gramtv'),
-    port: Number(GRAMTV_PORT || 1350),
+    port: Number(GRAMTV_PORT || 1941),
     titlesUrl: GRAMTV_TITLES || CINEMETA,
     subtitlesUrl: GRAMTV_SUBTITLES || OPENSUBTITLES,
     clock: { now: () => Date.now() },
   });
-  console.log(`GramTV is on at port ${new URL(app.url).port}.`);
+  console.log(`GramTVServer is on at port ${new URL(app.url).port}.`);
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => void app.stop().then(() => process.exit(0)));
   }

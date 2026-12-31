@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for the schedule server and the Hub, to try the TV app with.
 
-    python3 standin.py <folder of videos.sh> [--port 1350] [--host <address the TV sees>] [--break 180] [--welcome 0] <play>...
+    python3 standin.py <folder of videos.sh> [--port 1941] [--host <address the TV sees>] [--break 180] [--welcome 0] <play>...
 
 A play is a video of that folder and, after a colon, what goes wrong with it:
     harbor.mkv           nothing
@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 args = argparse.ArgumentParser()
 args.add_argument('folder')
 args.add_argument('plays', nargs='+')
-args.add_argument('--port', type=int, default=1350)
+args.add_argument('--port', type=int, default=1941)
 args.add_argument('--host', default='127.0.0.1')
 args.add_argument('--break', dest='pause', type=int, default=180, help='seconds of the Up Next card')
 args.add_argument('--welcome', type=int, default=0, help='seconds of the card when the TV is turned on')

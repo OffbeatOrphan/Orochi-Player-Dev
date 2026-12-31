@@ -9,8 +9,8 @@ buildscript {
 plugins { id("com.android.application") version "9.5.3" }
 
 // install.sh hands these over. Without them the build works, with an example address and a debug key.
-val server = providers.environmentVariable("GRAMTV_SERVER").getOrElse("http://192.0.2.1:1350")
-require(Regex("^https?://[A-Za-z0-9.:-]+$").matches(server)) { "GRAMTV_SERVER must look like http://192.0.2.1:1350" }
+val server = providers.environmentVariable("GRAMTV_SERVER").getOrElse("http://192.0.2.1:1941")
+require(Regex("^https?://[A-Za-z0-9.:-]+$").matches(server)) { "GRAMTV_SERVER must look like http://192.0.2.1:1941" }
 val homeKey = providers.environmentVariable("GRAMTV_KEY_FILE").orNull
 val homePassword = providers.fileContents(layout.file(providers.environmentVariable("GRAMTV_KEY_PASSWORD_FILE").map(::File)))
     .asText.map(String::trim).orNull
