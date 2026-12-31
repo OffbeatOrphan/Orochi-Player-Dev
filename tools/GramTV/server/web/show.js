@@ -206,7 +206,12 @@ export function makeShowPage(place, on) {
       if (state === current && current.info) {
         if (result === 'available') current.info.checks[key] = true;
         else if (result === 'nothing') current.info.checks[key] = false;
-        else status.say(CHECK_MESSAGES[result] ?? CHECK_MESSAGES.unknown, result === 'refused' ? 'bad' : 'quiet');
+        else {
+          const msg = CHECK_MESSAGES[result] ?? CHECK_MESSAGES.unknown;
+          const kind = result === 'refused' ? 'bad' : 'quiet';
+          status.say(msg, kind);
+          say(msg, null, result === 'refused' ? 'bad' : '');
+        }
       }
       await on.changed();
     } catch (error) {
